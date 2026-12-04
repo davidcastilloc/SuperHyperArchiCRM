@@ -183,9 +183,9 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
     const prod = productById.get(lot.productId);
     const label = prod ? `${prod.name} · ${prod.sku}` : lot.productId;
     setPickingLines((prev) => {
-      const idx = prev.findIndex((x) => x.lotCode === lot.lotCode && x.productId === lot.productId);
+      const idx = prev.findIndex((x) => x.lotCode === lot.lotCode && x.productId === lot.productId && (x.binCode ?? null) === (lot.binCode ?? null));
       if (idx >= 0) return prev;
-      return [...prev, { key: `${lot.productId}:${lot.lotCode}:${Date.now()}`, productId: lot.productId, productLabel: label, lotId: lot.lotId ?? lot.id ?? null, lotCode: lot.lotCode, fefoRank: lot.fefoRank, demandedUnits: 1, doneUnits: 1 }];
+      return [...prev, { key: `${lot.productId}:${lot.lotCode}:${lot.binCode ?? 'MAIN'}:${Date.now()}`, productId: lot.productId, productLabel: label, lotId: lot.lotId ?? lot.id ?? null, lotCode: lot.lotCode, binCode: lot.binCode ?? null, fefoRank: lot.fefoRank, demandedUnits: 1, doneUnits: 1 }];
     });
     setTab('picking');
   }
@@ -258,11 +258,11 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
       </div>
 
       <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-        <form onSubmit={(e: FormEvent) => { e.preventDefault(); handleBarcodeScan(scanText); }} className="flex flex-1 items-center gap-2 rounded-xl border-2 border-primary/40 bg-card px-3 py-1.5 shadow-xs">
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); handleBarcodeScan(scanText); }} className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border-2 border-primary/40 bg-card px-3 py-1.5 shadow-xs">
           <ScanBarcode className="size-4 shrink-0 text-primary" />
-          <input value={scanText} onChange={(e) => { setScanText(e.target.value); if (!e.target.value.trim()) setScanFilter(''); }} placeholder={s.scanner.placeholder} className="h-9 flex-1 bg-transparent font-mono text-xs text-foreground outline-none" />
+          <input value={scanText} onChange={(e) => { setScanText(e.target.value); if (!e.target.value.trim()) setScanFilter(''); }} placeholder={s.scanner.placeholder} className="h-9 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none" />
           <span className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground sm:inline">HID READY</span>
-          <button type="submit" className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground">{s.scanner.scanBtn}</button>
+          <button type="submit" className="inline-flex h-8 shrink-0 items-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground">{s.scanner.scanBtn}</button>
         </form>
         <div className="flex flex-wrap items-center gap-1.5">
           {filterOptions.map((opt) => (

@@ -7,7 +7,11 @@ import { MarketProfileProvider, type ActiveMarketProfile } from '../src/lib/mark
 import { createRpcClient } from '../src/lib/rpc';
 import { rankFefoLots } from '../src/lib/wmsHelpers';
 import { WmsFefoInspectorCard, type WmsLotItem } from '../src/views/WmsFefoInspectorCard';
-import { WmsPickingWorkbench, type PickingDraftLine } from '../src/views/WmsPickingWorkbench';
+import {
+  buildProcessPickingLines,
+  WmsPickingWorkbench,
+  type PickingDraftLine,
+} from '../src/views/WmsPickingWorkbench';
 import { classifyFefoLotStatus, WmsView } from '../src/views/WmsView';
 
 const noop = () => {};
@@ -135,7 +139,7 @@ describe('Task 4: Stitch 5A FEFO Console, Lot Inspector & Double-Entry Picking W
     expect(selectedHtml).toContain('BIN-A1-02');
     expect(selectedHtml).toContain('USD 4.50');
     expect(selectedHtml).toContain('data-slot="barcode-svg"');
-    expect(selectedHtml).toContain('Despachar en Picking');
+    expect(selectedHtml).toContain('Usar en Picking');
     expect(selectedHtml).toContain('Transferir de Bin');
     expect(selectedHtml).toContain('Enviar a Cuarentena');
 
@@ -153,10 +157,11 @@ describe('Task 4: Stitch 5A FEFO Console, Lot Inspector & Double-Entry Picking W
         }),
       ),
     );
+    expect(quarHtml).toContain('Use in Picking');
     expect(quarHtml).toContain('Release Lot');
   });
 
-  it('renders WmsPickingWorkbench with multi-line steppers, backorder callout and Emerald CTA', () => {
+  it('renders WmsPickingWorkbench with binCode, min-w-0 360px classes, EN copy, and buildProcessPickingLines', () => {
     const lines: PickingDraftLine[] = [
       {
         key: 'line_1',
@@ -164,6 +169,7 @@ describe('Task 4: Stitch 5A FEFO Console, Lot Inspector & Double-Entry Picking W
         productLabel: 'Café Gourmet 500g',
         lotId: 'lot_01',
         lotCode: 'LOT-26-04A',
+        binCode: 'BIN-A1-02',
         fefoRank: 1,
         demandedUnits: 10,
         doneUnits: 6,
@@ -176,6 +182,22 @@ describe('Task 4: Stitch 5A FEFO Console, Lot Inspector & Double-Entry Picking W
         doneUnits: 5,
       },
     ];
+    expect(buildProcessPickingLines(lines)).toEqual([
+      {
+        productId: 'prod_caf',
+        lotId: 'lot_01',
+        lotCode: 'LOT-26-04A',
+        binCode: 'BIN-A1-02',
+        demandedQtyMicros: 10_000_000,
+        doneQtyMicros: 6_000_000,
+      },
+      {
+        productId: 'prod_ace',
+        demandedQtyMicros: 5_000_000,
+        doneQtyMicros: 5_000_000,
+      },
+    ]);
+
     const html = renderToStaticMarkup(
       wrapProviders(
         veProfile,
@@ -194,11 +216,32 @@ describe('Task 4: Stitch 5A FEFO Console, Lot Inspector & Double-Entry Picking W
     expect(html).toContain('Salida Despacho');
     expect(html).toContain('Transferencia');
     expect(html).toContain('Recepción ASN');
+    expect(html).toContain('BIN-A1-02');
+    expect(html).toContain('min-w-0');
+    expect(html).toContain('flex-wrap');
     expect(html).toContain('bg-status-warning-bg');
     expect(html).toContain('4 u');
     expect(html).toContain('bg-checkout');
     expect(html).toContain('min-h-11');
     expect(html).toContain('min-h-10');
+
+    const enHtml = renderToStaticMarkup(
+      wrapProviders(
+        usProfile,
+        createElement(WmsPickingWorkbench, {
+          rpc: mockRpc,
+          products: sampleProducts,
+          locations: sampleLocations,
+          pickings: [],
+          pickingsLoading: false,
+          lines,
+          onLinesChange: noop,
+          onStatus: noop,
+        }),
+      ),
+    );
+    expect(enHtml).toContain('2 lines');
+    expect(enHtml).toContain('4 left');
   });
 
   it('renders WmsView Stitch 5A console in ES and EN without RouterProvider', () => {
@@ -212,6 +255,7 @@ describe('Task 4: Stitch 5A FEFO Console, Lot Inspector & Double-Entry Picking W
     expect(esHtml).toContain('/labels-fleet');
     expect(esHtml).toContain('Cadena de Frío');
     expect(esHtml).toContain('Inspector de Lote');
+    expect(esHtml).toContain('min-w-0 flex-1 bg-transparent');
 
     const enHtml = renderToStaticMarkup(
       wrapProviders(usProfile, createElement(WmsView, { vocabulary: usProfile.vocabulary, rpc: mockRpc })),

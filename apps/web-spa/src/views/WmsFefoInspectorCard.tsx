@@ -44,19 +44,22 @@ export function WmsFefoInspectorCard({
   const lotKey = lot ? `${lot.lotId ?? lot.id ?? lot.lotCode}:${lot.binCode ?? 'MAIN'}` : '';
   const sourceBin = lot?.binCode?.trim() || 'MAIN';
   const otherBins = locations.filter((l) => l.code !== sourceBin);
+  const activeDestBin = otherBins.length > 0
+    ? ((destBinCode && otherBins.some((b) => b.code === destBinCode) ? destBinCode : otherBins[0]?.code) ?? '')
+    : destBinCode;
 
   useEffect(() => {
     setMode('none');
     setErrorMsg(null);
     setReason('');
     setTransferQty('1');
-    setDestBinCode(otherBins[0]?.code ?? '');
+    setDestBinCode('');
   }, [lotKey]);
 
   const transferMutation = useMutation({
     mutationFn: async () => {
       if (!lot) throw new Error('No lot selected');
-      const targetBin = destBinCode.trim();
+      const targetBin = activeDestBin.trim();
       if (!targetBin || targetBin === sourceBin) throw new Error(s.inspector.sameBinErr);
       const qty = Math.min(Math.max(1, lot.availableQty), Math.max(1, parseNonNegInt(transferQty, 1)));
       const res = await rpc.api.branch.inventory['transfer-lot'].$post({
@@ -157,7 +160,7 @@ export function WmsFefoInspectorCard({
 
       <div className="space-y-2">
         <button type="button" disabled={!lot.status.selectable || lot.availableQty <= 0} onClick={() => onDispatchLot(lot)} className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-45">
-          <Truck className="size-3.5" /><span>{locale === 'en' ? 'Dispatch to Picking' : 'Despachar en Picking'}</span>
+          <Truck className="size-3.5" /><span>{s.inspector.dispatchBtn}</span>
         </button>
         <button type="button" disabled={lot.availableQty <= 0} onClick={() => { setErrorMsg(null); setMode(mode === 'transfer' ? 'none' : 'transfer'); }} className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-45">
           <ArrowLeftRight className="size-3.5" /><span>{locale === 'en' ? 'Transfer Bin' : 'Transferir de Bin'}</span>
@@ -173,11 +176,11 @@ export function WmsFefoInspectorCard({
           <label className="block space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">{s.inspector.destBin}</span>
             {otherBins.length > 0 ? (
-              <select value={destBinCode} onChange={(e) => setDestBinCode(e.target.value)} className={`${INPUT_CLS} w-full font-mono text-xs`}>
+              <select value={activeDestBin} onChange={(e) => setDestBinCode(e.target.value)} className={`${INPUT_CLS} w-full font-mono text-xs`}>
                 {otherBins.map((loc) => <option key={loc.id} value={loc.code}>{loc.code} · {loc.name}</option>)}
               </select>
             ) : (
-              <input value={destBinCode} onChange={(e) => setDestBinCode(e.target.value)} placeholder="BIN-DESP-01" className={`${INPUT_CLS} w-full font-mono text-xs`} />
+              <input value={activeDestBin} onChange={(e) => setDestBinCode(e.target.value)} placeholder="BIN-DESP-01" className={`${INPUT_CLS} w-full font-mono text-xs`} />
             )}
           </label>
           <label className="block space-y-1 text-xs">

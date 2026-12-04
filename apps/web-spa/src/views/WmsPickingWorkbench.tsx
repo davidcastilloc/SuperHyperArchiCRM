@@ -12,8 +12,21 @@ export type PickingOperationKind = 'outgoing_ship' | 'internal_transfer' | 'asn_
 
 export interface PickingDraftLine {
   key: string; productId: string; productLabel: string; lotId?: string | null;
-  lotCode?: string | null; fefoRank?: number | null; gs1RawBarcode?: string | null;
-  demandedUnits: number; doneUnits: number;
+  lotCode?: string | null; binCode?: string | null; fefoRank?: number | null;
+  gs1RawBarcode?: string | null; demandedUnits: number; doneUnits: number;
+}
+
+/** Converts UI draft lines into /api/wms/pickings/process payload lines preserving binCode & lot metadata. */
+export function buildProcessPickingLines(lines: readonly PickingDraftLine[]) {
+  return lines.map((line) => ({
+    productId: line.productId,
+    ...(line.lotId ? { lotId: line.lotId } : {}),
+    ...(line.lotCode ? { lotCode: line.lotCode } : {}),
+    ...(line.binCode ? { binCode: line.binCode } : {}),
+    ...(line.gs1RawBarcode ? { gs1RawBarcode: line.gs1RawBarcode } : {}),
+    demandedQtyMicros: Math.max(1, line.demandedUnits) * 1_000_000,
+    doneQtyMicros: Math.max(0, line.doneUnits) * 1_000_000,
+  }));
 }
 
 export interface PickingHistoryRow {
@@ -73,14 +86,7 @@ export function WmsPickingWorkbench({
       const res = await rpc.api.wms.pickings.process.$post({
         json: {
           clientMutationId: crypto.randomUUID(), operationKind, sourceLocationId: srcId, destLocationId: dstId,
-          lines: lines.map((line) => ({
-            productId: line.productId,
-            ...(line.lotId ? { lotId: line.lotId } : {}),
-            ...(line.lotCode ? { lotCode: line.lotCode } : {}),
-            ...(line.gs1RawBarcode ? { gs1RawBarcode: line.gs1RawBarcode } : {}),
-            demandedQtyMicros: Math.max(1, line.demandedUnits) * 1_000_000,
-            doneQtyMicros: Math.max(0, line.doneUnits) * 1_000_000,
-          })),
+          lines: buildProcessPickingLines(lines),
         },
       });
       if (!res.ok) throw await readApiError(res);
@@ -101,14 +107,16 @@ export function WmsPickingWorkbench({
   function addLineForProduct(prodId: string, lotCode?: string | null, gs1Raw?: string | null) {
     const prod = products.find((p) => p.id === prodId);
     if (!prod) return;
-    const idx = lines.findIndex((l) => l.productId === prod.id && (lotCode ? l.lotCode === lotCode : !l.lotCode));
+    const sourceLoc = locations.find((l) => l.id === srcId);
+    const derivedBin = sourceLoc?.locationKind === 'bin' ? sourceLoc.code : null;
+    const idx = lines.findIndex((l) => l.productId === prod.id && (lotCode ? l.lotCode === lotCode : !l.lotCode) && (l.binCode ?? null) === derivedBin);
     if (idx >= 0) {
       onLinesChange(lines.map((l, i) => (i === idx ? { ...l, doneUnits: l.doneUnits + 1 } : l)));
       return;
     }
     onLinesChange([
       ...lines,
-      { key: `${prod.id}:${lotCode ?? 'auto'}:${Date.now()}`, productId: prod.id, productLabel: `${prod.name} · ${prod.sku}`, lotCode: lotCode ?? null, gs1RawBarcode: gs1Raw ?? null, demandedUnits: 1, doneUnits: 1 },
+      { key: `${prod.id}:${lotCode ?? 'auto'}:${Date.now()}`, productId: prod.id, productLabel: `${prod.name} · ${prod.sku}`, lotCode: lotCode ?? null, binCode: derivedBin, gs1RawBarcode: gs1Raw ?? null, demandedUnits: 1, doneUnits: 1 },
     ]);
   }
 
@@ -176,24 +184,24 @@ export function WmsPickingWorkbench({
           </label>
         </div>
 
-        <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-xs">
           <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">{srcLabel} <ArrowRight className="size-3.5 text-primary" /> {dstLabel}</span>
-          <span className="text-[11px] text-muted-foreground tabular-nums">{summary.lineCount} líneas · {summary.totalDoneUnits}/{summary.totalDemandedUnits} u</span>
+          <span className="text-[11px] text-muted-foreground tabular-nums">{summary.lineCount} {locale === 'en' ? 'lines' : 'líneas'} · {summary.totalDoneUnits}/{summary.totalDemandedUnits} u</span>
         </div>
 
         <form onSubmit={handleInlineScan} className="flex gap-2">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <ScanBarcode className="pointer-events-none absolute top-3 left-3 size-4 text-primary" />
-            <input value={scanInput} onChange={(e) => setScanInput(e.target.value)} placeholder={s.scanner.placeholder} className={`${INPUT_CLS} min-h-10 w-full pl-9 font-mono text-xs`} />
+            <input value={scanInput} onChange={(e) => setScanInput(e.target.value)} placeholder={s.scanner.placeholder} className={`${INPUT_CLS} min-h-10 w-full min-w-0 pl-9 font-mono text-xs`} />
           </div>
-          <button type="submit" className="inline-flex min-h-10 items-center rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-muted">{s.scanner.scanBtn}</button>
+          <button type="submit" className="inline-flex min-h-10 shrink-0 items-center rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-muted">{s.scanner.scanBtn}</button>
         </form>
 
-        <div className="flex gap-2">
-          <select value={selectedAddProductId} onChange={(e) => setAddProductId(e.target.value)} className={`${INPUT_CLS} min-h-10 flex-1 text-xs`}>
+        <div className="flex flex-wrap gap-2">
+          <select value={selectedAddProductId} onChange={(e) => setAddProductId(e.target.value)} className={`${INPUT_CLS} min-h-10 min-w-0 w-full flex-1 text-xs sm:w-auto`}>
             {products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
           </select>
-          <button type="button" disabled={!selectedAddProductId} onClick={() => addLineForProduct(selectedAddProductId)} className="inline-flex min-h-10 items-center gap-1 rounded-md border border-border bg-background px-3 text-xs font-semibold hover:bg-muted disabled:opacity-45">
+          <button type="button" disabled={!selectedAddProductId} onClick={() => addLineForProduct(selectedAddProductId)} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-3 text-xs font-semibold hover:bg-muted disabled:opacity-45">
             <Plus className="size-3.5" /><span>{s.picking.addLineBtn}</span>
           </button>
         </div>
@@ -208,6 +216,7 @@ export function WmsPickingWorkbench({
                 <div className="flex items-start justify-between gap-2">
                   <p className="min-w-0 truncate text-xs font-semibold text-foreground">
                     {line.productLabel}{line.lotCode ? <span className="font-mono text-muted-foreground"> · {line.lotCode}</span> : null}
+                    {line.binCode ? <span className="font-mono text-muted-foreground"> · {line.binCode}</span> : null}
                     {line.fefoRank ? <span className="ml-1 font-mono text-status-warning-text">(FEFO #{line.fefoRank})</span> : null}
                   </p>
                   <button type="button" aria-label={s.picking.removeLineBtn} onClick={() => onLinesChange(lines.filter((x) => x.key !== line.key))} className="text-muted-foreground hover:text-destructive"><Trash2 className="size-3.5" /></button>
@@ -215,7 +224,7 @@ export function WmsPickingWorkbench({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <UnitStepper label={s.picking.demanded} min={1} value={line.demandedUnits} onChange={(v) => updateLine(line.key, { demandedUnits: v })} />
                   <UnitStepper label={s.picking.done} min={0} value={line.doneUnits} onChange={(v) => updateLine(line.key, { doneUnits: v })} />
-                  <span className={`font-mono text-xs font-medium tabular-nums ${pending > 0 ? 'text-status-warning-text' : 'text-status-success-text'}`}>{pending > 0 ? `${pending} pend.` : 'OK'}</span>
+                  <span className={`font-mono text-xs font-medium tabular-nums ${pending > 0 ? 'text-status-warning-text' : 'text-status-success-text'}`}>{pending > 0 ? `${pending} ${locale === 'en' ? 'left' : 'pend.'}` : 'OK'}</span>
                 </div>
               </div>
             );
