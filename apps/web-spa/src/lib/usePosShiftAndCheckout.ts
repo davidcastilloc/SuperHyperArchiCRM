@@ -4,12 +4,16 @@ import { enqueueOfflineMutation, flushOfflineQueue } from './offlineQueue';
 import { PosAudio } from './posAudio';
 import {
   buildCompletedReceiptSnapshot,
+  buildDefaultPosCustomer,
   buildPosCheckoutPayload,
   loadPersistedPosState,
+  resolveCheckoutCustomerOverride,
   savePersistedPosState,
+  type CheckoutCustomerOverride,
   type CompletedPosReceiptSnapshot,
   type PersistedPosState,
   type PosCheckoutPayloadInput,
+  type PosSelectedCustomer,
   type ZReportSummary,
 } from './posCheckoutHelpers';
 import type { PosPaymentMethodDraft } from './posTaxAndTender';
@@ -19,12 +23,16 @@ import type { PosCartLine } from '../views/PosReceiptPanel';
 
 export {
   buildCompletedReceiptSnapshot,
+  buildDefaultPosCustomer,
   buildPosCheckoutPayload,
   loadPersistedPosState,
+  resolveCheckoutCustomerOverride,
   savePersistedPosState,
+  type CheckoutCustomerOverride,
   type CompletedPosReceiptSnapshot,
   type PersistedPosState,
   type PosCheckoutPayloadInput,
+  type PosSelectedCustomer,
   type ZReportSummary,
 };
 
@@ -145,14 +153,21 @@ export function usePosShiftAndCheckout({
   });
 
   const checkoutMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (override?: CheckoutCustomerOverride) => {
+      const resolvedCustomer = resolveCheckoutCustomerOverride({
+        ...(partyId ? { basePartyId: partyId } : {}),
+        ...(customerSnapshot ? { baseCustomerSnapshot: customerSnapshot } : {}),
+        ...(override ? { override } : {}),
+      });
       const payload = buildPosCheckoutPayload({
         shiftId, orderCurrency: baseCurr, cart, usdMinor: parseMajorToMinor(usdInput), vesMinor: parseMajorToMinor(vesInput),
         rateMicros, usdAccountId, vesAccountId, secondaryCurrencyAccountId: vesAccountId, accountIdsByCurrency, usdMethod,
         tipMinor, tenderSurchargeMinor, isTaxExempt,
         ...(tenderSurchargeLabel ? { tenderSurchargeLabel } : {}),
         ...(taxExemptCertificateRef ? { taxExemptCertificateRef } : {}),
-        ...(partyId ? { partyId } : {}), ...(customerSnapshot ? { customerSnapshot } : {}), ...(methodDrafts ? { methodDrafts } : {}),
+        ...(resolvedCustomer.partyId ? { partyId: resolvedCustomer.partyId } : {}),
+        ...(resolvedCustomer.customerSnapshot ? { customerSnapshot: resolvedCustomer.customerSnapshot } : {}),
+        ...(methodDrafts ? { methodDrafts } : {}),
       });
       try {
         const res = await rpc.api.pos.sales.checkout.$post({ json: payload });
@@ -170,13 +185,17 @@ export function usePosShiftAndCheckout({
         throw err;
       }
     },
-    onSuccess: (res) => {
+    onSuccess: (res, override) => {
       PosAudio.playPaymentSuccess();
+      const resolvedCustomer = resolveCheckoutCustomerOverride({
+        ...(customerSnapshot ? { baseCustomerSnapshot: customerSnapshot } : {}),
+        ...(override ? { override } : {}),
+      });
       const subtotal = cart.reduce((acc, l) => acc + applyLineDiscountMinor(l.unitPriceMinor * l.qty, l.discountBps ?? 0), 0);
       const grandTotalMinor = res.queued ? subtotal + tipMinor + tenderSurchargeMinor : res.sale.grandTotalMinor;
       setLastCompletedReceipt(buildCompletedReceiptSnapshot({
         orderNumber: res.queued ? `OFFLINE-${Date.now().toString(36).toUpperCase()}` : res.sale.orderNumber,
-        cashierName, customerLabel: String(customerSnapshot?.displayName ?? 'CONTRIBUYENTE ANÓNIMO'),
+        cashierName, customerLabel: String(resolvedCustomer.customerSnapshot?.displayName ?? 'CONTRIBUYENTE ANÓNIMO'),
         cart, grandTotalMinor, tipMinor, tenderSurchargeMinor,
         ...(res.queued ? {} : { taxTotalMinor: res.sale.taxTotalMinor }),
         ...(tenderSurchargeLabel ? { tenderSurchargeLabel } : {}),

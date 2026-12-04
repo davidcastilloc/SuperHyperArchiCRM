@@ -37,6 +37,7 @@ export interface PosConfirmReceiptModalProps {
   onToggleTaxExempt?: (next: boolean) => void;
   onChangeTaxExemptCert?: (val: string) => void;
   paymentProcessed?: boolean;
+  hasActivePayments?: boolean;
   onReturnToStep1?: () => void;
 }
 
@@ -46,7 +47,7 @@ export function PosConfirmReceiptModal({
   selectedCustomer, onSelectCustomer, onConfirmAndPrint, submitting, checkoutError,
   tipMinor = 0, tenderSurchargeMinor = 0, tenderSurchargeLabel,
   isTaxExempt = false, taxExemptCertRef = '', onToggleTaxExempt, onChangeTaxExemptCert,
-  paymentProcessed = true, onReturnToStep1,
+  paymentProcessed = true, hasActivePayments = true, onReturnToStep1,
 }: PosConfirmReceiptModalProps) {
   const effective = useEffectiveCommerce();
   const [locale] = useLocale();
@@ -109,9 +110,13 @@ export function PosConfirmReceiptModal({
           </div>
         ) : null}
 
-        {!paymentProcessed ? (
+        {!paymentProcessed || !hasActivePayments ? (
           <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs font-semibold text-status-warning-text">
-            <span>{locale === 'en' ? 'Total changed after Tax-Exempt toggle — return to Step 1 to settle updated total.' : 'El total cambió al alternar Exonerado — regresa al Paso 1 para confirmar el monto.'}</span>
+            <span>
+              {!paymentProcessed
+                ? (locale === 'en' ? 'Total changed after Tax-Exempt toggle — return to Step 1 to settle updated total.' : 'El total cambió al alternar Exonerado — regresa al Paso 1 para confirmar el monto.')
+                : (locale === 'en' ? 'At least one active payment is required — return to Step 1.' : 'Se requiere al menos un pago activo — regresa al Paso 1.')}
+            </span>
             {onReturnToStep1 ? (
               <button type="button" onClick={onReturnToStep1} className="rounded-md border border-status-warning-border bg-card px-2.5 py-1 font-bold text-foreground hover:bg-muted">
                 {locale === 'en' ? 'Back to Step 1 (Updated Total)' : 'Regresar a Paso 1 (Total actualizado)'}
@@ -185,7 +190,7 @@ export function PosConfirmReceiptModal({
               ) : null}
             </div>
 
-            <button type="button" disabled={submitting || !paymentProcessed} onClick={onConfirmAndPrint} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-checkout px-4 text-xs font-bold text-checkout-foreground shadow-xs hover:opacity-95 disabled:opacity-45">
+            <button type="button" disabled={submitting || !paymentProcessed || !hasActivePayments} onClick={onConfirmAndPrint} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-checkout px-4 text-xs font-bold text-checkout-foreground shadow-xs hover:opacity-95 disabled:opacity-45">
               <Printer className="size-4" /><span>{submitting ? c.processingBtn : c.confirmAndPrintBtn}</span>
             </button>
           </div>

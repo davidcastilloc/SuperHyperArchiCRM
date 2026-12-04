@@ -122,11 +122,14 @@ export function PosTenderModal({
   }
 
   const summary = computeMultiMethodSummaryMinor(methods, payableBaseMinor, rateMicros, baseCurrency);
-  const activeMethod = methods.find((m) => m.key === activeKey) ?? methods[0]!;
+  const safeMethods = methods.length > 0 ? methods : createDefaultPaymentMethods();
+  const activeMethod = safeMethods.find((m) => m.key === activeKey) ?? safeMethods[0]!;
+  const hasPositivePayment = methods.some((m) => m.enabled && parseMajorToMinor(m.amountInput) > 0);
+  const canConfirmTender = summary.isSettled && hasPositivePayment;
   const quickBillTarget =
     (activeMethod.currency === baseCurrency && (activeMethod.key.includes('CASH') || activeMethod.key === 'EFECTIVO')
       ? activeMethod
-      : methods.find((m) => m.currency === baseCurrency && (m.key.includes('CASH') || m.key === 'EFECTIVO'))) ?? activeMethod;
+      : safeMethods.find((m) => m.currency === baseCurrency && (m.key.includes('CASH') || m.key === 'EFECTIVO'))) ?? activeMethod;
 
   return (
     <div role="dialog" aria-modal="true" aria-label={t.stepTitle} className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3">
@@ -250,7 +253,7 @@ export function PosTenderModal({
               replaceOnFirstInput={true}
               onChange={(next) => updateMethodAmount(activeMethod.key, next)}
               onSubmit={() => {
-                if (summary.isSettled && !submitting) {
+                if (canConfirmTender && !submitting) {
                   if (onConfirmPaymentStep) onConfirmPaymentStep();
                   else onConfirmCheckout();
                 }
@@ -258,10 +261,10 @@ export function PosTenderModal({
             />
 
             <div className="space-y-1.5">
-              <button type="button" disabled={submitting || !summary.isSettled} onClick={() => (onConfirmPaymentStep ? onConfirmPaymentStep() : onConfirmCheckout())} className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-checkout px-3 text-xs font-bold text-checkout-foreground shadow-xs hover:opacity-95 disabled:opacity-45">
+              <button type="button" disabled={submitting || !canConfirmTender} onClick={() => (onConfirmPaymentStep ? onConfirmPaymentStep() : onConfirmCheckout())} className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-checkout px-3 text-xs font-bold text-checkout-foreground shadow-xs hover:opacity-95 disabled:opacity-45">
                 <CheckCircle2 className="size-4" /><span>{t.confirmStep1Btn}</span><ArrowRight className="size-3.5" />
               </button>
-              <button type="button" disabled={submitting || !summary.isSettled} onClick={onConfirmCheckout} className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-bold text-primary hover:bg-primary/20 disabled:opacity-45">
+              <button type="button" disabled={submitting || !canConfirmTender} onClick={onConfirmCheckout} className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-bold text-primary hover:bg-primary/20 disabled:opacity-45">
                 <Zap className="size-3.5" />
                 <span>{submitting ? strings.confirm.processingBtn : `${t.expressCheckoutBtn} (${effective.commerce.localization.anonymousCustomerLabel})`}</span>
               </button>

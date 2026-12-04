@@ -1,22 +1,31 @@
 import { Search, ShieldCheck, UserCheck, UserPlus, Zap } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { CommerceLocalizationConfig } from '@shac/kernel';
+import { buildDefaultPosCustomer, type PosSelectedCustomer } from '../lib/posCheckoutHelpers';
 import type { PosStrings, UiLocale } from '../lib/posLocale';
 import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
-export interface PosSelectedCustomer {
-  partyId?: string;
-  taxIdType: string;
-  taxIdNumber: string;
-  displayName: string;
-  phone?: string;
-}
+export type { PosSelectedCustomer };
 
 export const ANONYMOUS_POS_CUSTOMER: PosSelectedCustomer = {
   taxIdType: 'V',
   taxIdNumber: '00000000-0',
   displayName: 'CONTRIBUYENTE ANÓNIMO',
 };
+
+export function parseCustomerSearchQuery(rawInput: string, prefixes: readonly string[]): { parsedType: string; parsedNum: string } {
+  const raw = rawInput.trim();
+  const defaultPrefix = prefixes[0] ?? 'V';
+  const knownTokens = Array.from(new Set([...prefixes, 'V', 'E', 'J', 'G', 'EIN', 'VAT', 'NIT', 'CC', 'RFC', 'PASSPORT', 'OTHER']))
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const knownPrefixPattern = new RegExp(`^(${knownTokens.join('|')})[-.\\s]+(.+)$`, 'i');
+  const compactPrefixMatch = /^([VEJGP])(\d.+)$/i.exec(raw);
+  const match = knownPrefixPattern.exec(raw) ?? compactPrefixMatch;
+  return {
+    parsedType: match?.[1]?.toUpperCase() ?? defaultPrefix,
+    parsedNum: (match?.[2] ?? raw).trim(),
+  };
+}
 
 type CustomerApiTaxIdType = 'RIF' | 'CEDULA' | 'NIT' | 'RFC' | 'EIN' | 'SSN' | 'PASSPORT';
 
@@ -120,9 +129,7 @@ export function PosConfirmCustomerBox({
     setSearching(true);
     setClientMsg(null);
     try {
-      const prefixMatch = /^([A-Z]{1,8})[-.\s]+(.+)$/i.exec(raw) ?? /^([VEJGP])[-.\s]*(.+)$/i.exec(raw);
-      const parsedType = prefixMatch?.[1]?.toUpperCase() ?? defaultPrefix;
-      const parsedNum = (prefixMatch?.[2] ?? raw).trim();
+      const { parsedType, parsedNum } = parseCustomerSearchQuery(raw, prefixes);
       const res = await rpc.api.customers.parties.$get({ query: { search: parsedNum, limit: '10' } });
       const data = res.ok ? await res.json() : { items: [] };
       const match = (data.items ?? []).find(
@@ -193,7 +200,7 @@ export function PosConfirmCustomerBox({
         <button
           type="button"
           onClick={() => {
-            onSelectCustomer(isSeniat ? ANONYMOUS_POS_CUSTOMER : { taxIdType: defaultPrefix, taxIdNumber: localization.anonymousTaxId, displayName: localization.anonymousCustomerLabel.toUpperCase() });
+            onSelectCustomer(isSeniat ? ANONYMOUS_POS_CUSTOMER : buildDefaultPosCustomer(localization));
             setShowCreateForm(false);
           }}
           className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-status-success-border bg-status-success-bg px-3 text-xs font-bold text-status-success-text hover:opacity-90"

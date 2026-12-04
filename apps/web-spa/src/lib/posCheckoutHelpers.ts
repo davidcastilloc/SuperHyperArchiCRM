@@ -1,7 +1,44 @@
+import type { CommerceLocalizationConfig } from '@shac/kernel';
 import type { PosPaymentMethodDraft } from './posTaxAndTender';
 import { applyLineDiscountMinor } from './usePosScanner';
 import { parseMajorToMinor } from '../views/phase2-format';
 import type { PosCartLine } from '../views/PosReceiptPanel';
+
+export interface PosSelectedCustomer {
+  partyId?: string;
+  taxIdType: string;
+  taxIdNumber: string;
+  displayName: string;
+  phone?: string;
+}
+
+export interface CheckoutCustomerOverride {
+  partyId?: string | null;
+  customerSnapshot?: Record<string, unknown>;
+}
+
+export function buildDefaultPosCustomer(localization: CommerceLocalizationConfig): PosSelectedCustomer {
+  const defaultPrefix = localization.taxIdPrefixes[0] ?? 'V';
+  const prefixMatch = /^(VAT|PASSPORT|EIN|SSN|NIT|RFC|RIF|[VEJGP])[-.\s]+(.+)$/i.exec(localization.anonymousTaxId.trim());
+  return {
+    taxIdType: prefixMatch?.[1]?.toUpperCase() ?? defaultPrefix,
+    taxIdNumber: (prefixMatch?.[2] ?? localization.anonymousTaxId).trim(),
+    displayName: localization.anonymousCustomerLabel.toUpperCase(),
+  };
+}
+
+export function resolveCheckoutCustomerOverride(params: {
+  basePartyId?: string;
+  baseCustomerSnapshot?: Record<string, unknown>;
+  override?: CheckoutCustomerOverride;
+}): { partyId?: string; customerSnapshot?: Record<string, unknown> } {
+  const partyId = params.override?.partyId === null ? undefined : (params.override?.partyId ?? params.basePartyId);
+  const customerSnapshot = params.override?.customerSnapshot ?? params.baseCustomerSnapshot;
+  return {
+    ...(partyId ? { partyId } : {}),
+    ...(customerSnapshot ? { customerSnapshot } : {}),
+  };
+}
 
 export interface PersistedPosState {
   shiftId: string;
