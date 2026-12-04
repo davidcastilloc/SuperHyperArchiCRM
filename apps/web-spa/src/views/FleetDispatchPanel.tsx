@@ -1,47 +1,105 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Eraser, Plus, Truck } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Eraser, MapPin, Plus, Snowflake, Truck } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { DataTable, StatusBadge } from '@shac/ui';
-import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
+import { useLocale } from '../lib/marketProfile';
+import { computeFleetCapacityMetrics } from '../lib/wmsHelpers';
+import { getWmsStrings } from '../lib/wmsLocale';
+import { INPUT_CLS, parseNonNegInt, readApiError, type Phase2ViewProps } from './phase2-format';
+
+const SIGNATURE_STROKE = '#2563eb';
+
+export interface FleetVehicleItem {
+  id: string;
+  vehicleCode: string;
+  plateNumber: string;
+  driverName: string;
+  isColdChain?: boolean;
+  maxWeightGrams?: number;
+  maxPallets?: number;
+}
 
 interface FleetDispatchPanelProps {
   rpc: Phase2ViewProps['rpc'];
-  vehicles: Array<{ id: string; vehicleCode: string; plateNumber: string; driverName: string }>;
+  vehicles: FleetVehicleItem[];
   orders: Array<{ id: string; orderNumber: string }>;
   ops: Array<{ id: string; kind: string; code: string; status: string }>;
   opsLoading: boolean;
+  defaultLoadWeightKg?: number;
+  defaultLoadPallets?: number;
+  defaultRequiresColdChain?: boolean;
   onStatus: (msg: string) => void;
   onError: (msg: string | null) => void;
 }
 
-/** Fleet vehicle registry, e-POD canvas signature capture, and dispatch audit table. */
-export function FleetDispatchPanel({ rpc, vehicles, orders, ops, opsLoading, onStatus, onError }: FleetDispatchPanelProps) {
+function CapacityMeter({ label, valueLabel, pct, over }: { label: string; valueLabel: string; pct: number; over: boolean }) {
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="flex items-center justify-between gap-2 font-mono tabular-nums">
+        <span className="text-muted-foreground">{label}:</span>
+        <span className="font-semibold text-foreground">{valueLabel} ({pct}%)</span>
+      </div>
+      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div className={`h-full rounded-full transition-all ${over ? 'bg-status-error-icon' : 'bg-primary'}`} style={{ width: `${Math.min(100, pct)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** Stitch 5C Fleet vehicle registry, capacity/cold-chain guard, GPS & e-POD canvas signature. */
+export function FleetDispatchPanel({
+  rpc, vehicles, orders, ops, opsLoading,
+  defaultLoadWeightKg = 420, defaultLoadPallets = 2, defaultRequiresColdChain = false,
+  onStatus, onError,
+}: FleetDispatchPanelProps) {
+  const [locale] = useLocale();
+  const s = getWmsStrings(locale);
   const queryClient = useQueryClient();
-  const [newVehCode, setNewVehCode] = useState('');
-  const [newVehPlate, setNewVehPlate] = useState('');
-  const [newVehDriver, setNewVehDriver] = useState('');
+  const [draftVeh, setDraftVeh] = useState({ code: '', plate: '', driver: '', cold: false, maxKg: '1200', maxPallets: '4' });
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState('');
+  const [loadWeightKg, setLoadWeightKg] = useState(String(defaultLoadWeightKg));
+  const [loadPallets, setLoadPallets] = useState(String(defaultLoadPallets));
+  const [requiresColdChain, setRequiresColdChain] = useState(defaultRequiresColdChain);
+  const [gps, setGps] = useState({ lat: '10.4806', lng: '-66.9036' });
   const [recipient, setRecipient] = useState('');
   const [signaturePath, setSignaturePath] = useState('');
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawingRef = useRef(false);
 
+  const activeVehicle = vehicles.find((v) => v.id === (selectedVehicleId || vehicles[0]?.id));
+  const activeOrder = orders.find((o) => o.id === (selectedOrderId || orders[0]?.id));
+  const loadWeightGrams = parseNonNegInt(loadWeightKg, 0) * 1000;
+  const loadPalletsInt = parseNonNegInt(loadPallets, 0);
+  const metrics = computeFleetCapacityMetrics({
+    loadWeightGrams,
+    maxWeightGrams: activeVehicle?.maxWeightGrams ?? 1_200_000,
+    loadPallets: loadPalletsInt,
+    maxPallets: activeVehicle?.maxPallets ?? 4,
+    vehicleColdChain: Boolean(activeVehicle?.isColdChain),
+    requiresColdChain,
+  });
+
   const registerVehicleMutation = useMutation({
     mutationFn: async () => {
       const res = await rpc.api.wms.vehicles.$post({
-        json: { vehicleCode: newVehCode.trim(), plateNumber: newVehPlate.trim(), driverName: newVehDriver.trim() || undefined, isColdChain: false },
+        json: {
+          vehicleCode: draftVeh.code.trim(),
+          plateNumber: draftVeh.plate.trim(),
+          driverName: draftVeh.driver.trim() || undefined,
+          isColdChain: draftVeh.cold,
+          maxWeightGrams: Math.max(1, parseNonNegInt(draftVeh.maxKg, 1200)) * 1000,
+          maxPallets: Math.min(100, Math.max(1, parseNonNegInt(draftVeh.maxPallets, 4))),
+        },
       });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
     onSuccess: (v) => {
       onError(null);
-      setNewVehCode('');
-      setNewVehPlate('');
-      setNewVehDriver('');
+      setDraftVeh((d) => ({ ...d, code: '', plate: '', driver: '' }));
       setSelectedVehicleId(v.id);
-      onStatus(`Vehículo ${v.vehicleCode} registrado.`);
+      onStatus(`${s.fleet.vehicle} ${v.vehicleCode} OK.`);
       void queryClient.invalidateQueries({ queryKey: ['wms', 'vehicles'] });
     },
     onError: (err: Error) => onError(err.message),
@@ -49,20 +107,20 @@ export function FleetDispatchPanel({ rpc, vehicles, orders, ops, opsLoading, onS
 
   const epodMutation = useMutation({
     mutationFn: async () => {
-      const veh = vehicles.find((v) => v.id === (selectedVehicleId || vehicles[0]?.id));
-      const ord = orders.find((o) => o.id === (selectedOrderId || orders[0]?.id));
+      const latNum = Number.parseFloat(gps.lat), lngNum = Number.parseFloat(gps.lng);
       const res = await rpc.api.wms.fleet.epod.$post({
         json: {
           clientMutationId: crypto.randomUUID(),
-          vehicleId: veh?.id ?? 'veh_default',
-          orderId: ord?.id ?? 'ord_default',
+          vehicleId: activeVehicle?.id ?? 'veh_default',
+          orderId: activeOrder?.id ?? 'ord_default',
           epodRecipientName: recipient.trim() || 'Receptor Conforme',
-          epodSignatureSvg: `<svg viewBox="0 0 420 110"><path d="${signaturePath || 'M 10 30 L 80 30'}" stroke="#2563EB" fill="none"/></svg>`,
-          epodPhotoR2Key: `epod/${ord?.orderNumber ?? 'delivery'}-${Date.now()}.png`,
-          epodLat: 10.4806,
-          epodLng: -66.9036,
-          loadWeightGrams: 1000,
-          loadPallets: 1,
+          epodSignatureSvg: `<svg viewBox="0 0 360 110"><path d="${signaturePath || 'M 10 30 L 80 30'}" stroke="${SIGNATURE_STROKE}" fill="none"/></svg>`,
+          epodPhotoR2Key: `epod/${activeOrder?.orderNumber ?? 'delivery'}-${Date.now()}.png`,
+          epodLat: Number.isFinite(latNum) ? latNum : 10.4806,
+          epodLng: Number.isFinite(lngNum) ? lngNum : -66.9036,
+          loadWeightGrams,
+          loadPallets: loadPalletsInt,
+          requiresColdChain,
         },
       });
       if (!res.ok) throw await readApiError(res);
@@ -73,10 +131,22 @@ export function FleetDispatchPanel({ rpc, vehicles, orders, ops, opsLoading, onS
       setRecipient('');
       clearSignature();
       void queryClient.invalidateQueries({ queryKey: ['wms', 'fleet-and-qc'] });
-      onStatus('Entrega confirmada con firma digital e-POD.');
+      onStatus(locale === 'en' ? 'Delivery confirmed with e-POD signature.' : 'Entrega confirmada con firma digital e-POD.');
     },
     onError: (err: Error) => onError(err.message),
   });
+
+  function captureGps() {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      onStatus(locale === 'en' ? 'GPS unavailable in browser, using manual coordinates.' : 'GPS no disponible; usando coordenadas manuales.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { setGps({ lat: pos.coords.latitude.toFixed(4), lng: pos.coords.longitude.toFixed(4) }); onError(null); },
+      (err) => onError(err.message),
+      { enableHighAccuracy: true, timeout: 6000 },
+    );
+  }
 
   function clearSignature() {
     setSignaturePath('');
@@ -89,8 +159,7 @@ export function FleetDispatchPanel({ rpc, vehicles, orders, ops, opsLoading, onS
     if (!canvas) return;
     drawingRef.current = true;
     const rect = canvas.getBoundingClientRect();
-    const x = Math.round(e.clientX - rect.left);
-    const y = Math.round(e.clientY - rect.top);
+    const x = Math.round(e.clientX - rect.left), y = Math.round(e.clientY - rect.top);
     const ctx = canvas.getContext('2d');
     ctx?.beginPath();
     ctx?.moveTo(x, y);
@@ -99,70 +168,131 @@ export function FleetDispatchPanel({ rpc, vehicles, orders, ops, opsLoading, onS
 
   function onPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
     if (!drawingRef.current || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = Math.round(e.clientX - rect.left);
-    const y = Math.round(e.clientY - rect.top);
-    const ctx = canvasRef.current.getContext('2d');
-    if (ctx) { ctx.lineWidth = 2; ctx.strokeStyle = '#2563EB'; ctx.lineTo(x, y); ctx.stroke(); }
+    const canvas = canvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round(e.clientX - rect.left), y = Math.round(e.clientY - rect.top);
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = (typeof getComputedStyle === 'function' ? getComputedStyle(canvas).color : '') || SIGNATURE_STROKE;
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
     setSignaturePath((p) => `${p} L ${x} ${y}`);
   }
 
+  const r2Preview = `epod-${(activeOrder?.orderNumber ?? '0198').toLowerCase()}.png`;
   return (
-    <div className="space-y-4">
-      <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (newVehCode.trim() && newVehPlate.trim()) registerVehicleMutation.mutate(); }} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-4">
-        <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Código Unidad</span><input value={newVehCode} onChange={(e) => setNewVehCode(e.target.value)} placeholder="VAN-02" className={`${INPUT_CLS} w-full font-mono`} /></label>
-        <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Placa</span><input value={newVehPlate} onChange={(e) => setNewVehPlate(e.target.value)} placeholder="XYZ-991" className={`${INPUT_CLS} w-full font-mono`} /></label>
-        <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Chofer</span><input value={newVehDriver} onChange={(e) => setNewVehDriver(e.target.value)} placeholder="Carlos Pérez" className={`${INPUT_CLS} w-full`} /></label>
+    <div className="min-w-0 space-y-4">
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (draftVeh.code.trim() && draftVeh.plate.trim()) registerVehicleMutation.mutate(); }} className="grid min-w-0 grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-xs sm:grid-cols-3 lg:grid-cols-6">
+        <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.fleet.vehicleCode}</span><input value={draftVeh.code} onChange={(e) => setDraftVeh((d) => ({ ...d, code: e.target.value }))} placeholder="VAN-02" className={`${INPUT_CLS} w-full font-mono`} /></label>
+        <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.fleet.plate}</span><input value={draftVeh.plate} onChange={(e) => setDraftVeh((d) => ({ ...d, plate: e.target.value }))} placeholder="XYZ-991" className={`${INPUT_CLS} w-full font-mono`} /></label>
+        <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.fleet.driver}</span><input value={draftVeh.driver} onChange={(e) => setDraftVeh((d) => ({ ...d, driver: e.target.value }))} placeholder="Carlos Pérez" className={`${INPUT_CLS} w-full`} /></label>
+        <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.fleet.maxWeightKg}</span><input type="number" min={1} value={draftVeh.maxKg} onChange={(e) => setDraftVeh((d) => ({ ...d, maxKg: e.target.value }))} className={`${INPUT_CLS} w-full font-mono tabular-nums`} /></label>
+        <div className="flex min-w-0 items-end gap-2">
+          <label className="min-w-0 flex-1 space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.fleet.maxPallets}</span><input type="number" min={1} max={100} value={draftVeh.maxPallets} onChange={(e) => setDraftVeh((d) => ({ ...d, maxPallets: e.target.value }))} className={`${INPUT_CLS} w-full font-mono tabular-nums`} /></label>
+          <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium"><input type="checkbox" checked={draftVeh.cold} onChange={(e) => setDraftVeh((d) => ({ ...d, cold: e.target.checked }))} className="size-3.5 accent-primary" /><Snowflake className="size-3.5 text-status-info-icon" /></label>
+        </div>
         <button type="submit" disabled={registerVehicleMutation.isPending} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-semibold hover:bg-muted">
-          <Plus className="size-3.5" /><span>Registrar Vehículo</span>
+          <Plus className="size-3.5" /><span>{s.fleet.registerVehicleBtn}</span>
         </button>
       </form>
 
-      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <label className="space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">Vehículo</span>
-            <select value={selectedVehicleId || vehicles[0]?.id || ''} onChange={(e) => setSelectedVehicleId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>
-              {vehicles.length === 0 ? <option value="">Sin vehículos (registra uno arriba)</option> : null}
+      <div className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-xs">
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40 text-foreground"><Truck className="size-4" /></span>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-foreground">{activeVehicle ? `${activeVehicle.vehicleCode} · ${activeVehicle.plateNumber}` : s.fleet.vehicle}</p>
+              <p className="truncate text-xs text-muted-foreground">{s.fleet.driver}: {activeVehicle?.driverName || '—'}</p>
+            </div>
+          </div>
+          <StatusBadge label={activeVehicle?.isColdChain ? s.fleet.coldChainBadge : s.fleet.ambientBadge} tone={activeVehicle?.isColdChain ? 'info' : 'neutral'} icon={activeVehicle?.isColdChain ? <Snowflake className="size-3" /> : undefined} />
+        </div>
+
+        <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.fleet.weightLoad} (kg)</span><input type="number" min={0} value={loadWeightKg} onChange={(e) => setLoadWeightKg(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} /></label>
+          <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.fleet.palletsLoad}</span><input type="number" min={0} value={loadPallets} onChange={(e) => setLoadPallets(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} /></label>
+          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 self-end rounded-md border border-border bg-background px-3 text-xs font-medium"><input type="checkbox" checked={requiresColdChain} onChange={(e) => setRequiresColdChain(e.target.checked)} className="size-4 accent-primary" /><Snowflake className="size-3.5 text-status-info-icon" /><span>{s.fleet.requiresColdChain}</span></label>
+        </div>
+
+        <div className="space-y-2">
+          <CapacityMeter label={s.fleet.weightLoad} valueLabel={metrics.weightLabel} pct={metrics.weightPct} over={metrics.overWeight} />
+          <CapacityMeter label={s.fleet.palletsLoad} valueLabel={metrics.palletsLabel} pct={metrics.palletPct} over={metrics.overPallets} />
+        </div>
+
+        {!metrics.canDispatch ? (
+          <div role="alert" className="space-y-1 rounded-lg border border-status-error-border bg-status-error-bg px-3 py-2 text-xs font-medium text-status-error-text">
+            <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="size-3.5 shrink-0" /><span>{s.fleet.err422Hint}</span></div>
+            {metrics.coldChainConflict ? <p>COLD_CHAIN_REQUIRED · {s.fleet.coldChainConflictHint}</p> : null}
+            {metrics.overWeight || metrics.overPallets ? <p>VEHICLE_CAPACITY_EXCEEDED · {s.fleet.overloadHint}</p> : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-xs">
+        <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <label className="min-w-0 space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">{s.fleet.vehicle}</span>
+            <select value={selectedVehicleId || vehicles[0]?.id || ''} onChange={(e) => setSelectedVehicleId(e.target.value)} className={`${INPUT_CLS} min-h-11 w-full`}>
+              {vehicles.length === 0 ? <option value="">—</option> : null}
               {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleCode} · {v.plateNumber}</option>)}
             </select>
           </label>
-          <label className="space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">Orden de Despacho</span>
-            <select value={selectedOrderId || orders[0]?.id || ''} onChange={(e) => setSelectedOrderId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>
+          <label className="min-w-0 space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">{s.fleet.order}</span>
+            <select value={selectedOrderId || orders[0]?.id || ''} onChange={(e) => setSelectedOrderId(e.target.value)} className={`${INPUT_CLS} min-h-11 w-full`}>
               {orders.length === 0 ? <option value="ord_demo">ORD-DEMO</option> : null}
               {orders.map((o) => <option key={o.id} value={o.id}>{o.orderNumber}</option>)}
             </select>
           </label>
-          <label className="space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">Receptor e-POD</span>
-            <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder="Nombre receptor" className={`${INPUT_CLS} h-11 w-full`} />
-          </label>
         </div>
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-muted-foreground">Firma Digital en Pantalla (e-POD)</span>
-            <button type="button" onClick={clearSignature} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
-              <Eraser className="size-3" /><span>Limpiar trazo</span>
-            </button>
+
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <StatusBadge label={`${s.fleet.gpsVerifiedBadge} · ${gps.lat}, ${gps.lng}`} tone="success" icon={<MapPin className="size-3" />} className="font-mono tabular-nums" />
+          <button type="button" onClick={captureGps} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted">
+            <MapPin className="size-3" /><span>{s.fleet.gpsCaptureBtn}</span>
+          </button>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <input aria-label="GPS Latitude" value={gps.lat} onChange={(e) => setGps((g) => ({ ...g, lat: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 flex-1 font-mono text-xs tabular-nums`} />
+            <input aria-label="GPS Longitude" value={gps.lng} onChange={(e) => setGps((g) => ({ ...g, lng: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 flex-1 font-mono text-xs tabular-nums`} />
           </div>
-          <canvas ref={canvasRef} width={420} height={110} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={() => { drawingRef.current = false; }} onPointerLeave={() => { drawingRef.current = false; }} className="w-full max-w-md touch-none rounded-lg border border-dashed border-border bg-background" />
         </div>
-        <button type="button" disabled={epodMutation.isPending} onClick={() => epodMutation.mutate()} className="inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground">
-          <Truck className="size-3.5" /><span>{epodMutation.isPending ? 'Enviando...' : 'Confirmar Entrega e-POD'}</span>
-        </button>
+
+        <label className="block min-w-0 space-y-1 text-xs">
+          <span className="font-medium text-muted-foreground">{s.fleet.recipient}</span>
+          <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder="María Gómez · V-18.450.221" className={`${INPUT_CLS} min-h-12 w-full`} />
+        </label>
+
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-muted-foreground">{s.fleet.signatureLabel}</span>
+            <button type="button" onClick={clearSignature} className="inline-flex items-center gap-1 font-medium text-primary hover:underline"><Eraser className="size-3" /><span>{s.fleet.clearSignatureBtn}</span></button>
+          </div>
+          <canvas ref={canvasRef} width={360} height={110} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={() => { drawingRef.current = false; }} onPointerLeave={() => { drawingRef.current = false; }} className="w-full max-w-full touch-none rounded-lg border border-dashed border-border bg-background text-primary" />
+          <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-foreground"><Camera className="size-3.5 shrink-0" /><span className="truncate">{locale === 'en' ? `R2 Photo Evidence (${r2Preview})` : `Foto Evidencia R2 adjunta (${r2Preview})`}</span></span>
+            <CheckCircle2 className="size-4 shrink-0 text-status-success-icon" />
+          </div>
+        </div>
+
+        <div className="sticky bottom-2 z-10 pt-1">
+          <button type="button" disabled={epodMutation.isPending} onClick={() => epodMutation.mutate()} className="inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-checkout px-4 text-sm font-semibold text-checkout-foreground shadow-sm hover:opacity-95 disabled:opacity-50">
+            <Truck className="size-4" /><span>{epodMutation.isPending ? s.fleet.sendingBtn : s.fleet.confirmEpodBtn}</span>
+          </button>
+        </div>
       </div>
 
       <DataTable
         columns={[
-          { id: 'kind', header: 'Tipo', cell: (r) => <StatusBadge label={r.kind} tone="info" /> },
-          { id: 'code', header: 'Unidad / SKU', cell: (r) => <span className="font-mono text-xs">{r.code}</span> },
-          { id: 'st', header: 'Estado', cell: (r) => <StatusBadge label={r.status} tone="success" appearance="dot" /> },
+          { id: 'kind', header: locale === 'en' ? 'Kind' : 'Tipo', cell: (r) => <StatusBadge label={r.kind} tone="info" /> },
+          { id: 'code', header: locale === 'en' ? 'Unit / SKU' : 'Unidad / SKU', cell: (r) => <span className="font-mono text-xs">{r.code}</span> },
+          { id: 'st', header: locale === 'en' ? 'Status' : 'Estado', cell: (r) => <StatusBadge label={r.status} tone="success" appearance="dot" /> },
         ]}
         data={ops}
         getRowId={(r) => r.id}
         loading={opsLoading}
-        emptyTitle="Sin movimientos de flota o conteo aún"
+        emptyTitle={s.fleet.emptyOpsTitle}
       />
     </div>
   );

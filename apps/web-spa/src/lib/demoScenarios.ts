@@ -181,6 +181,23 @@ export const SOP_CHEAT_SHEETS: readonly SopCheatSheet[] = [
       'Emitir pases QR con envío directo por WhatsApp al visitante.',
     ],
   },
+  {
+    id: 'sop-wms',
+    title: 'SOP WMS · GS1-128, Semáforo FEFO, Bins Code128 & Flota e-POD 360px',
+    shortcuts: [
+      { keys: 'F2 · GS1-128', action: 'Escanear (01)(10)(17) para autocompletar GTIN, lote y vencimiento' },
+      { keys: 'FEFO · Lot', action: 'Inspeccionar lote, ejecutar transfer-lot o quarantine-lot con motivo auditado' },
+      { keys: 'Code128 Bins', action: 'Topología /wms-locations con zonas frías (°C) y toggle Operativa/Bloqueada' },
+      { keys: 'Picking + BO', action: 'Picking doble partida con Backorder automático si done < demanded' },
+      { keys: 'Flota e-POD', action: 'Validación 360px de peso (kg), paletas, cadena de frío, GPS y firma e-POD' },
+    ],
+    checklist: [
+      'Recibir mercancía con lector GS1-128 en /wms y ubicar en bin frío o ambiente (/wms-locations Code128).',
+      'Seguir Semáforo FEFO (FEFO #1 primero): usar transfer-lot entre bins o quarantine-lot ante daño/vencimiento.',
+      'Procesar Picking doble partida: el sistema genera Backorder automático por unidades pendientes.',
+      'En móvil 360px (/labels-fleet), validar peso, paletas, cadena de frío, GPS y firma digital para confirmar e-POD.',
+    ],
+  },
 ];
 
 export interface ScenarioProgressState {
