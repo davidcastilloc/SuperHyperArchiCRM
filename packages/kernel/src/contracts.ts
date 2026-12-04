@@ -68,17 +68,30 @@ export interface CommerceLocalizationConfig {
   fiscalAdapter: 've_seniat_hka' | 'us_sales_tax' | 'co_dian' | 'mx_sat' | 'none';
 }
 
+export interface CommerceCashClosingConfig {
+  blindMode: boolean;
+  enableRecountGate: boolean;
+  varianceToleranceMinor: number;
+  requireReasonOnVariance: boolean;
+  requireSupervisorPinOnVariance: boolean;
+}
+
 export interface RegionalCommerceConfig {
   taxRates: CommerceTaxRateConfig[];
   paymentMethods: CommercePaymentMethodConfig[];
   tipping: CommerceTippingConfig;
   localization: CommerceLocalizationConfig;
+  cashClosing?: CommerceCashClosingConfig;
 }
+
+export type RegionalCommerceOverride = Omit<Partial<RegionalCommerceConfig>, 'cashClosing'> & {
+  cashClosing?: Partial<CommerceCashClosingConfig>;
+};
 
 export interface BranchCommerceOverride {
   regionPack?: RegionPackId;
   currency?: Partial<CurrencyProfile>;
-  commerce?: Partial<RegionalCommerceConfig>;
+  commerce?: RegionalCommerceOverride;
 }
 
 export interface TenantMarketProfile {

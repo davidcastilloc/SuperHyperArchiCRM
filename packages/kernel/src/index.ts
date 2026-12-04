@@ -7,6 +7,7 @@ export {
   type CommandDescriptor,
   type CommandModuleManifest,
   type CommandSpec,
+  type CommerceCashClosingConfig,
   type CommerceLocalizationConfig,
   type CommercePaymentMethodConfig,
   type CommerceTaxRateConfig,
@@ -22,6 +23,7 @@ export {
   type McpToolMetadata,
   type ModuleManifest,
   type RegionalCommerceConfig,
+  type RegionalCommerceOverride,
   type RegionPackId,
   type TenantMarketProfile,
 } from './contracts.js';
@@ -82,6 +84,7 @@ export {
 
 export {
   cloneRegionalCommerceConfig,
+  DEFAULT_CASH_CLOSING_CONFIG,
   getDefaultCurrencyProfile,
   getDefaultRegionalCommerceConfig,
   mergeRegionalCommerceConfig,

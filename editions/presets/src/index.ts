@@ -39,6 +39,7 @@ export {
 export {
   BranchCommerceOverrideSchema,
   cloneRegionalCommerceConfig,
+  CommerceCashClosingConfigSchema,
   CommerceLocalizationConfigSchema,
   CommercePaymentMethodConfigSchema,
   CommerceTaxRateConfigSchema,
@@ -47,6 +48,7 @@ export {
   getDefaultRegionalCommerceConfig,
   mergeRegionalCommerceConfig,
   RegionalCommerceConfigSchema,
+  RegionalCommerceOverrideSchema,
   resolveEffectiveBranchCommerce,
   type ResolvedBranchCommerce,
 } from './commerce-presets.js';

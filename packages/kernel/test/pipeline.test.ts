@@ -266,6 +266,13 @@ describe('@shac/kernel pipeline guards', () => {
           anonymousTaxId: 'V-00000000-0',
           fiscalAdapter: 've_seniat_hka',
         },
+        cashClosing: {
+          blindMode: false,
+          enableRecountGate: true,
+          varianceToleranceMinor: 150,
+          requireReasonOnVariance: true,
+          requireSupervisorPinOnVariance: true,
+        },
       },
       branchCommerceOverrides: {
         org_miami: {
@@ -273,6 +280,7 @@ describe('@shac/kernel pipeline guards', () => {
           currency: { baseCurrency: 'USD', operatingCurrencies: ['USD'], rateSource: 'manual', enforceAccountCurrencyMatch: true },
           commerce: {
             tipping: { enabled: true, presetsBps: [1500, 1800, 2000], allowCustom: true, basis: 'pre_tax_subtotal' },
+            cashClosing: { requireSupervisorPinOnVariance: false, varianceToleranceMinor: 500 },
           },
         },
       },
@@ -282,7 +290,18 @@ describe('@shac/kernel pipeline guards', () => {
     expect(loaded.commerce?.tipping.enabled).toBe(true);
     expect(loaded.commerce?.paymentMethods[0]?.tenderTaxBps).toBe(300);
     expect(loaded.commerce?.paymentMethods[0]?.tenderTaxLabel).toBe('IGTF (3%)');
+    expect(loaded.commerce?.cashClosing).toEqual({
+      blindMode: false,
+      enableRecountGate: true,
+      varianceToleranceMinor: 150,
+      requireReasonOnVariance: true,
+      requireSupervisorPinOnVariance: true,
+    });
     expect(loaded.branchCommerceOverrides?.['org_miami']?.regionPack).toBe('us');
     expect(loaded.branchCommerceOverrides?.['org_miami']?.commerce?.tipping?.enabled).toBe(true);
+    expect(loaded.branchCommerceOverrides?.['org_miami']?.commerce?.cashClosing).toEqual({
+      requireSupervisorPinOnVariance: false,
+      varianceToleranceMinor: 500,
+    });
   });
 });

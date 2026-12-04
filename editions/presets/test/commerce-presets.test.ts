@@ -274,4 +274,42 @@ describe('@shac/editions regional commerce presets & branch resolver', () => {
     expect(switched.commerce?.tipping.presetsBps).toEqual([1500, 2000, 2500]);
     expect(switched.activeModules).toEqual(initial.activeModules);
   });
+
+  it('provides cashClosing defaults, merges partial branch overrides, and persists via applyAppStoreToggle', () => {
+    const def = {
+      blindMode: true,
+      enableRecountGate: true,
+      varianceToleranceMinor: 0,
+      requireReasonOnVariance: true,
+      requireSupervisorPinOnVariance: false,
+    };
+    for (const region of ['ve', 'us', 'global'] as const) {
+      expect(getDefaultRegionalCommerceConfig(region).cashClosing).toEqual(def);
+    }
+
+    const base = buildMarketProfileFromPreset({
+      deploymentId: 'dep-cc',
+      tenantId: 'ten-cc',
+      editionPreset: 'retail-pos',
+      regionPack: 've',
+    });
+
+    const updated = applyAppStoreToggle(base, {
+      commerceOverride: { cashClosing: { blindMode: false, varianceToleranceMinor: 100 } },
+      branchOverride: {
+        orgId: 'org-miami',
+        override: { regionPack: 'us', commerce: { cashClosing: { requireSupervisorPinOnVariance: true, varianceToleranceMinor: 250 } } },
+      },
+    });
+
+    expect(updated.commerce?.cashClosing).toEqual({ ...def, blindMode: false, varianceToleranceMinor: 100 });
+    expect(updated.branchCommerceOverrides?.['org-miami']?.commerce?.cashClosing).toEqual({
+      requireSupervisorPinOnVariance: true, varianceToleranceMinor: 250,
+    });
+    expect(resolveEffectiveBranchCommerce(updated, 'org-miami').commerce.cashClosing).toEqual({
+      ...def, requireSupervisorPinOnVariance: true, varianceToleranceMinor: 250,
+    });
+    const legacyCommerce = { ...getDefaultRegionalCommerceConfig('ve'), cashClosing: undefined };
+    expect(resolveEffectiveBranchCommerce({ regionPack: 've', commerce: legacyCommerce }, 'org-x').commerce.cashClosing).toEqual(def);
+  });
 });

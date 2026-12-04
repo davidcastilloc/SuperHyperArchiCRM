@@ -3,7 +3,7 @@ import type {
   CurrencyProfile,
   EditionPresetId,
   MarketVocabulary,
-  RegionalCommerceConfig,
+  RegionalCommerceOverride,
   RegionPackId,
   TenantMarketProfile,
 } from '@shac/kernel';
@@ -13,7 +13,7 @@ import {
   CurrencyOverrideSchema,
   getDefaultRegionalCommerceConfig,
   mergeRegionalCommerceConfig,
-  RegionalCommerceConfigSchema,
+  RegionalCommerceOverrideSchema,
 } from './commerce-presets.js';
 import {
   FAMILY_PACKS,
@@ -40,7 +40,7 @@ export interface BuildMarketProfileInput {
   extraModules?: readonly string[];
   vocabularyOverride?: Partial<MarketVocabulary>;
   currencyOverride?: Partial<CurrencyProfile>;
-  commerceOverride?: Partial<RegionalCommerceConfig>;
+  commerceOverride?: RegionalCommerceOverride;
   entitlementsOverride?: Partial<EditionEntitlements>;
   federationOverride?: Partial<TenantMarketProfile['federation']>;
   updatedAt?: string;
@@ -66,7 +66,7 @@ export const AppStoreToggleSchema = z.object({
   regionPack: RegionPackIdSchema.optional(),
   resetCommerceToRegionPreset: z.boolean().optional(),
   currencyOverride: CurrencyOverrideSchema.optional(),
-  commerceOverride: RegionalCommerceConfigSchema.partial().optional(),
+  commerceOverride: RegionalCommerceOverrideSchema.optional(),
   branchOverride: z
     .object({
       orgId: z.string().min(1),

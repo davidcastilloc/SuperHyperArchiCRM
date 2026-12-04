@@ -1,9 +1,19 @@
 import type {
   BranchCommerceOverride,
+  CommerceCashClosingConfig,
   CurrencyProfile,
   RegionalCommerceConfig,
+  RegionalCommerceOverride,
   RegionPackId,
 } from './contracts.js';
+
+export const DEFAULT_CASH_CLOSING_CONFIG: CommerceCashClosingConfig = {
+  blindMode: true,
+  enableRecountGate: true,
+  varianceToleranceMinor: 0,
+  requireReasonOnVariance: true,
+  requireSupervisorPinOnVariance: false,
+};
 
 export const REGION_DEFAULT_CURRENCIES: Readonly<Record<RegionPackId, CurrencyProfile>> = {
   ve: {
@@ -73,6 +83,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       anonymousTaxId: 'V-00000000-0',
       fiscalAdapter: 've_seniat_hka',
     },
+    cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
   },
   us: {
     taxRates: [
@@ -98,6 +109,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       anonymousTaxId: 'WALK-IN',
       fiscalAdapter: 'us_sales_tax',
     },
+    cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
   },
   global: {
     taxRates: [
@@ -122,6 +134,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       anonymousTaxId: 'ANONYMOUS',
       fiscalAdapter: 'none',
     },
+    cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
   },
   co: {
     taxRates: [
@@ -148,6 +161,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       anonymousTaxId: '222222222222',
       fiscalAdapter: 'co_dian',
     },
+    cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
   },
   mx: {
     taxRates: [
@@ -173,6 +187,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       anonymousTaxId: 'XAXX010101000',
       fiscalAdapter: 'mx_sat',
     },
+    cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
   },
 };
 
@@ -182,12 +197,13 @@ export function cloneRegionalCommerceConfig(config: RegionalCommerceConfig): Reg
     paymentMethods: config.paymentMethods.map((method) => ({ ...method })),
     tipping: { ...config.tipping, presetsBps: [...config.tipping.presetsBps] },
     localization: { ...config.localization, taxIdPrefixes: [...config.localization.taxIdPrefixes] },
+    cashClosing: { ...DEFAULT_CASH_CLOSING_CONFIG, ...config.cashClosing },
   };
 }
 
 export function mergeRegionalCommerceConfig(
   base: RegionalCommerceConfig,
-  override?: Partial<RegionalCommerceConfig>,
+  override?: RegionalCommerceOverride,
 ): RegionalCommerceConfig {
   if (!override) return cloneRegionalCommerceConfig(base);
   return {
@@ -203,6 +219,7 @@ export function mergeRegionalCommerceConfig(
       ...override.localization,
       taxIdPrefixes: [...(override.localization?.taxIdPrefixes ?? base.localization.taxIdPrefixes)],
     },
+    cashClosing: { ...DEFAULT_CASH_CLOSING_CONFIG, ...base.cashClosing, ...override.cashClosing },
   };
 }
 

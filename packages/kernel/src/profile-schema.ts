@@ -48,17 +48,29 @@ const commerceLocalizationSchema = z.object({
   fiscalAdapter: z.enum(['ve_seniat_hka', 'us_sales_tax', 'co_dian', 'mx_sat', 'none']),
 });
 
+const commerceCashClosingSchema = z.object({
+  blindMode: z.boolean(),
+  enableRecountGate: z.boolean(),
+  varianceToleranceMinor: z.number().int().min(0).max(10_000_000),
+  requireReasonOnVariance: z.boolean(),
+  requireSupervisorPinOnVariance: z.boolean(),
+});
+
 const regionalCommerceSchema = z.object({
   taxRates: z.array(commerceTaxRateSchema),
   paymentMethods: z.array(commercePaymentMethodSchema),
   tipping: commerceTippingSchema,
   localization: commerceLocalizationSchema,
+  cashClosing: commerceCashClosingSchema.optional(),
 });
 
 const branchCommerceOverrideSchema = z.object({
   regionPack: regionPackIdSchema.optional(),
   currency: currencyProfileSchema.partial().optional(),
-  commerce: regionalCommerceSchema.partial().optional(),
+  commerce: regionalCommerceSchema
+    .partial()
+    .extend({ cashClosing: commerceCashClosingSchema.partial().optional() })
+    .optional(),
 });
 
 /** Zod schema validating TenantMarketProfile persisted under profile:current in CONFIG_KV. */

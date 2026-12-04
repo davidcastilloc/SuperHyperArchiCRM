@@ -47,11 +47,24 @@ export const CommerceLocalizationConfigSchema = z.object({
   fiscalAdapter: z.enum(['ve_seniat_hka', 'us_sales_tax', 'co_dian', 'mx_sat', 'none']),
 });
 
+export const CommerceCashClosingConfigSchema = z.object({
+  blindMode: z.boolean(),
+  enableRecountGate: z.boolean(),
+  varianceToleranceMinor: z.number().int().min(0).max(10_000_000),
+  requireReasonOnVariance: z.boolean(),
+  requireSupervisorPinOnVariance: z.boolean(),
+});
+
 export const RegionalCommerceConfigSchema = z.object({
   taxRates: z.array(CommerceTaxRateConfigSchema),
   paymentMethods: z.array(CommercePaymentMethodConfigSchema),
   tipping: CommerceTippingConfigSchema,
   localization: CommerceLocalizationConfigSchema,
+  cashClosing: CommerceCashClosingConfigSchema.optional(),
+});
+
+export const RegionalCommerceOverrideSchema = RegionalCommerceConfigSchema.partial().extend({
+  cashClosing: CommerceCashClosingConfigSchema.partial().optional(),
 });
 
 export const CurrencyOverrideSchema = z
@@ -66,7 +79,7 @@ export const CurrencyOverrideSchema = z
 export const BranchCommerceOverrideSchema = z.object({
   regionPack: RegionPackIdSchema.optional(),
   currency: CurrencyOverrideSchema.optional(),
-  commerce: RegionalCommerceConfigSchema.partial().optional(),
+  commerce: RegionalCommerceOverrideSchema.optional(),
 });
 
 export {
