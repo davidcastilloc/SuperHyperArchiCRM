@@ -16,9 +16,14 @@ export interface PosZReportViewProps {
 }
 
 /** Encodes a closed Z-report plain-text summary into 80mm ESC/POS bytes with cutter & drawer pulse. */
-export function buildZReportEscPosBytes(report: ZReportSummary, kickCashDrawer = true): Uint8Array {
+export function buildZReportEscPosBytes(
+  report: ZReportSummary,
+  kickCashDrawer = true,
+  locale: 'es' | 'en' = 'es',
+): Uint8Array {
+  const reg = report.registerId ?? 'POS';
   return encodeEscPosPlainText({
-    title: `REPORTE Z · ${report.registerId ?? 'POS'}`,
+    title: locale === 'en' ? `Z-REPORT · ${reg}` : `REPORTE Z · ${reg}`,
     plainText: report.plainTextReport || `Z-REPORT ${report.registerId ?? ''}`.trim(),
     columns: 42,
     kickCashDrawer,
@@ -79,7 +84,7 @@ export function PosZReportView({ report, activeCurrencies, locale, isDualCurrenc
       await port.open({ baudRate: 9600 });
       const writer = port.writable?.getWriter();
       if (writer) {
-        await writer.write(buildZReportEscPosBytes(report, true));
+        await writer.write(buildZReportEscPosBytes(report, true, locale));
         writer.releaseLock();
       }
       await port.close();
@@ -90,7 +95,7 @@ export function PosZReportView({ report, activeCurrencies, locale, isDualCurrenc
   }
 
   function handleDownloadBin() {
-    const bytes = buildZReportEscPosBytes(report, true);
+    const bytes = buildZReportEscPosBytes(report, true, locale);
     const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

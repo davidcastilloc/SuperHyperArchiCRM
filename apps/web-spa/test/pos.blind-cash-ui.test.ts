@@ -9,9 +9,12 @@ import { getPosClosingStrings } from '../src/lib/posLocaleClosing';
 import type { ZReportSummary } from '../src/lib/posCheckoutHelpers';
 import {
   applyDenominationDelta,
+  applyDenominationValue,
   buildBlindClosePayload,
   computeDeclaredTotalsByCurrency,
   PosCashClosingModal,
+  resolveClosingActiveTab,
+  shouldResetClosingState,
 } from '../src/views/PosCashClosingModal';
 import { PosVarianceGateCard } from '../src/views/PosVarianceGateCard';
 import { buildZReportEscPosBytes, PosZReportView } from '../src/views/PosZReportView';
@@ -241,16 +244,22 @@ describe('Task 5: 4A Blind Denomination Modal, 4B Variance Gate & 4C Z-Report 80
     expect(balancedHtml).toContain('Balanced ✓');
 
     const encSpy = vi.spyOn(shacUi, 'encodeEscPosPlainText');
-    const bytes = buildZReportEscPosBytes(report, true);
-    expect(encSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        plainText: report.plainTextReport,
-        kickCashDrawer: true,
-      }),
-    );
+    const bytes = buildZReportEscPosBytes(report, true, 'es');
+    expect(encSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'REPORTE Z · CAJA-01', plainText: report.plainTextReport, kickCashDrawer: true }));
+    buildZReportEscPosBytes(report, false, 'en');
+    expect(encSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'Z-REPORT · CAJA-01', kickCashDrawer: false }));
     expect(bytes[0]).toBe(0x1b);
     expect(bytes[1]).toBe(0x40);
     encSpy.mockRestore();
+  });
+
+  it('parses keypad integer counts ignoring dots, guards effectiveTab across branches, and resets only on true->false close', () => {
+    expect(applyDenominationValue({}, 'USD', '10000', '12.')).toEqual({ USD: { '10000': 12 } });
+    expect(applyDenominationValue({ USD: { '10000': 5 } }, 'USD', '10000', '')).toEqual({ USD: { '10000': 0 } });
+    expect(resolveClosingActiveTab('VES', ['USD'], 'USD')).toBe('USD');
+    expect(resolveClosingActiveTab('__lump_sum__', ['USD'], 'USD')).toBe('__lump_sum__');
+    expect(shouldResetClosingState(true, false)).toBe(true);
+    expect(shouldResetClosingState(false, true)).toBe(false);
   });
 
   it('documents Blind Cash Count 4A, Variance Gate 4B & Z-Report 80mm ESC/POS 4C in SOP_CHEAT_SHEETS', () => {

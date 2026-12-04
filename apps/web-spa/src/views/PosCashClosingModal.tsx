@@ -1,7 +1,7 @@
 import { DEFAULT_CASH_CLOSING_CONFIG, type CommerceCashClosingConfig } from '@shac/kernel';
 import { PosVirtualKeypad, SegmentedTabs } from '@shac/ui';
 import { CheckCircle2, EyeOff, Lock, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useEffectiveCommerce, useLocale } from '../lib/marketProfile';
 import {
   applyDenominationDelta,
@@ -27,6 +27,22 @@ export {
   computeDeclaredTotalsByCurrency,
   type DenomCountsByCurrency,
 };
+
+/** Resolves a safe active tab when branch/region currency configuration changes. */
+export function resolveClosingActiveTab(
+  activeTab: string,
+  activeCurrencies: readonly string[],
+  activeBase: string,
+): string {
+  return activeTab === '__lump_sum__' || activeCurrencies.includes(activeTab)
+    ? activeTab
+    : (activeCurrencies[0] ?? activeBase);
+}
+
+/** Returns true on a true -> false open transition so transient closing state clears cleanly. */
+export function shouldResetClosingState(wasOpen: boolean, isOpen: boolean): boolean {
+  return wasOpen && !isOpen;
+}
 
 interface PosCashClosingModalProps {
   open: boolean;
@@ -122,6 +138,20 @@ export function PosCashClosingModal({
   const [secCounted, setSecCounted] = useState('0.00');
   const [observations, setObservations] = useState('');
   const [supervisorPin, setSupervisorPin] = useState('');
+  const wasOpenRef = useRef(open);
+
+  useEffect(() => {
+    if (shouldResetClosingState(wasOpenRef.current, open)) {
+      setDenomCounts({});
+      setSelectedDenomByCur({});
+      setBaseCounted('0.00');
+      setSecCounted('0.00');
+      setObservations('');
+      setSupervisorPin('');
+      setActiveTab(activeCurrencies[0] ?? activeBase);
+    }
+    wasOpenRef.current = open;
+  }, [open, activeCurrencies, activeBase]);
 
   useEffect(() => {
     if (!open) return;
@@ -134,7 +164,9 @@ export function PosCashClosingModal({
 
   if (!open) return null;
 
-  const currentCur = activeTab === '__lump_sum__' ? activeBase : activeTab;
+  const effectiveTab = resolveClosingActiveTab(activeTab, activeCurrencies, activeBase);
+  const isLumpSum = effectiveTab === '__lump_sum__';
+  const currentCur = isLumpSum ? activeBase : effectiveTab;
   const denomsForCur = getDenominationsForCurrency(currentCur);
   const selectedDenomKey = selectedDenomByCur[currentCur] ?? String(denomsForCur[0]?.minor ?? 10000);
   const activeCounts = denomCounts[currentCur] ?? {};
@@ -173,8 +205,8 @@ export function PosCashClosingModal({
           <PosZReportView report={lastClosedReport} activeCurrencies={activeCurrencies} locale={locale} isDualCurrency={activeDual} onClose={() => { onClearReport?.(); onClose(); }} />
         ) : (
           <div className="space-y-4">
-            <SegmentedTabs tabs={tabs} activeId={activeTab} onSelect={setActiveTab} />
-            {activeTab === '__lump_sum__' ? (
+            <SegmentedTabs tabs={tabs} activeId={effectiveTab} onSelect={setActiveTab} />
+            {isLumpSum ? (
               <div className="mx-auto max-w-md space-y-3">
                 {varianceChallenge ? (
                   <PosVarianceGateCard
