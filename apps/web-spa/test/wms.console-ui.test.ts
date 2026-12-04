@@ -234,6 +234,57 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
     expect(enHtml).toContain('Fleet e-POD Delivery');
   });
 
+  it('maps snake_case fleet-and-qc rows in LabelsAndFleetView and disables e-POD CTA when vehicles list is empty', () => {
+    const fleetHtml = renderWithProviders(
+      veProfile,
+      createElement(LabelsAndFleetView, {
+        vocabulary: veProfile.vocabulary,
+        rpc: mockRpc,
+        initialTab: 'fleet',
+      }),
+      (qc) => {
+        qc.setQueryData(['wms', 'vehicles'], { items: [coldVehicle] });
+        qc.setQueryData(['wms', 'fleet-and-qc'], {
+          fleetTrips: [{ id: 'trip-1', vehicle_code: 'VAN-88', status: 'delivered' }],
+          cycleCounts: [{ id: 'cc-1', product_id: 'SKU-777', status: 'completed' }],
+        });
+      },
+    );
+    expect(fleetHtml).toContain('VAN-88');
+    expect(fleetHtml).toContain('SKU-777');
+    expect(fleetHtml).not.toContain('disabled=""');
+
+    const emptyVehHtml = renderWithProviders(
+      veProfile,
+      createElement(FleetDispatchPanel, {
+        rpc: mockRpc,
+        vehicles: [],
+        orders: [],
+        ops: [],
+        opsLoading: false,
+        onStatus: noop,
+        onError: noop,
+      }),
+    );
+    expect(emptyVehHtml).toContain('disabled=""');
+    expect(emptyVehHtml).toContain('Selecciona o registra un vehículo primero');
+
+    const enEmptyVehHtml = renderWithProviders(
+      usProfile,
+      createElement(FleetDispatchPanel, {
+        rpc: mockRpc,
+        vehicles: [],
+        orders: [],
+        ops: [],
+        opsLoading: false,
+        onStatus: noop,
+        onError: noop,
+      }),
+    );
+    expect(enEmptyVehHtml).toContain('disabled=""');
+    expect(enEmptyVehHtml).toContain('Select or register a vehicle first');
+  });
+
   it('documents GS1-128, FEFO quarantine/transfer, Code128 bins, backorder picking & 360px e-POD in SOP_CHEAT_SHEETS sop-wms', () => {
     const sopWms = SOP_CHEAT_SHEETS.find((s) => s.id === 'sop-wms');
     expect(sopWms).toBeDefined();

@@ -10,11 +10,11 @@ import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, readApiError, type Phas
 type TabId = 'labels' | 'csv' | 'cycle' | 'fleet';
 
 /** Barcode Label Studio, CSV Bulk Importer, Cycle Counts, Vehicle Registry & Canvas e-POD. */
-export function LabelsAndFleetView({ rpc }: Phase2ViewProps) {
+export function LabelsAndFleetView({ rpc, initialTab = 'labels' }: Phase2ViewProps & { initialTab?: TabId }) {
   const [locale] = useLocale();
   const s = getWmsStrings(locale);
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<TabId>('labels');
+  const [tab, setTab] = useState<TabId>(initialTab);
   const [csvText, setCsvText] = useState('SKU-901,Acetaminofén 500mg Caja x10,4.50\nSKU-902,Vitamina C 1000mg,8.25');
   const [ccProduct, setCcProduct] = useState('');
   const [ccMeasured, setCcMeasured] = useState('25');
@@ -105,16 +105,16 @@ export function LabelsAndFleetView({ rpc }: Phase2ViewProps) {
   const products = productsQuery.data?.items ?? [];
   const vehicles = (vehiclesQuery.data?.items ?? []) as FleetVehicleItem[];
   const orders = ordersQuery.data?.items ?? [];
-  const trips = ((opsQuery.data?.fleetTrips ?? []) as Array<{ id?: string; vehicleId?: string; status?: string }>).map((t, i) => ({
+  const trips = ((opsQuery.data?.fleetTrips ?? []) as Array<{ id?: string; vehicle_code?: string; vehicleId?: string; status?: string }>).map((t, i) => ({
     id: t.id ?? `trip_${i}`,
     kind: locale === 'en' ? 'e-POD Dispatch' : 'Despacho e-POD',
-    code: t.vehicleId ?? '—',
+    code: t.vehicle_code ?? t.vehicleId ?? '—',
     status: t.status ?? 'completed',
   }));
-  const cycles = ((opsQuery.data?.cycleCounts ?? []) as Array<{ id?: string; productId?: string; status?: string }>).map((c, i) => ({
+  const cycles = ((opsQuery.data?.cycleCounts ?? []) as Array<{ id?: string; product_id?: string; productId?: string; status?: string }>).map((c, i) => ({
     id: c.id ?? `cc_${i}`,
     kind: locale === 'en' ? 'Cycle Count' : 'Conteo Cíclico',
-    code: c.productId ?? '—',
+    code: c.product_id ?? c.productId ?? '—',
     status: c.status ?? 'completed',
   }));
   const ops = [...trips, ...cycles];

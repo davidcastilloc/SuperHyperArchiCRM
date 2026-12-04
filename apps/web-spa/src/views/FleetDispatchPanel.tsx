@@ -107,17 +107,20 @@ export function FleetDispatchPanel({
 
   const epodMutation = useMutation({
     mutationFn: async () => {
+      if (!activeVehicle) {
+        throw new Error(locale === 'en' ? 'Select or register a vehicle first.' : 'Selecciona o registra un vehículo primero.');
+      }
       const latNum = Number.parseFloat(gps.lat), lngNum = Number.parseFloat(gps.lng);
       const res = await rpc.api.wms.fleet.epod.$post({
         json: {
           clientMutationId: crypto.randomUUID(),
-          vehicleId: activeVehicle?.id ?? 'veh_default',
-          orderId: activeOrder?.id ?? 'ord_default',
+          vehicleId: activeVehicle.id,
+          orderId: activeOrder?.id ?? null,
           epodRecipientName: recipient.trim() || 'Receptor Conforme',
           epodSignatureSvg: `<svg viewBox="0 0 360 110"><path d="${signaturePath || 'M 10 30 L 80 30'}" stroke="${SIGNATURE_STROKE}" fill="none"/></svg>`,
           epodPhotoR2Key: `epod/${activeOrder?.orderNumber ?? 'delivery'}-${Date.now()}.png`,
-          epodLat: Number.isFinite(latNum) ? latNum : 10.4806,
-          epodLng: Number.isFinite(lngNum) ? lngNum : -66.9036,
+          epodLat: Number.isFinite(latNum) && Math.abs(latNum) <= 90 ? latNum : 10.4806,
+          epodLng: Number.isFinite(lngNum) && Math.abs(lngNum) <= 180 ? lngNum : -66.9036,
           loadWeightGrams,
           loadPallets: loadPalletsInt,
           requiresColdChain,
@@ -242,7 +245,7 @@ export function FleetDispatchPanel({
           <label className="min-w-0 space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">{s.fleet.order}</span>
             <select value={selectedOrderId || orders[0]?.id || ''} onChange={(e) => setSelectedOrderId(e.target.value)} className={`${INPUT_CLS} min-h-11 w-full`}>
-              {orders.length === 0 ? <option value="ord_demo">ORD-DEMO</option> : null}
+              {orders.length === 0 ? <option value="">—</option> : null}
               {orders.map((o) => <option key={o.id} value={o.id}>{o.orderNumber}</option>)}
             </select>
           </label>
@@ -276,8 +279,13 @@ export function FleetDispatchPanel({
           </div>
         </div>
 
-        <div className="sticky bottom-2 z-10 pt-1">
-          <button type="button" disabled={epodMutation.isPending} onClick={() => epodMutation.mutate()} className="inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-checkout px-4 text-sm font-semibold text-checkout-foreground shadow-sm hover:opacity-95 disabled:opacity-50">
+        <div className="sticky bottom-2 z-10 space-y-1.5 pt-1">
+          {!activeVehicle ? (
+            <p className="text-center text-xs font-medium text-status-warning-text">
+              {locale === 'en' ? 'Select or register a vehicle first.' : 'Selecciona o registra un vehículo primero.'}
+            </p>
+          ) : null}
+          <button type="button" disabled={epodMutation.isPending || !activeVehicle} onClick={() => epodMutation.mutate()} className="inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-checkout px-4 text-sm font-semibold text-checkout-foreground shadow-sm hover:opacity-95 disabled:opacity-50">
             <Truck className="size-4" /><span>{epodMutation.isPending ? s.fleet.sendingBtn : s.fleet.confirmEpodBtn}</span>
           </button>
         </div>
