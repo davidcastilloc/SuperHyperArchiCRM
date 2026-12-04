@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Rocket } from 'lucide-react';
 import type { EditionPresetId, RegionPackId } from '@shac/kernel';
 import { setAuthSession, type AuthSession } from '../lib/authSession';
+import { useLocale } from '../lib/marketProfile';
 import type { createRpcClient } from '../lib/rpc';
 import { INPUT_CLS, readApiError } from './phase2-format';
 
@@ -9,6 +10,7 @@ interface SetupOnboardingCardProps {
   rpc: ReturnType<typeof createRpcClient>;
   hasProvisionedProfile?: boolean;
   initialPreset?: EditionPresetId;
+  initialRegionPack?: RegionPackId;
   onInitialized: () => void;
 }
 
@@ -37,12 +39,15 @@ export function SetupOnboardingCard({
   rpc,
   hasProvisionedProfile = false,
   initialPreset = 'retail-pos',
+  initialRegionPack = 've',
   onInitialized,
 }: SetupOnboardingCardProps) {
-  const [companyName, setCompanyName] = useState('Mi Empresa');
-  const [branchName, setBranchName] = useState('Casa Matriz');
+  const [locale] = useLocale();
+  const [regionPack, setRegionPack] = useState<RegionPackId>(initialRegionPack);
+  const isEnglishRegion = regionPack === 'us' || regionPack === 'global';
+  const [companyName, setCompanyName] = useState(isEnglishRegion ? 'My Store' : 'Mi Empresa');
+  const [branchName, setBranchName] = useState(isEnglishRegion ? 'Main Branch / Miami' : 'Casa Matriz');
   const [editionPreset, setEditionPreset] = useState<EditionPresetId>(initialPreset);
-  const [regionPack, setRegionPack] = useState<RegionPackId>('ve');
   const [rateInput, setRateInput] = useState('54.75');
   const [adminName, setAdminName] = useState('');
   const [email, setEmail] = useState('');
@@ -50,6 +55,17 @@ export function SetupOnboardingCard({
   const [floorPin, setFloorPin] = useState('1234');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function handleRegionChange(nextRegion: RegionPackId) {
+    setRegionPack(nextRegion);
+    const nextEn = nextRegion === 'us' || nextRegion === 'global';
+    if (companyName === 'Mi Empresa' || companyName === 'My Store') {
+      setCompanyName(nextEn ? 'My Store' : 'Mi Empresa');
+    }
+    if (branchName === 'Casa Matriz' || branchName === 'Main Branch / Miami') {
+      setBranchName(nextEn ? 'Main Branch / Miami' : 'Casa Matriz');
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -106,15 +122,15 @@ export function SetupOnboardingCard({
 
       <form onSubmit={(e) => void handleSubmit(e)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs">
-          <span className="font-medium text-muted-foreground">Nombre de Empresa</span>
-          <input required value={companyName} onChange={(e) => setCompanyName(e.target.value)} className={INPUT_CLS} />
+          <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Company Name' : 'Nombre de Empresa'}</span>
+          <input required value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder={isEnglishRegion ? 'My Store' : 'Mi Empresa'} className={INPUT_CLS} />
         </label>
         <label className="space-y-1 text-xs">
-          <span className="font-medium text-muted-foreground">Sede Matriz</span>
-          <input required value={branchName} onChange={(e) => setBranchName(e.target.value)} className={INPUT_CLS} />
+          <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Primary Branch' : 'Sede Matriz'}</span>
+          <input required value={branchName} onChange={(e) => setBranchName(e.target.value)} placeholder={isEnglishRegion ? 'Main Branch / Miami' : 'Casa Matriz'} className={INPUT_CLS} />
         </label>
         <label className="space-y-1 text-xs">
-          <span className="font-medium text-muted-foreground">Vertical de Industria</span>
+          <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Industry Vertical' : 'Vertical de Industria'}</span>
           <select
             disabled={hasProvisionedProfile}
             value={editionPreset}
@@ -127,11 +143,11 @@ export function SetupOnboardingCard({
           </select>
         </label>
         <label className="space-y-1 text-xs">
-          <span className="font-medium text-muted-foreground">Región & Moneda</span>
+          <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Region & Currency' : 'Región & Moneda'}</span>
           <select
             disabled={hasProvisionedProfile}
             value={regionPack}
-            onChange={(e) => setRegionPack(e.target.value as RegionPackId)}
+            onChange={(e) => handleRegionChange(e.target.value as RegionPackId)}
             className={INPUT_CLS}
           >
             {REGION_OPTIONS.map((r) => (
@@ -142,16 +158,16 @@ export function SetupOnboardingCard({
         {regionPack === 've' ? (
           <label className="space-y-1 text-xs sm:col-span-2">
             <span className="font-medium text-muted-foreground">Tasa Inicial BCV (Bs por 1 USD)</span>
-            <input value={rateInput} onChange={(e) => setRateInput(e.target.value)} className={`${INPUT_CLS} font-mono`} />
+            <input value={rateInput} onChange={(e) => setRateInput(e.target.value)} className={`${INPUT_CLS} font-mono tabular-nums`} />
           </label>
         ) : null}
         <label className="space-y-1 text-xs">
-          <span className="font-medium text-muted-foreground">Nombre Administrador</span>
-          <input required value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Ej. María Pérez" className={INPUT_CLS} />
+          <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Admin Name' : 'Nombre Administrador'}</span>
+          <input required value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder={isEnglishRegion || locale === 'en' ? 'e.g. Jane Doe' : 'Ej. María Pérez'} className={INPUT_CLS} />
         </label>
         <label className="space-y-1 text-xs">
-          <span className="font-medium text-muted-foreground">Correo Electrónico</span>
-          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@empresa.com" className={INPUT_CLS} />
+          <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Email Address' : 'Correo Electrónico'}</span>
+          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={isEnglishRegion || locale === 'en' ? 'admin@company.com' : 'admin@empresa.com'} className={INPUT_CLS} />
         </label>
         <label className="space-y-1 text-xs">
           <span className="font-medium text-muted-foreground">Contraseña (mín. 8 caracteres)</span>

@@ -113,6 +113,38 @@ export function useLocale(): [UiLocale, (next: UiLocale) => void] {
   return useContext(LocaleContext);
 }
 
+/** Compact ES | EN segmented pill matching Stitch 6A/3E header. */
+export function HeaderLocaleSwitch() {
+  const [locale, setLocale] = useLocale();
+  return (
+    <div
+      data-slot="header-locale-switch"
+      role="group"
+      aria-label={locale === 'en' ? 'Language' : 'Idioma'}
+      className="inline-flex h-8 shrink-0 items-center rounded-md border border-border bg-background p-0.5 shadow-xs"
+    >
+      {(['es', 'en'] as const).map((code) => {
+        const active = locale === code;
+        return (
+          <button
+            key={code}
+            type="button"
+            aria-pressed={active}
+            onClick={() => setLocale(code)}
+            className={`inline-flex h-7 items-center rounded px-2 text-xs font-semibold uppercase transition-colors ${
+              active
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {code.toUpperCase()}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Resolves bimodal UI density ('touch' 48-56px vs 'compact' 36px) per DESIGN.md §1. */
 export function resolveRouteDensity(pathname: string): 'touch' | 'compact' {
   if (
