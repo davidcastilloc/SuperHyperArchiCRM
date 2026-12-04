@@ -16,6 +16,14 @@ const WmsLocationSchema = z.object({
   locationKind: z
     .enum(['warehouse', 'zone', 'bin', 'dock', 'asn', 'internal', 'vendor', 'customer', 'quarantine'])
     .default('internal'),
+  isColdChain: z.boolean().default(false),
+  targetTempC: z.number().int().min(-40).max(40).nullable().optional(),
+});
+
+const PatchWmsLocationSchema = z.object({
+  isActive: z.boolean().optional(),
+  isColdChain: z.boolean().optional(),
+  targetTempC: z.number().int().min(-40).max(40).nullable().optional(),
 });
 
 const WmsVehicleSchema = z.object({
@@ -23,7 +31,59 @@ const WmsVehicleSchema = z.object({
   plateNumber: z.string().min(1).max(24),
   driverName: z.string().max(120).optional(),
   isColdChain: z.boolean().default(false),
+  maxWeightGrams: z.number().int().positive().max(100_000_000).default(1_200_000),
+  maxPallets: z.number().int().positive().max(100).default(4),
 });
+
+type WmsLocationRow = {
+  id: string;
+  warehouse_id: string | null;
+  barcode: string | null;
+  complete_name: string;
+  location_kind: string;
+  is_active: number;
+  custom_fields: string | null;
+  created_at: number;
+};
+
+type WmsVehicleRow = {
+  id: string;
+  vehicle_code: string | null;
+  license_plate: string | null;
+  is_refrigerated: number;
+  max_weight_grams: number | null;
+  max_pallets: number | null;
+  epod_recipient_name: string | null;
+  status: string;
+  created_at: number;
+};
+
+function parseCustomFields(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function formatLocationRow(l: WmsLocationRow) {
+  const cf = parseCustomFields(l.custom_fields);
+  return {
+    id: l.id,
+    warehouseId: l.warehouse_id ?? 'wh_main',
+    code: l.barcode ?? l.id.slice(0, 8),
+    name: l.complete_name,
+    locationKind: l.location_kind,
+    isActive: Boolean(l.is_active),
+    isColdChain: cf.isColdChain === true,
+    targetTempC: typeof cf.targetTempC === 'number' && Number.isInteger(cf.targetTempC) ? cf.targetTempC : null,
+    createdAt: l.created_at,
+  };
+}
 
 export async function authenticateAnyModule(
   env: WorkerEnv,
@@ -82,28 +142,10 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
         c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog', 'pos'], 'wms.pickings.read',
       );
       const res = await c.env.DB.prepare(
-        `SELECT id, warehouse_id, barcode, complete_name, location_kind, is_active, created_at
+        `SELECT id, warehouse_id, barcode, complete_name, location_kind, is_active, custom_fields, created_at
          FROM wms_locations WHERE tenant_id = ?1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100`,
-      ).bind(auth.actor.tenantId).all<{
-        id: string;
-        warehouse_id: string | null;
-        barcode: string | null;
-        complete_name: string;
-        location_kind: string;
-        is_active: number;
-        created_at: number;
-      }>();
-      return c.json({
-        items: (res.results ?? []).map((l) => ({
-          id: l.id,
-          warehouseId: l.warehouse_id ?? 'wh_main',
-          code: l.barcode ?? l.id.slice(0, 8),
-          name: l.complete_name,
-          locationKind: l.location_kind,
-          isActive: Boolean(l.is_active),
-          createdAt: l.created_at,
-        })),
-      });
+      ).bind(auth.actor.tenantId).all<WmsLocationRow>();
+      return c.json({ items: (res.results ?? []).map(formatLocationRow) });
     })
     .post('/wms/locations', async (c) => {
       const auth = await authenticateAnyModule(
@@ -127,31 +169,58 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
         ).bind(warehouseId, auth.actor.tenantId, auth.actor.orgId, nowSec).run();
       }
       const id = crypto.randomUUID();
+      const customFields = JSON.stringify({
+        isColdChain: d.isColdChain,
+        ...(d.targetTempC !== undefined ? { targetTempC: d.targetTempC } : {}),
+      });
       await c.env.DB.prepare(
-        `INSERT INTO wms_locations (id, tenant_id, org_id, warehouse_id, complete_name, barcode, location_kind, is_active, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)`,
+        `INSERT INTO wms_locations
+          (id, tenant_id, org_id, warehouse_id, complete_name, barcode, location_kind, is_active, custom_fields, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?9)`,
       ).bind(
-        id, auth.actor.tenantId, auth.actor.orgId, warehouseId, d.name.trim(), d.locationCode.trim(), d.locationKind, nowSec,
+        id, auth.actor.tenantId, auth.actor.orgId, warehouseId, d.name.trim(), d.locationCode.trim(), d.locationKind, customFields, nowSec,
       ).run();
-      return c.json({ id, warehouseId, ...d }, 201);
+      return c.json({ id, warehouseId, ...d, targetTempC: d.targetTempC ?? null, isActive: true }, 201);
+    })
+    .patch('/wms/locations/:id', async (c) => {
+      const auth = await authenticateAnyModule(
+        c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.write',
+      );
+      const parsed = PatchWmsLocationSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        throw new AppError('VALIDATION_ERROR', 400, 'Invalid WMS location update', parsed.error.flatten());
+      }
+      const id = c.req.param('id');
+      const existing = await c.env.DB.prepare(
+        `SELECT id, warehouse_id, barcode, complete_name, location_kind, is_active, custom_fields, created_at
+         FROM wms_locations WHERE id = ?1 AND tenant_id = ?2 AND deleted_at IS NULL LIMIT 1`,
+      ).bind(id, auth.actor.tenantId).first<WmsLocationRow>();
+      if (!existing) {
+        throw new AppError('LOCATION_NOT_FOUND', 404, `WMS location ${id} not found`);
+      }
+      const d = parsed.data;
+      const merged = parseCustomFields(existing.custom_fields);
+      if (d.isColdChain !== undefined) merged.isColdChain = d.isColdChain;
+      if (d.targetTempC !== undefined) merged.targetTempC = d.targetTempC;
+      const nextIsActive = d.isActive !== undefined ? (d.isActive ? 1 : 0) : existing.is_active;
+      const customFields = JSON.stringify(merged);
+      const nowSec = Math.floor(Date.now() / 1000);
+      await c.env.DB.prepare(
+        `UPDATE wms_locations
+         SET is_active = ?1, custom_fields = ?2, version = version + 1, updated_at = ?3
+         WHERE id = ?4 AND tenant_id = ?5 AND deleted_at IS NULL`,
+      ).bind(nextIsActive, customFields, nowSec, id, auth.actor.tenantId).run();
+      return c.json(formatLocationRow({ ...existing, is_active: nextIsActive, custom_fields: customFields }));
     })
     .get('/wms/vehicles', async (c) => {
       const auth = await authenticateAnyModule(
         c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.read',
       );
       const res = await c.env.DB.prepare(
-        `SELECT id, vehicle_code, license_plate, is_refrigerated, epod_recipient_name, status, created_at
+        `SELECT id, vehicle_code, license_plate, is_refrigerated, max_weight_grams, max_pallets, epod_recipient_name, status, created_at
          FROM wms_fleet_and_deliveries WHERE tenant_id = ?1 AND record_kind = 'vehicle' AND deleted_at IS NULL
          ORDER BY created_at DESC LIMIT 100`,
-      ).bind(auth.actor.tenantId).all<{
-        id: string;
-        vehicle_code: string | null;
-        license_plate: string | null;
-        is_refrigerated: number;
-        epod_recipient_name: string | null;
-        status: string;
-        created_at: number;
-      }>();
+      ).bind(auth.actor.tenantId).all<WmsVehicleRow>();
       return c.json({
         items: (res.results ?? []).map((v) => ({
           id: v.id,
@@ -159,6 +228,8 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
           plateNumber: v.license_plate ?? '',
           driverName: v.epod_recipient_name ?? '',
           isColdChain: Boolean(v.is_refrigerated),
+          maxWeightGrams: v.max_weight_grams ?? 1_200_000,
+          maxPallets: v.max_pallets ?? 4,
           status: v.status,
           createdAt: v.created_at,
         })),
@@ -175,14 +246,26 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
+      const vehicleCode = d.vehicleCode.trim().toUpperCase();
+      const plateNumber = d.plateNumber.trim().toUpperCase();
+      const driverName = d.driverName?.trim() ?? '';
       await c.env.DB.prepare(
         `INSERT INTO wms_fleet_and_deliveries
-          (id, tenant_id, org_id, record_kind, vehicle_code, license_plate, is_refrigerated, epod_recipient_name, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, 'vehicle', ?4, ?5, ?6, ?7, 'available', ?8, ?8)`,
+          (id, tenant_id, org_id, record_kind, vehicle_code, license_plate, is_refrigerated, max_weight_grams, max_pallets, epod_recipient_name, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'vehicle', ?4, ?5, ?6, ?7, ?8, ?9, 'available', ?10, ?10)`,
       ).bind(
-        id, auth.actor.tenantId, auth.actor.orgId, d.vehicleCode.trim().toUpperCase(),
-        d.plateNumber.trim().toUpperCase(), d.isColdChain ? 1 : 0, d.driverName?.trim() ?? null, nowSec,
+        id, auth.actor.tenantId, auth.actor.orgId, vehicleCode, plateNumber,
+        d.isColdChain ? 1 : 0, d.maxWeightGrams, d.maxPallets, driverName || null, nowSec,
       ).run();
-      return c.json({ id, ...d }, 201);
+      return c.json({
+        id,
+        vehicleCode,
+        plateNumber,
+        driverName,
+        isColdChain: d.isColdChain,
+        maxWeightGrams: d.maxWeightGrams,
+        maxPallets: d.maxPallets,
+        status: 'available',
+      }, 201);
     });
 }
