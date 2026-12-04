@@ -4,6 +4,7 @@ import { CheckCircle2, Clock, History, Keyboard, Minus, Percent, Plus, Printer, 
 import { ThermalReceiptModal } from '@shac/ui';
 import { useEffectiveCommerce, useLocale } from '../lib/marketProfile';
 import { getPosStrings } from '../lib/posLocale';
+import { buildCompletedReceiptSnapshot } from '../lib/posCheckoutHelpers';
 import { computeDynamicTaxBreakdownMinor } from '../lib/posTaxAndTender';
 import { applyLineDiscountMinor } from '../lib/usePosScanner';
 import { formatBpsLabel, formatCompactMoney, formatMinorUnits, usdToVesMinor } from './phase2-format';
@@ -134,7 +135,7 @@ export function PosReceiptPanel({
             className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold transition-colors ${
               isTaxExempt
                 ? 'border-status-success-border bg-status-success-bg text-status-success-text'
-                : 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'border-status-warning-border bg-status-warning-bg text-status-warning-text'
             }`}
           >
             {locale === 'en' ? `Tax-Exempt: ${isTaxExempt ? 'ON' : 'OFF'}` : `Exonerado: ${isTaxExempt ? 'ON' : 'OFF'}`}
@@ -260,7 +261,17 @@ export function PosReceiptPanel({
           orderNumber: locale === 'en' ? 'DRAFT-POS' : 'BORRADOR-POS',
           cashierName: locale === 'en' ? 'Active Register' : 'Caja Activa',
           currencyCode: activeBase,
-          lines: cart.map((l) => ({ title: l.name, qty: l.qty, lineTotalMinor: applyLineDiscountMinor(l.unitPriceMinor * l.qty, l.discountBps ?? 0) })),
+          lines: buildCompletedReceiptSnapshot({
+            orderNumber: 'DRAFT',
+            cashierName: '',
+            customerLabel: '',
+            cart,
+            grandTotalMinor: displayTotalMinor,
+            taxTotalMinor: taxBreakdown.totalTaxMinor,
+            tipMinor,
+            tenderSurchargeMinor,
+            taxLineLabel: isSeniat ? 'IVA Fiscal SENIAT' : 'Sales Tax',
+          }).lines,
           grandTotalMinor: displayTotalMinor,
           kickCashDrawer: true,
         }}
