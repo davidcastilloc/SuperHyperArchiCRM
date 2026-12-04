@@ -3,6 +3,7 @@ import {
   EditionPresetIdSchema,
   getEditionCatalogSummary,
   RegionPackIdSchema,
+  resolveEffectiveBranchCommerce,
 } from '@shac/editions';
 import {
   AppError,
@@ -152,8 +153,12 @@ export async function handleBootstrap(c: Context<HonoEnv>, profileLoader: Profil
       hasProvisionedProfile: Boolean(profile),
       tenantId: active.tenantId,
       editionPreset: active.editionPreset,
+      regionPack: active.regionPack,
       activeModules: active.activeModules,
       vocabulary: active.vocabulary,
+      currency: active.currency,
+      commerce: resolveEffectiveBranchCommerce(active).commerce,
+      branchCommerceOverrides: active.branchCommerceOverrides ?? {},
       branches: [] as Array<{ id: string; name: string; orgPath: string }>,
       catalog,
     }, 200);
@@ -170,8 +175,12 @@ export async function handleBootstrap(c: Context<HonoEnv>, profileLoader: Profil
     hasProvisionedProfile: true,
     tenantId: profile.tenantId,
     editionPreset: profile.editionPreset,
+    regionPack: profile.regionPack,
     activeModules: profile.activeModules,
     vocabulary: profile.vocabulary,
+    currency: profile.currency,
+    commerce: resolveEffectiveBranchCommerce(profile).commerce,
+    branchCommerceOverrides: profile.branchCommerceOverrides ?? {},
     branches: res.results ?? [],
   }, 200);
 }
@@ -244,7 +253,7 @@ export async function handleInitialSetup(c: Context<HonoEnv>, profileLoader: Pro
   await c.env.DB.batch(coreStmts);
 
   const finStmts: D1PreparedStatement[] = [
-    c.env.DB.prepare(`INSERT OR IGNORE INTO fin_accounts (id, tenant_id, org_id, code, name, account_kind, currency, is_default, is_active, created_at, updated_at) VALUES ('acc_usd_cash', ?1, ?2, 'CAJA-USD', 'Caja Principal USD', 'cash_drawer', ?3, 1, 1, ?4, ?4)`).bind(profile.tenantId, orgId, baseCurrency, nowSec),
+    c.env.DB.prepare(`INSERT OR IGNORE INTO fin_accounts (id, tenant_id, org_id, code, name, account_kind, currency, is_default, is_active, created_at, updated_at) VALUES ('acc_usd_cash', ?1, ?2, ?3, ?4, 'cash_drawer', ?5, 1, 1, ?6, ?6)`).bind(profile.tenantId, orgId, `CAJA-${baseCurrency}`, `Caja Principal ${baseCurrency}`, baseCurrency, nowSec),
   ];
   if (secondaryCurrency) {
     finStmts.push(

@@ -82,6 +82,7 @@ export function prepareCheckoutLines(params: {
   rateRows: readonly CheckoutRateRow[];
   orderCurrency: string;
   allowBelowCost: boolean;
+  isTaxExempt?: boolean;
 }) {
   let subtotalExemptBig = 0n;
   let subtotalReducedBig = 0n;
@@ -166,7 +167,9 @@ export function prepareCheckoutLines(params: {
       );
     }
 
-    const taxRateBps = item.taxRateBps ?? product.taxRateBps;
+    const taxRateBps = params.isTaxExempt
+      ? 0
+      : (item.taxRateBps ?? product.taxRateBps);
     const amounts = computeTaxInclusiveAmounts(
       netUnitPriceMinor,
       item.qty,

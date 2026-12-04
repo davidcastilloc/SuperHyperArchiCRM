@@ -80,6 +80,17 @@ export async function persistCheckoutBatch(params: {
     paymentStatus: 'paid',
     status: 'completed',
     clientMutationId: input.clientMutationId,
+    customFields: JSON.stringify({
+      tipMinor: input.tipMinor,
+      tenderSurchargeMinor: input.tenderSurchargeMinor,
+      ...(input.tenderSurchargeLabel
+        ? { tenderSurchargeLabel: input.tenderSurchargeLabel }
+        : {}),
+      isTaxExempt: input.isTaxExempt,
+      ...(input.taxExemptCertificateRef
+        ? { taxExemptCertificateRef: input.taxExemptCertificateRef }
+        : {}),
+    }),
     createdAt: nowSec,
     updatedAt: nowSec,
   });

@@ -58,6 +58,11 @@ export const posSalesCheckoutCommand = defineCommand<
       payments: input.payments,
       withholdingIslrMinor: input.withholdingIslrMinor,
       shippingMinor: input.shippingMinor,
+      tipMinor: input.tipMinor,
+      tenderSurchargeMinor: input.tenderSurchargeMinor,
+      tenderSurchargeLabel: input.tenderSurchargeLabel ?? null,
+      isTaxExempt: input.isTaxExempt,
+      taxExemptCertificateRef: input.taxExemptCertificateRef ?? null,
     });
 
     const accountIds = Array.from(
@@ -121,18 +126,24 @@ export const posSalesCheckoutCommand = defineCommand<
       rateRows,
       orderCurrency: input.orderCurrency,
       allowBelowCost: input.allowBelowCost,
+      isTaxExempt: input.isTaxExempt,
     });
 
     const grandTotalBig =
       BigInt(priced.revenueExclTaxMinor) +
       BigInt(priced.taxGeneralMinor) +
       BigInt(priced.taxReducedMinor) +
-      BigInt(input.shippingMinor) -
+      BigInt(input.shippingMinor) +
+      BigInt(input.tipMinor) +
+      BigInt(input.tenderSurchargeMinor) -
       BigInt(input.withholdingIslrMinor);
     if (grandTotalBig < 0n) {
       throw new AppError('VALIDATION_ERROR', 400, 'Grand total cannot be negative');
     }
     const grandTotalMinor = Number(grandTotalBig);
+    if (!Number.isSafeInteger(grandTotalMinor)) {
+      throw new AppError('INTEGER_OVERFLOW', 400, 'Grand total overflow');
+    }
 
     const { preparedPayments, tender, accountDeltas } =
       preparePaymentsAndSettleTender({
@@ -207,6 +218,9 @@ export const posSalesCheckoutCommand = defineCommand<
       paidTotalMinor: tender.paidInOrderCurrencyMinor,
       changeGivenMinor: tender.changeDueMinor,
       taxTotalMinor: priced.taxGeneralMinor + priced.taxReducedMinor,
+      tipMinor: input.tipMinor,
+      tenderSurchargeMinor: input.tenderSurchargeMinor,
+      isTaxExempt: input.isTaxExempt,
       lines: priced.lines.map((line, idx) => ({
         lineNo: line.lineNo,
         productId: line.productId,

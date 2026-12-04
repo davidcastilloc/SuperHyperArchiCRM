@@ -120,6 +120,11 @@ export const posSalesCheckoutInputSchema = z
     payments: z.array(posCheckoutPaymentInputSchema).min(1).max(32),
     withholdingIslrMinor: safeNonNegIntSchema.default(0),
     shippingMinor: safeNonNegIntSchema.default(0),
+    tipMinor: safeNonNegIntSchema.optional().default(0),
+    tenderSurchargeMinor: safeNonNegIntSchema.optional().default(0),
+    tenderSurchargeLabel: z.string().trim().min(1).max(48).optional(),
+    isTaxExempt: z.boolean().optional().default(false),
+    taxExemptCertificateRef: z.string().trim().min(1).max(80).optional(),
     allowBelowCost: z.boolean().default(false),
     nowEpochMs: safeNonNegIntSchema.optional(),
   })
@@ -141,6 +146,9 @@ export const posSalesCheckoutOutputSchema = z.object({
   paidTotalMinor: safeNonNegIntSchema,
   changeGivenMinor: safeNonNegIntSchema,
   taxTotalMinor: safeNonNegIntSchema,
+  tipMinor: safeNonNegIntSchema.optional(),
+  tenderSurchargeMinor: safeNonNegIntSchema.optional(),
+  isTaxExempt: z.boolean().optional(),
   lines: z.array(
     z.object({
       lineNo: safePositiveIntSchema,
