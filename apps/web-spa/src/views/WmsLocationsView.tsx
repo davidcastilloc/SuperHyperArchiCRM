@@ -155,8 +155,8 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
         <div role="alert" className="rounded-lg border border-status-error-border bg-status-error-bg px-3 py-2 text-xs font-medium text-status-error-text">{errorMsg}</div>
       ) : null}
 
-      <form onSubmit={handleSubmit} className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-6 print:hidden">
-        <label className="min-w-0 space-y-1 text-xs">
+      <form onSubmit={handleSubmit} className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-12 print:hidden">
+        <label className="min-w-0 space-y-1 text-xs md:col-span-2">
           <span className="font-medium text-muted-foreground">{s.locations.kind}</span>
           <select value={locationKind} onChange={(e) => setLocationKind(e.target.value as LocKind)} className={`${INPUT_CLS} w-full`}>
             <option value="warehouse">{s.locations.warehouse}</option>
@@ -167,25 +167,25 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
             <option value="quarantine">{locale === 'en' ? 'Quarantine' : 'Cuarentena'}</option>
           </select>
         </label>
-        <label className="min-w-0 space-y-1 text-xs">
+        <label className="min-w-0 space-y-1 text-xs md:col-span-2">
           <span className="font-medium text-muted-foreground">{s.locations.code}</span>
           <input value={locationCode} onChange={(e) => setLocationCode(e.target.value)} placeholder="BIN-A1-01" className={`${INPUT_CLS} w-full font-mono text-xs`} />
         </label>
-        <label className="min-w-0 space-y-1 text-xs md:col-span-2">
+        <label className="min-w-0 space-y-1 text-xs md:col-span-3">
           <span className="font-medium text-muted-foreground">{s.locations.name}</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={s.locations.name} className={`${INPUT_CLS} w-full`} />
         </label>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 md:col-span-3">
           <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium">
             <input type="checkbox" checked={isColdChain} onChange={(e) => setIsColdChain(e.target.checked)} className="size-3.5 accent-primary" />
-            <Snowflake className="size-3.5 text-status-info-icon" /><span>{s.locations.coldChain}</span>
+            <Snowflake className="size-3.5 text-status-info-icon" /><span className="whitespace-nowrap">{s.locations.coldChain}</span>
           </label>
-          <label className="min-w-0 flex-1 space-y-1 text-xs">
+          <label className="shrink-0 space-y-1 text-xs">
             <span className="sr-only">{s.locations.targetTempC}</span>
-            <input name="targetTempC" type="number" min={-40} max={40} step={1} value={targetTempC} onChange={(e) => setTargetTempC(e.target.value)} aria-label={s.locations.targetTempC} placeholder="4°C" className={`${INPUT_CLS} w-full font-mono text-xs tabular-nums`} />
+            <input name="targetTempC" type="number" min={-40} max={40} step={1} value={targetTempC} onChange={(e) => setTargetTempC(e.target.value)} aria-label={s.locations.targetTempC} placeholder="4°C" className={`${INPUT_CLS} w-16 shrink-0 px-2 text-center font-mono text-xs tabular-nums`} />
           </label>
         </div>
-        <button type="submit" disabled={createMutation.isPending} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-50">
+        <button type="submit" disabled={createMutation.isPending} className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-50 md:col-span-2">
           <Plus className="size-3.5" /><span>{s.locations.createBtn}</span>
         </button>
       </form>

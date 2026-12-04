@@ -200,10 +200,10 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
         return <div className="min-w-28"><p className="text-xs font-medium text-foreground">{p?.name ?? l.productId}</p><p className="font-mono text-[11px] text-muted-foreground">{p?.sku ?? l.productId}</p></div>;
       },
     },
-    { id: 'lot', header: s.table.lot, cell: (l) => <span className="font-mono text-xs font-semibold">{l.lotCode}</span> },
-    { id: 'bin', header: s.table.bin, cell: (l) => <span className="inline-flex items-center gap-1 font-mono text-xs">{coldBins.has(l.binCode ?? '') ? <Snowflake className="size-3 text-primary" /> : null}{l.binCode ?? 'MAIN'}</span> },
-    { id: 'qty', header: s.table.available, align: 'right', cell: (l) => <span className="font-mono text-xs font-semibold tabular-nums">{l.availableQty} u</span> },
-    { id: 'exp', header: s.table.expiry, cell: (l) => <span className="font-mono text-xs tabular-nums">{formatUtcDate(l.expiryEpochMs)}</span> },
+    { id: 'lot', header: s.table.lot, cell: (l) => <span className="whitespace-nowrap font-mono text-xs font-semibold">{l.lotCode}</span> },
+    { id: 'bin', header: s.table.bin, cell: (l) => <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs">{coldBins.has(l.binCode ?? '') ? <Snowflake className="size-3 shrink-0 text-primary" /> : null}{l.binCode ?? 'MAIN'}</span> },
+    { id: 'qty', header: s.table.available, align: 'right', cell: (l) => <span className="whitespace-nowrap font-mono text-xs font-semibold tabular-nums">{l.availableQty} u</span> },
+    { id: 'exp', header: s.table.expiry, cell: (l) => <span className="whitespace-nowrap font-mono text-xs tabular-nums">{formatUtcDate(l.expiryEpochMs)}</span> },
     { id: 'fefo', header: s.table.status, cell: (l) => <StatusBadge label={l.status.label} tone={l.status.tone} /> },
   ];
 
