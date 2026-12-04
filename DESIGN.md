@@ -148,7 +148,10 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
   - `6A` (*Propuesta UX: Configuración Regional, Impuestos, Pagos y Propinas* — `PLATAFORMA → App Store & Región`): `projects/14247334433776735639/screens/4af598b535734a5ca94d14f1ce9e89b7`
   - `3E` (*Propuesta UX: POS EE. UU. Monomoneda USD + Sales Tax* — `OPERACIÓN PRINCIPAL → POS`): `projects/14247334433776735639/screens/5e24d92913e74688bff0cb0c218b7a82`
   - `3F` (*Propuesta UX: Paso 1 Propinas Opcionales + Paso 2 Walk-in / Tax-Exempt*): `projects/14247334433776735639/screens/8800b29d877f47ac811e4178299f14e6`
-- **Documentación de Manual de Usuario:** [`docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`](docs/manual/configuracion-regional-impuestos-pagos-y-pos.md) (mapa de navegación, guías `VE`/`US`/`Global`, propinas, `IGTF 3%`, `Tax-Exempt` y puente imprimible en `/demo-sop`).
+  - `4A` (*POS Blind Cash Count — Conteo Ciego por Denominaciones VE Bimonetario* — `OPERACIÓN PRINCIPAL → POS → Cierre Z`): `projects/14247334433776735639/screens/d7991d85b6e74d209d4088a438d0b8b3`
+  - `4B` (*POS Blind Cash Count — EE. UU. USD Billetes/Monedas y Guardia Opcional de Descuadre*): `projects/14247334433776735639/screens/c9d20ecfd4924a32b852a961719fc7a0`
+  - `4C` (*Reporte Z Post-Cierre — Reconciliación Completa y Ticket ESC/POS 80mm*): `projects/14247334433776735639/screens/7266675eca564579ae81098c3db215ef`
+- **Documentación de Manual de Usuario:** [`docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`](docs/manual/configuracion-regional-impuestos-pagos-y-pos.md) (configuración regional global, propinas, `IGTF 3%` y `Tax-Exempt`) y [`docs/manual/arqueo-ciego-y-reporte-z.md`](docs/manual/arqueo-ciego-y-reporte-z.md) (arqueo ciego por denominaciones, guardia de descuadre con PIN y Reporte Z 80mm).
 
 Para mantener sincronizado el diseño visual en **Google Stitch** con el código de `@shac/ui` y `apps/web-spa`:
 
