@@ -124,10 +124,10 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
 | :--- | :--- | :--- | :--- |
 | 1 | `Auth, Floor PIN & Delegation Gate` | `AuthPage.tsx` (`AuthBranchGate`) | Bimodal (`touch` PIN `56px` + `compact`) |
 | 2 | `Catalog, Labels & Custom Fields Studio` | `CatalogView.tsx`, `CatalogStructureView.tsx`, `CustomFieldsView.tsx` | `compact` |
-| 3 | `Tactile Multi-Currency POS` | `PosView.tsx`, `PosReceiptPanel.tsx`, `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`, `PosHoldOrdersModal.tsx`, `PosProModals.tsx` | `touch` (62% / 38%, rail `64px`) |
+| 3 | `Tactile Multi-Currency POS` (`VE` + `US` + `Global`) | `PosView.tsx`, `PosReceiptPanel.tsx`, `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`, `PosHoldOrdersModal.tsx`, `PosProModals.tsx` | `touch` (62% / 38%, rail `64px`) |
 | 4 | `POS Blind Cash Count` | `PosCashClosingModal.tsx`, `PosReceiptPanel.tsx` | `touch` |
 | 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` + móvil `360px` |
-| 6 | `Control Plane & Market App Store` | `AppStoreView.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` por defecto) |
+| 6 | `Control Plane, Market App Store & Regional Commerce` | `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` o `light`) |
 | 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `QuotesView.tsx`, `SalesOrdersView.tsx` | `compact` |
 | 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` |
 | 9 | `Case, EHR & RMA Workstation` | `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `LegalPracticeView.tsx`, `ClaimsAndServicesView.tsx` | `compact` |
@@ -140,11 +140,15 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
 - **Proyecto Stitch:** `projects/14247334433776735639` (*SuperHyperArchiCRM Design System*)
 - **Design System Activo:** `assets/33a30b5d7f824eb1a132f26685646a8f` (*Industrial Tactile Precision*)
 - **Regla Operativa y Guardrail Tailwind:** [`.agents/rules/stitch-ui-ux.md`](.agents/rules/stitch-ui-ux.md) (exige usar utilidades estándar de Tailwind + hex exactos de `DESIGN.md` en prompts de Stitch para evitar fallos del wrapper `web_dashboard` en `<script id="tailwind-config">`).
-- **Pantallas POS Aprobadas en Stitch (`1024×768`):**
+- **Pantallas POS y Comercio Regional Aprobadas en Stitch (`1024×768` / `1280×800`):**
   - `3A` (*Recibo Limpio + IVA SENIAT 16%/8%/0% + Botonera 2 Pasos*): `projects/14247334433776735639/screens/471a4a3ee3d143f9984ef35556c5a384`
   - `3B` (*Modal Paso 1: Pago Multi-Método + Restante + VirtualKeypad*): `projects/14247334433776735639/screens/713e6ae1012e41f2854b9ef402d1ddfe`
   - `3C` (*Modal Paso 2: Confirmar Recibo + Cliente Cédula/RIF*): `projects/14247334433776735639/screens/94495e6aa3c74b8db088dfd7629d94b6`
   - `3D` (*Modales Operativos: Cantidad VirtualKeypad + Producto No Existente + Caja Cerrada*): `projects/14247334433776735639/screens/defe8794e55b4e95987b45ecf77fbd92`
+  - `6A` (*Propuesta UX: Configuración Regional, Impuestos, Pagos y Propinas* — `PLATAFORMA → App Store & Región`): `projects/14247334433776735639/screens/4af598b535734a5ca94d14f1ce9e89b7`
+  - `3E` (*Propuesta UX: POS EE. UU. Monomoneda USD + Sales Tax* — `OPERACIÓN PRINCIPAL → POS`): `projects/14247334433776735639/screens/5e24d92913e74688bff0cb0c218b7a82`
+  - `3F` (*Propuesta UX: Paso 1 Propinas Opcionales + Paso 2 Walk-in / Tax-Exempt*): `projects/14247334433776735639/screens/8800b29d877f47ac811e4178299f14e6`
+- **Documentación de Manual de Usuario:** [`docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`](docs/manual/configuracion-regional-impuestos-pagos-y-pos.md) (mapa de navegación, guías `VE`/`US`/`Global`, propinas, `IGTF 3%`, `Tax-Exempt` y puente imprimible en `/demo-sop`).
 
 Para mantener sincronizado el diseño visual en **Google Stitch** con el código de `@shac/ui` y `apps/web-spa`:
 
