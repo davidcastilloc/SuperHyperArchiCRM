@@ -18,7 +18,7 @@ import { assertAccountCurrencyMatch } from '../tender-engine.js';
 import { persistCheckoutBatch } from './pos-checkout-db.js';
 import { fetchCheckoutCatalogAndOrg } from './pos-checkout-fetch.js';
 import { preparePaymentsAndSettleTender } from './pos-checkout-payments.js';
-import { prepareCheckoutLines } from './pos-checkout-pricing.js';
+import { assertRegionalCheckoutPolicy, prepareCheckoutLines } from './pos-checkout-pricing.js';
 import {
   posSalesCheckoutInputSchema,
   posSalesCheckoutOutputSchema,
@@ -115,6 +115,8 @@ export const posSalesCheckoutCommand = defineCommand<
     const nowSec = Math.floor(Date.now() / 1000);
     const { targetOrgId, productRows, variantRows, rateRows } =
       await fetchCheckoutCatalogAndOrg(ctx, input, nowSec);
+
+    assertRegionalCheckoutPolicy(ctx.profile, targetOrgId, input);
 
     const productMap = new Map(productRows.map((p) => [p.id, p]));
     const variantMap = new Map(variantRows.map((v) => [v.id, v]));

@@ -1,4 +1,8 @@
-import { AppError } from '@shac/kernel';
+import {
+  AppError,
+  resolveEffectiveBranchCommerce,
+  type ResolvableBranchCommerceProfile,
+} from '@shac/kernel';
 import {
   computeBpsAmount,
   computeMarginBps,
@@ -8,7 +12,7 @@ import {
 } from '@shac/mod-catalog';
 import type { z } from 'zod';
 import { computeTaxInclusiveAmounts } from '../tender-engine.js';
-import type { posCheckoutLineInputSchema } from './pos-schemas.js';
+import type { posCheckoutLineInputSchema, posSalesCheckoutInputSchema } from './pos-schemas.js';
 
 export interface CheckoutProductRow {
   id: string;
@@ -61,6 +65,58 @@ export interface PreparedOrderLine {
   lineTotalMinor: number;
   trackInventory: boolean;
   binCode?: string;
+}
+
+export function assertRegionalCheckoutPolicy(
+  profile: ResolvableBranchCommerceProfile | undefined,
+  targetOrgId: string,
+  input: Pick<
+    z.infer<typeof posSalesCheckoutInputSchema>,
+    'isTaxExempt' | 'tipMinor' | 'tenderSurchargeMinor' | 'orderCurrency' | 'payments'
+  >,
+): void {
+  if (!profile) return;
+  const hasExplicitConfig = Boolean(
+    profile.commerce || profile.branchCommerceOverrides?.[targetOrgId],
+  );
+  if (!hasExplicitConfig) return;
+
+  const effective = resolveEffectiveBranchCommerce(profile, targetOrgId);
+  if (input.isTaxExempt && !effective.commerce.localization.allowTaxExemptToggle) {
+    throw new AppError(
+      'FORBIDDEN_TAX_EXEMPT',
+      403,
+      'Tax-exempt override is disabled for this region or branch',
+    );
+  }
+  if (input.tipMinor > 0 && !effective.commerce.tipping.enabled) {
+    throw new AppError(
+      'TIPPING_DISABLED',
+      400,
+      'Tipping is disabled for this region or branch',
+    );
+  }
+
+  let requiredSurchargeBig = 0n;
+  for (const payment of input.payments) {
+    if (payment.currency !== input.orderCurrency) continue;
+    const method = effective.commerce.paymentMethods.find(
+      (m) => m.enabled && m.key === payment.methodCode && (m.tenderTaxBps ?? 0) > 0,
+    );
+    if (!method) continue;
+    const rateBps = BigInt(method.tenderTaxBps ?? 0);
+    const denom = 10_000n + rateBps;
+    const expected = (BigInt(payment.amountMinor) * rateBps + denom / 2n) / denom;
+    requiredSurchargeBig += expected > 0n ? expected - 1n : 0n;
+  }
+
+  if (BigInt(input.tenderSurchargeMinor) < requiredSurchargeBig) {
+    throw new AppError(
+      'TENDER_SURCHARGE_REQUIRED',
+      400,
+      `Required tender surcharge of at least ${requiredSurchargeBig} minor units was not applied`,
+    );
+  }
 }
 
 export function findRateMicros(

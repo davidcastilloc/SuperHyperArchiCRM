@@ -242,7 +242,7 @@ export function PosConfirmCustomerBox({
         <div className="flex items-center gap-2">
           <UserCheck className="size-4 text-primary" />
           <div>
-            <span className="block text-[10px] font-bold uppercase text-muted-foreground">{locale === 'en' ? 'Customer on Receipt' : 'Cliente Asignado al Recibo'}</span>
+            <span className="block text-[11px] font-bold uppercase text-muted-foreground">{locale === 'en' ? 'Customer on Receipt' : 'Cliente Asignado al Recibo'}</span>
             <span className="font-bold text-foreground">{selectedCustomer.taxIdType}-{selectedCustomer.taxIdNumber} · {selectedCustomer.displayName}</span>
           </div>
         </div>

@@ -78,18 +78,18 @@ export function PosToolbar({
             <span className="font-mono text-[11px] font-semibold text-muted-foreground">{ratePrefix}</span>
             <input aria-label={`${t.rateLabel} ${baseCurrency}/${secondaryCurrency}`} value={rateInput} readOnly={!rateUnlocked} onChange={(e) => onChangeRateInput(e.target.value)} className="w-14 bg-transparent font-mono text-xs font-bold text-primary tabular-nums focus:outline-none" />
             <button type="button" onClick={onToggleRateLock} title={rateUnlocked ? t.lockRate : t.unlockRate} className="rounded p-0.5 text-muted-foreground hover:text-foreground">
-              {rateUnlocked ? <Unlock className="size-3.5 text-amber-500" /> : <Lock className="size-3.5" />}
+              {rateUnlocked ? <Unlock className="size-3.5 text-status-warning-text" /> : <Lock className="size-3.5" />}
             </button>
           </div>
         ) : null}
         <button type="button" onClick={onOpenHeld} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted">
-          <Clock className="size-3.5 text-amber-500" /><span className="font-mono tabular-nums">{t.holdOrdersBtn} ({heldCount})</span>
+          <Clock className="size-3.5 text-status-warning-text" /><span className="font-mono tabular-nums">{t.holdOrdersBtn} ({heldCount})</span>
         </button>
         <button type="button" onClick={onOpenPin} title={locale === 'en' ? 'Cashier PIN Switch' : 'Relevo de Cajero'} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted">
           <KeyRound className="size-3.5 text-primary" /><span>PIN</span>
         </button>
         <button type="button" onClick={onOpenReturn} title={locale === 'en' ? 'Quick Return' : 'Devolución Rápida'} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted">
-          <RotateCcw className="size-3.5 text-amber-500" /><span>{locale === 'en' ? 'Return' : 'Devolución'}</span>
+          <RotateCcw className="size-3.5 text-status-warning-text" /><span>{locale === 'en' ? 'Return' : 'Devolución'}</span>
         </button>
         {queueCount > 0 ? (
           <button type="button" disabled={syncPending} onClick={onSyncQueue} className="inline-flex h-8 items-center gap-1 rounded-md border border-status-warning-border bg-status-warning-bg px-2 text-xs font-semibold text-status-warning-text">
@@ -210,8 +210,8 @@ export function PosCatalogGrid({
           <button key={p.id} type="button" onClick={() => onAddToCart(p)} className="group flex min-h-24 flex-col justify-between rounded-xl border border-border bg-background p-2.5 text-left transition-all hover:border-primary hover:bg-primary/5 active:scale-[0.99]">
             <div className="w-full">
               <div className="flex items-center justify-between gap-1">
-                <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${rateBps > 0 ? 'bg-primary/10 text-primary' : 'bg-status-success-bg text-status-success-text'}`}>{badgeText}</span>
-                <span className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">{p.sku}</span>
+                <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${rateBps > 0 ? 'bg-primary/10 text-primary' : 'bg-status-success-bg text-status-success-text'}`}>{badgeText}</span>
+                <span className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">{p.sku}</span>
               </div>
               <div className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-foreground">{p.name}</div>
             </div>

@@ -10,7 +10,7 @@ interface PosCashClosingModalProps {
   onClose: () => void;
   registerId: string;
   cashierName: string;
-  onConfirmClose: (counted: { USD: number; VES: number }) => void;
+  onConfirmClose: (counted: Record<string, number>) => void;
   submitting: boolean;
   lastClosedReport?: ZReportSummary | null;
   onClearReport?: () => void;
@@ -18,6 +18,92 @@ interface PosCashClosingModalProps {
   baseCurrency?: string;
   secondaryCurrency?: string | null;
   isDualCurrency?: boolean;
+}
+
+export interface PosCashClosingFormProps {
+  activeBase: string;
+  activeSec: string | null;
+  activeDual: boolean;
+  baseCounted: string;
+  secCounted: string;
+  onChangeBase: (val: string) => void;
+  onChangeSec: (val: string) => void;
+  onClose: () => void;
+  onConfirmClose: (counted: Record<string, number>) => void;
+  submitting: boolean;
+  locale: 'es' | 'en';
+  fmtAmt: (minor: number, cur: string) => string;
+  confirmCloseLabel: string;
+}
+
+/** Pure form body for adaptive single-/dual-currency cash closing counts. */
+export function PosCashClosingForm({
+  activeBase, activeSec, activeDual, baseCounted, secCounted,
+  onChangeBase, onChangeSec, onClose, onConfirmClose, submitting,
+  locale, fmtAmt, confirmCloseLabel,
+}: PosCashClosingFormProps) {
+  const baseMinor = parseMajorToMinor(baseCounted);
+  const secMinor = activeDual ? parseMajorToMinor(secCounted) : 0;
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onConfirmClose({
+          [activeBase]: baseMinor,
+          ...(activeDual && activeSec ? { [activeSec]: secMinor } : {}),
+        });
+      }}
+    >
+      <label className="block space-y-1 text-xs">
+        <span className="font-medium text-muted-foreground">
+          {locale === 'en' ? `Cash Counted in ${activeBase}` : `Efectivo contado en ${activeBase}`}
+        </span>
+        <input
+          type="text"
+          value={baseCounted}
+          onChange={(e) => onChangeBase(e.target.value)}
+          className={`${INPUT_CLS} w-full font-mono tabular-nums`}
+        />
+      </label>
+      {activeDual && activeSec ? (
+        <label className="block space-y-1 text-xs">
+          <span className="font-medium text-muted-foreground">
+            {locale === 'en' ? `Cash Counted in ${activeSec}` : `Efectivo / Caja contado en ${activeSec}`}
+          </span>
+          <input
+            type="text"
+            value={secCounted}
+            onChange={(e) => onChangeSec(e.target.value)}
+            className={`${INPUT_CLS} w-full font-mono tabular-nums`}
+          />
+        </label>
+      ) : null}
+      <div className="rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+        {locale === 'en' ? 'Declared closing total' : 'Declaración final'}: {fmtAmt(baseMinor, activeBase)}
+        {activeDual && activeSec ? ` + ${fmtAmt(secMinor, activeSec)}` : ''}
+      </div>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={onClose}
+          className="inline-flex h-9 flex-1 items-center justify-center rounded-md border border-border bg-background text-xs font-medium hover:bg-muted disabled:opacity-45"
+        >
+          {locale === 'en' ? 'Cancel' : 'Cancelar'}
+        </button>
+        <button
+          type="submit"
+          disabled={submitting}
+          className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45"
+        >
+          <Lock className="size-3.5" />
+          <span>{submitting ? (locale === 'en' ? 'Closing...' : 'Cerrando...') : confirmCloseLabel}</span>
+        </button>
+      </div>
+    </form>
+  );
 }
 
 /** Adaptive single-/dual-currency cash-closing denomination/count & Z-report modal. */
@@ -55,8 +141,6 @@ export function PosCashClosingModal({
 
   if (!open) return null;
 
-  const baseMinor = parseMajorToMinor(baseCounted);
-  const secMinor = activeDual ? parseMajorToMinor(secCounted) : 0;
   const fmtAmt = (minor: number, cur: string) =>
     activeDual ? formatMinorUnits(minor, cur) : formatCompactMoney(minor, cur);
 
@@ -105,7 +189,7 @@ export function PosCashClosingModal({
                       <td className="py-1.5 font-semibold">{cur}</td>
                       <td className="py-1.5 text-right">{fmtAmt(exp, cur)}</td>
                       <td className="py-1.5 text-right">{fmtAmt(act, cur)}</td>
-                      <td className={`py-1.5 text-right font-semibold ${diff === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                      <td className={`py-1.5 text-right font-semibold ${diff === 0 ? 'text-status-success-text' : 'text-status-warning-text'}`}>
                         {diff > 0 ? `+${fmtAmt(diff, cur)}` : fmtAmt(diff, cur)}
                       </td>
                     </tr>
@@ -137,60 +221,21 @@ export function PosCashClosingModal({
             </div>
           </div>
         ) : (
-          <form
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              onConfirmClose({ USD: baseMinor, VES: activeDual ? secMinor : 0 });
-            }}
-          >
-            <label className="block space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">
-                {locale === 'en' ? `Cash Counted in ${activeBase}` : `Efectivo contado en ${activeBase}`}
-              </span>
-              <input
-                type="text"
-                value={baseCounted}
-                onChange={(e) => setBaseCounted(e.target.value)}
-                className={`${INPUT_CLS} w-full font-mono tabular-nums`}
-              />
-            </label>
-            {activeDual && activeSec ? (
-              <label className="block space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">
-                  {locale === 'en' ? `Cash Counted in ${activeSec}` : `Efectivo / Caja contado en ${activeSec}`}
-                </span>
-                <input
-                  type="text"
-                  value={secCounted}
-                  onChange={(e) => setSecCounted(e.target.value)}
-                  className={`${INPUT_CLS} w-full font-mono tabular-nums`}
-                />
-              </label>
-            ) : null}
-            <div className="rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-              {locale === 'en' ? 'Declared closing total' : 'Declaración final'}: {fmtAmt(baseMinor, activeBase)}
-              {activeDual && activeSec ? ` + ${fmtAmt(secMinor, activeSec)}` : ''}
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={onClose}
-                className="inline-flex h-9 flex-1 items-center justify-center rounded-md border border-border bg-background text-xs font-medium hover:bg-muted disabled:opacity-45"
-              >
-                {locale === 'en' ? 'Cancel' : 'Cancelar'}
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45"
-              >
-                <Lock className="size-3.5" />
-                <span>{submitting ? (locale === 'en' ? 'Closing...' : 'Cerrando...') : z.confirmCloseBtn}</span>
-              </button>
-            </div>
-          </form>
+          <PosCashClosingForm
+            activeBase={activeBase}
+            activeSec={activeSec ?? null}
+            activeDual={activeDual}
+            baseCounted={baseCounted}
+            secCounted={secCounted}
+            onChangeBase={setBaseCounted}
+            onChangeSec={setSecCounted}
+            onClose={onClose}
+            onConfirmClose={onConfirmClose}
+            submitting={submitting}
+            locale={locale}
+            fmtAmt={fmtAmt}
+            confirmCloseLabel={z.confirmCloseBtn}
+          />
         )}
       </div>
     </div>

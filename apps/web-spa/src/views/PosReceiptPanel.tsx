@@ -248,7 +248,7 @@ export function PosReceiptPanel({
 
         <div className="grid grid-cols-3 gap-1.5">
           <button type="button" onClick={() => (onPrintLastReceipt ? onPrintLastReceipt() : setPreviewOpen(true))} disabled={!hasLastReceipt && cart.length === 0} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border bg-background px-2 text-[11px] font-semibold hover:bg-muted disabled:opacity-45"><History className="size-3.5 text-primary" /><span>{r.lastReceiptBtn}</span></button>
-          {onHoldOrder ? <button type="button" onClick={onHoldOrder} disabled={cart.length === 0} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border bg-background px-2 text-[11px] font-semibold hover:bg-muted disabled:opacity-45"><Clock className="size-3.5 text-amber-500" /><span>{r.holdBtn} [F8]</span></button> : null}
+          {onHoldOrder ? <button type="button" onClick={onHoldOrder} disabled={cart.length === 0} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border bg-background px-2 text-[11px] font-semibold hover:bg-muted disabled:opacity-45"><Clock className="size-3.5 text-status-warning-text" /><span>{r.holdBtn} [F8]</span></button> : null}
           <button type="button" onClick={() => setPreviewOpen(true)} disabled={cart.length === 0} aria-label={locale === 'en' ? '80mm thermal preview' : 'Imprimir ticket térmico'} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border bg-background px-2 text-[11px] font-semibold hover:bg-muted disabled:opacity-45"><Printer className="size-3.5 text-muted-foreground" /><span>{locale === 'en' ? '80mm Preview' : 'Vista 80mm'}</span></button>
         </div>
       </div>

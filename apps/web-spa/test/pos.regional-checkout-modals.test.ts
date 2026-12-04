@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { getDefaultRegionalCommerceConfig } from '@shac/kernel';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SOP_CHEAT_SHEETS } from '../src/lib/demoScenarios';
 import { MarketProfileProvider, type ActiveMarketProfile } from '../src/lib/marketProfile';
 import {
@@ -11,6 +11,7 @@ import {
   resolveCheckoutCustomerOverride,
 } from '../src/lib/posCheckoutHelpers';
 import { computeDynamicTaxBreakdownMinor, createPaymentMethodDraftsFromConfig } from '../src/lib/posTaxAndTender';
+import { PosCashClosingForm, PosCashClosingModal } from '../src/views/PosCashClosingModal';
 import { parseCustomerSearchQuery } from '../src/views/PosConfirmCustomerBox';
 import { ANONYMOUS_POS_CUSTOMER, buildQuickCustomerPayload, PosConfirmReceiptModal } from '../src/views/PosConfirmReceiptModal';
 import { PosReceiptPanel } from '../src/views/PosReceiptPanel';
@@ -232,5 +233,49 @@ describe('Task 6: Adaptive 2-Step Checkout Modals (Tips, IGTF 3%, Walk-in/EIN, T
     expect(regionalText).toMatch(/VE.*US.*Global/i);
     expect(regionalText).toContain('IGTF 3%');
     expect(regionalText).toContain('Tax-Exempt');
+  });
+
+  it('submits dynamic currency keys in PosCashClosingModal (CO COP/USD and US USD-only without VES) and uses semantic status tokens', () => {
+    const coProfile: ActiveMarketProfile = {
+      tenantId: 'ten-co', editionPreset: 'retail-pos', activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms'],
+      vocabulary: { partySingular: 'Cliente', partyPlural: 'Clientes', orderSingular: 'Ticket', branchSingular: 'Sucursal', spaceSingular: 'Caja', caseSingular: 'Reclamo' },
+      regionPack: 'co',
+      currency: { baseCurrency: 'COP', operatingCurrencies: ['COP', 'USD'], rateSource: 'central_bank', enforceAccountCurrencyMatch: true },
+      commerce: getDefaultRegionalCommerceConfig('co'),
+    };
+    const coCloseSpy = vi.fn<(counted: Record<string, number>) => void>();
+    const coFormEl = PosCashClosingForm({
+      activeBase: 'COP', activeSec: 'USD', activeDual: true, baseCounted: '150.00', secCounted: '4.00',
+      onChangeBase: noop, onChangeSec: noop, onClose: noop, onConfirmClose: coCloseSpy, submitting: false,
+      locale: 'es', fmtAmt: (m, c) => `${c} ${m}`, confirmCloseLabel: 'Cerrar',
+    });
+    coFormEl.props.onSubmit({ preventDefault: noop } as never);
+    expect(coCloseSpy).toHaveBeenCalledWith({ COP: 15000, USD: 400 });
+    expect(coCloseSpy.mock.calls[0]?.[0]).not.toHaveProperty('VES');
+
+    const usCloseSpy = vi.fn<(counted: Record<string, number>) => void>();
+    const usFormEl = PosCashClosingForm({
+      activeBase: 'USD', activeSec: null, activeDual: false, baseCounted: '150.00', secCounted: '0.00',
+      onChangeBase: noop, onChangeSec: noop, onClose: noop, onConfirmClose: usCloseSpy, submitting: false,
+      locale: 'en', fmtAmt: (m, c) => `${c} ${m}`, confirmCloseLabel: 'Close',
+    });
+    usFormEl.props.onSubmit({ preventDefault: noop } as never);
+    expect(usFormEl).toBeDefined();
+    expect(usCloseSpy).toHaveBeenCalledWith({ USD: 15000 });
+    expect(usCloseSpy.mock.calls[0]?.[0]).not.toHaveProperty('VES');
+
+    const coReportHtml = renderToStaticMarkup(
+      createElement(MarketProfileProvider, {
+        profile: coProfile,
+        children: createElement(PosCashClosingModal, {
+          open: true, onClose: noop, registerId: 'CAJA-BOG-1', cashierName: 'Camila',
+          onConfirmClose: coCloseSpy, submitting: false,
+          lastClosedReport: { expectedBalancesMinor: { COP: 15000, USD: 400 }, actualCountedBalancesMinor: { COP: 15000, USD: 350 }, discrepancyBalancesMinor: { COP: 0, USD: -50 }, plainTextReport: 'Z-CO' },
+        }),
+      }),
+    );
+    expect(coReportHtml).toContain('text-status-success-text');
+    expect(coReportHtml).toContain('text-status-warning-text');
+    expect(coReportHtml).not.toMatch(/text-emerald-600|text-amber-600|VES/);
   });
 });
