@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { enqueueOfflineMutation, flushOfflineQueue } from './offlineQueue';
 import { PosAudio } from './posAudio';
+import type { PosPaymentMethodDraft } from './posTaxAndTender';
+import { applyLineDiscountMinor } from './usePosScanner';
 import { parseMajorToMinor, readApiError, ShacApiError, type Phase2ViewProps } from '../views/phase2-format';
 import type { PosCartLine } from '../views/PosReceiptPanel';
 
@@ -18,6 +20,14 @@ export interface ZReportSummary {
   plainTextReport: string;
 }
 
+export interface CompletedPosReceiptSnapshot {
+  orderNumber: string;
+  cashierName: string;
+  customerLabel: string;
+  lines: Array<{ title: string; qty: number; lineTotalMinor: number }>;
+  grandTotalMinor: number;
+}
+
 export interface PosCheckoutPayloadInput {
   shiftId: string;
   orderCurrency: string;
@@ -30,6 +40,9 @@ export interface PosCheckoutPayloadInput {
   usdMethod: 'USD_CASH' | 'ZELLE' | 'POS_DEBIT';
   couponCode?: string;
   clientMutationId?: string;
+  partyId?: string;
+  customerSnapshot?: Record<string, unknown>;
+  methodDrafts?: readonly PosPaymentMethodDraft[];
 }
 
 const memoryPosState = new Map<string, string>();
@@ -37,30 +50,20 @@ const memoryPosState = new Map<string, string>();
 export function savePersistedPosState(scopeKey: string, state: PersistedPosState): void {
   const raw = JSON.stringify(state);
   memoryPosState.set(scopeKey, raw);
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(`shac_pos_state:${scopeKey}`, raw);
-    }
-  } catch {
-    // ignore storage quota errors
-  }
+  try { if (typeof window !== 'undefined' && window.localStorage) window.localStorage.setItem(`shac_pos_state:${scopeKey}`, raw); }
+  catch { /* ignore storage quota errors */ }
 }
 
 export function loadPersistedPosState(scopeKey: string): PersistedPosState | null {
   try {
-    const raw =
-      typeof window !== 'undefined' && window.localStorage
-        ? window.localStorage.getItem(`shac_pos_state:${scopeKey}`) ?? memoryPosState.get(scopeKey)
-        : memoryPosState.get(scopeKey);
+    const raw = typeof window !== 'undefined' && window.localStorage
+      ? window.localStorage.getItem(`shac_pos_state:${scopeKey}`) ?? memoryPosState.get(scopeKey)
+      : memoryPosState.get(scopeKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedPosState>;
-    if (typeof parsed.shiftId !== 'string' || typeof parsed.registerId !== 'string' || !Array.isArray(parsed.cart)) {
-      return null;
-    }
+    if (typeof parsed.shiftId !== 'string' || typeof parsed.registerId !== 'string' || !Array.isArray(parsed.cart)) return null;
     return { shiftId: parsed.shiftId, registerId: parsed.registerId, cart: parsed.cart };
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 export function buildPosCheckoutPayload(input: PosCheckoutPayloadInput) {
@@ -71,25 +74,45 @@ export function buildPosCheckoutPayload(input: PosCheckoutPayloadInput) {
     methodCode: string;
     amountMinor: number;
     exchangeRateMicros: number;
+    referenceNumber?: string;
   }> = [];
 
-  if (input.usdMinor > 0) {
-    payments.push({
-      financialAccountId: input.usdAccountId,
-      currency: 'USD',
-      methodCode: input.usdMethod,
-      amountMinor: input.usdMinor,
-      exchangeRateMicros: 1_000_000,
-    });
+  if (input.methodDrafts && input.methodDrafts.length > 0) {
+    for (const draft of input.methodDrafts) {
+      if (!draft.enabled) continue;
+      const amountMinor = parseMajorToMinor(draft.amountInput);
+      if (amountMinor <= 0) continue;
+      const isUsd = draft.currency === 'USD';
+      payments.push({
+        financialAccountId: isUsd ? input.usdAccountId : input.vesAccountId,
+        currency: draft.currency,
+        methodCode: draft.key,
+        amountMinor,
+        exchangeRateMicros: isUsd ? 1_000_000 : input.rateMicros,
+        ...(draft.reference?.trim() ? { referenceNumber: draft.reference.trim() } : {}),
+      });
+    }
   }
-  if (input.vesMinor > 0) {
-    payments.push({
-      financialAccountId: input.vesAccountId,
-      currency: 'VES',
-      methodCode: 'PAGO_MOVIL',
-      amountMinor: input.vesMinor,
-      exchangeRateMicros: input.rateMicros,
-    });
+
+  if (payments.length === 0) {
+    if (input.usdMinor > 0) {
+      payments.push({
+        financialAccountId: input.usdAccountId,
+        currency: 'USD',
+        methodCode: input.usdMethod,
+        amountMinor: input.usdMinor,
+        exchangeRateMicros: 1_000_000,
+      });
+    }
+    if (input.vesMinor > 0) {
+      payments.push({
+        financialAccountId: input.vesAccountId,
+        currency: 'VES',
+        methodCode: 'PAGO_MOVIL',
+        amountMinor: input.vesMinor,
+        exchangeRateMicros: input.rateMicros,
+      });
+    }
   }
 
   return {
@@ -97,10 +120,14 @@ export function buildPosCheckoutPayload(input: PosCheckoutPayloadInput) {
     shiftId: input.shiftId.trim(),
     orderCurrency: input.orderCurrency,
     exchangeRateMicros: input.rateMicros,
+    ...(input.partyId ? { partyId: input.partyId } : {}),
+    ...(input.customerSnapshot ? { customerSnapshot: input.customerSnapshot } : {}),
     items: input.cart.map((line) => ({
       productId: line.productId,
       qty: line.qty,
       manualDiscountBps: line.discountBps ?? 0,
+      ...(line.taxRateBps !== undefined ? { taxRateBps: line.taxRateBps } : {}),
+      ...(line.trackInventory !== undefined ? { trackInventory: line.trackInventory } : {}),
     })),
     payments,
     ...(input.couponCode ? { couponCode: input.couponCode } : {}),
@@ -124,32 +151,26 @@ interface UsePosShiftParams {
   usdMethod?: 'USD_CASH' | 'ZELLE' | 'POS_DEBIT';
   openingUsdMinor?: number;
   openingVesMinor?: number;
+  partyId?: string;
+  customerSnapshot?: Record<string, unknown>;
+  methodDrafts?: readonly PosPaymentMethodDraft[];
+  financeEnabled?: boolean;
+  onCheckoutSuccess?: () => void;
 }
 
-/** Encapsulates POS shift open/close, offline-queued checkout, Z-report state, and queue sync mutations. */
+/** Encapsulates POS shift open/close, offline-queued checkout, Z-report state, and last-receipt memory. */
 export function usePosShiftAndCheckout({
-  rpc,
-  registerId,
-  cashierName,
-  shiftId,
-  setShiftId,
-  setCart,
-  setUsdInput,
-  setVesInput,
-  setStatusMsg,
-  cart,
-  usdInput,
-  vesInput,
-  rateMicros = 54_750_000,
-  usdMethod = 'USD_CASH',
-  openingUsdMinor = 0,
-  openingVesMinor = 0,
+  rpc, registerId, cashierName, shiftId, setShiftId, setCart, setUsdInput, setVesInput, setStatusMsg,
+  cart, usdInput, vesInput, rateMicros = 54_750_000, usdMethod = 'USD_CASH', openingUsdMinor = 0,
+  openingVesMinor = 0, partyId, customerSnapshot, methodDrafts, financeEnabled = false, onCheckoutSuccess,
 }: UsePosShiftParams) {
   const queryClient = useQueryClient();
   const [lastClosedReport, setLastClosedReport] = useState<ZReportSummary | null>(null);
+  const [lastCompletedReceipt, setLastCompletedReceipt] = useState<CompletedPosReceiptSnapshot | null>(null);
 
   const finAccountsQuery = useQuery({
-    queryKey: ['pos', 'finAccounts'],
+    queryKey: ['pos', 'finAccounts', financeEnabled],
+    enabled: financeEnabled,
     queryFn: async () => {
       const res = await rpc.api.finance.overview.$get();
       if (!res.ok) return { accounts: [] as Array<{ id: string; code: string; currency: string }> };
@@ -223,15 +244,9 @@ export function usePosShiftAndCheckout({
   const checkoutMutation = useMutation({
     mutationFn: async () => {
       const payload = buildPosCheckoutPayload({
-        shiftId,
-        orderCurrency: 'USD',
-        cart,
-        usdMinor: parseMajorToMinor(usdInput),
-        vesMinor: parseMajorToMinor(vesInput),
-        rateMicros,
-        usdAccountId,
-        vesAccountId,
-        usdMethod,
+        shiftId, orderCurrency: 'USD', cart, usdMinor: parseMajorToMinor(usdInput), vesMinor: parseMajorToMinor(vesInput),
+        rateMicros, usdAccountId, vesAccountId, usdMethod,
+        ...(partyId ? { partyId } : {}), ...(customerSnapshot ? { customerSnapshot } : {}), ...(methodDrafts ? { methodDrafts } : {}),
       });
       try {
         const res = await rpc.api.pos.sales.checkout.$post({ json: payload });
@@ -251,11 +266,20 @@ export function usePosShiftAndCheckout({
     },
     onSuccess: (res) => {
       PosAudio.playPaymentSuccess();
+      const snapshotLines = cart.map((l) => ({ title: l.name, qty: l.qty, lineTotalMinor: applyLineDiscountMinor(l.unitPriceMinor * l.qty, l.discountBps ?? 0) }));
+      const snapshotSubtotal = snapshotLines.reduce((acc, l) => acc + l.lineTotalMinor, 0);
+      const grandTotalMinor = res.queued ? snapshotSubtotal : res.sale.grandTotalMinor;
+      if (grandTotalMinor > snapshotSubtotal) snapshotLines.push({ title: 'IVA Fiscal SENIAT', qty: 1, lineTotalMinor: grandTotalMinor - snapshotSubtotal });
+      setLastCompletedReceipt({
+        orderNumber: res.queued ? `OFFLINE-${Date.now().toString(36).toUpperCase()}` : res.sale.orderNumber,
+        cashierName, customerLabel: String(customerSnapshot?.displayName ?? 'CONTRIBUYENTE ANÓNIMO'), lines: snapshotLines, grandTotalMinor,
+      });
       void queryClient.invalidateQueries({ queryKey: ['pos', 'offlineQueue'] });
       setCart([]);
       setUsdInput('0.00');
       setVesInput('0.00');
-      setStatusMsg(res.queued ? 'Ticket encolado offline (IndexedDB)' : `Venta #${res.sale.orderNumber} cobrada`);
+      onCheckoutSuccess?.();
+      setStatusMsg(res.queued ? 'Ticket encolado offline (IndexedDB)' : `Venta #${res.sale.orderNumber} cobrada y emitida`);
     },
     onError: (err) => {
       PosAudio.playErrorTone();
@@ -266,9 +290,7 @@ export function usePosShiftAndCheckout({
   const syncMutation = useMutation({
     mutationFn: () =>
       flushOfflineQueue((item) =>
-        rpc.api.pos.sales.checkout.$post({
-          json: item.payload as Parameters<typeof rpc.api.pos.sales.checkout.$post>[0]['json'],
-        }),
+        rpc.api.pos.sales.checkout.$post({ json: item.payload as Parameters<typeof rpc.api.pos.sales.checkout.$post>[0]['json'] }),
       ),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['pos', 'offlineQueue'] });
@@ -278,11 +300,7 @@ export function usePosShiftAndCheckout({
   });
 
   return {
-    openShiftMutation,
-    closeShiftMutation,
-    checkoutMutation,
-    syncMutation,
-    lastClosedReport,
-    clearLastClosedReport: () => setLastClosedReport(null),
+    openShiftMutation, closeShiftMutation, checkoutMutation, syncMutation,
+    lastClosedReport, clearLastClosedReport: () => setLastClosedReport(null), lastCompletedReceipt,
   };
 }

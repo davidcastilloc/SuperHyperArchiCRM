@@ -131,10 +131,14 @@ export function ShacAppShell({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
     () => defaultCollapsedGroups ?? {},
   );
-  const [desktopRailCollapsed, setDesktopRailCollapsed] = useState(false);
+  const [desktopRailCollapsed, setDesktopRailCollapsed] = useState(() => density === 'touch');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    setDesktopRailCollapsed(density === 'touch');
+  }, [density]);
 
   useEffect(() => {
     function handleGlobalKeyDown(e: KeyboardEvent) {
@@ -270,7 +274,13 @@ export function ShacAppShell({
           </div>
         </header>
 
-        <main data-slot="app-shell-main" className="flex-1 p-4 sm:p-5 lg:p-6 overflow-auto">
+        <main
+          data-slot="app-shell-main"
+          className={cn(
+            'flex-1 overflow-auto',
+            density === 'touch' ? 'p-2.5 sm:p-3.5' : 'p-4 sm:p-5 lg:p-6',
+          )}
+        >
           <div className="mx-auto max-w-7xl">{children}</div>
         </main>
       </div>
