@@ -133,9 +133,10 @@ export function resolveClosingAuditStatus(
   return supervisorUserId ? 'approved_variance' : 'pending_review';
 }
 
-function formatMinorDecimal(amountMinor: number): string {
-  const neg = amountMinor < 0;
-  const abs = BigInt(Math.abs(amountMinor));
+function formatMinorDecimal(amountMinor: number | bigint): string {
+  const value = typeof amountMinor === 'bigint' ? amountMinor : BigInt(Math.trunc(amountMinor));
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
   return `${neg ? '-' : ''}${abs / 100n}.${(abs % 100n).toString().padStart(2, '0')}`;
 }
 
@@ -201,10 +202,15 @@ export function formatRichZReportPlainText(params: FormatRichZReportParams): str
   if (denominationCounts && Object.keys(denominationCounts).length > 0) {
     lines.push('DENOMINACIONES:');
     for (const ccy of Object.keys(denominationCounts).sort()) {
-      const entries = Object.entries(denominationCounts[ccy] ?? {}).sort(([a], [b]) => Number(b) - Number(a));
+      const entries = Object.entries(denominationCounts[ccy] ?? {})
+        .filter(([key, qty]) => /^\d+$/.test(key.trim()) && qty > 0)
+        .sort(([a], [b]) => {
+          const diff = BigInt(b.trim()) - BigInt(a.trim());
+          return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+        });
       for (const [denomKey, qty] of entries) {
-        const denomMinor = Number(denomKey);
-        const subtotal = Number(BigInt(denomMinor) * BigInt(qty));
+        const denomMinor = BigInt(denomKey.trim());
+        const subtotal = denomMinor * BigInt(Math.trunc(qty));
         lines.push(`  ${ccy} ${formatMinorDecimal(denomMinor)} x${qty} = ${formatMinorDecimal(subtotal)}`);
       }
     }

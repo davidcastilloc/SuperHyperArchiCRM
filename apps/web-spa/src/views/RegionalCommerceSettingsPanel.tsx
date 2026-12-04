@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, RotateCcw, Trash2, Zap } from 'lucide-react';
+import { DEFAULT_CASH_CLOSING_CONFIG } from '@shac/kernel';
 import type { ActiveBranchOption, ActiveMarketProfile } from '../lib/marketProfile';
 import {
   applyRegionPresetToDraft,
@@ -166,9 +167,14 @@ export function RegionalCommerceSettingsPanel({
         <TippingLocalizationCard
           tipping={draft.commerce.tipping}
           localization={draft.commerce.localization}
+          cashClosing={draft.commerce.cashClosing ?? DEFAULT_CASH_CLOSING_CONFIG}
+          baseCurrency={draft.currency.baseCurrency}
           onChangeTipping={(tipping) => setDraft((prev) => ({ ...prev, appliedPreset: false, commerce: { ...prev.commerce, tipping } }))}
           onChangeLocalization={(localization) =>
             setDraft((prev) => ({ ...prev, appliedPreset: false, commerce: { ...prev.commerce, localization } }))
+          }
+          onChangeCashClosing={(cashClosing) =>
+            setDraft((prev) => ({ ...prev, appliedPreset: false, commerce: { ...prev.commerce, cashClosing } }))
           }
         />
       </div>

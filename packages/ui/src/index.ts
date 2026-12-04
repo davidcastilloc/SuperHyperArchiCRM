@@ -61,6 +61,10 @@ export {
   type TimeSeriesPoint,
 } from './components/TimeSeriesChart.js';
 export {
+  encodeEscPosPlainText,
+  type EscPosPlainTextInput,
+} from './lib/escpos-zreport.js';
+export {
   encodeEscPosReceipt,
   ThermalReceiptModal,
   type EscPosReceiptInput,

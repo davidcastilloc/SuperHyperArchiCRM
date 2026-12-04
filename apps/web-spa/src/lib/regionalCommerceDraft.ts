@@ -1,9 +1,11 @@
 import {
   cloneRegionalCommerceConfig,
+  DEFAULT_CASH_CLOSING_CONFIG,
   getDefaultCurrencyProfile,
   getDefaultRegionalCommerceConfig,
   resolveEffectiveBranchCommerce,
   type BranchCommerceOverride,
+  type CommerceCashClosingConfig,
   type CommerceTippingConfig,
   type CurrencyProfile,
   type RegionalCommerceConfig,
@@ -122,6 +124,18 @@ export function updateDraftTipping(
   };
 }
 
+export function updateDraftCashClosing(
+  draft: RegionalCommerceDraft,
+  patch: Partial<CommerceCashClosingConfig>,
+): RegionalCommerceDraft {
+  const current = draft.commerce.cashClosing ?? DEFAULT_CASH_CLOSING_CONFIG;
+  return {
+    ...draft,
+    appliedPreset: false,
+    commerce: { ...draft.commerce, cashClosing: { ...current, ...patch } },
+  };
+}
+
 function sanitizeCommerce(commerce: RegionalCommerceConfig): RegionalCommerceConfig {
   return {
     ...commerce,
@@ -155,6 +169,17 @@ function sanitizeCommerce(commerce: RegionalCommerceConfig): RegionalCommerceCon
       anonymousCustomerLabel: commerce.localization.anonymousCustomerLabel.trim() || 'Walk-in',
       anonymousTaxId: commerce.localization.anonymousTaxId.trim() || 'ANONYMOUS',
     },
+    cashClosing: (() => {
+      const cc = commerce.cashClosing ?? DEFAULT_CASH_CLOSING_CONFIG;
+      const rawTol = cc.varianceToleranceMinor;
+      return {
+        blindMode: Boolean(cc.blindMode),
+        enableRecountGate: Boolean(cc.enableRecountGate),
+        varianceToleranceMinor: Number.isFinite(rawTol) ? Math.max(0, Math.trunc(rawTol)) : 0,
+        requireReasonOnVariance: Boolean(cc.requireReasonOnVariance),
+        requireSupervisorPinOnVariance: Boolean(cc.requireSupervisorPinOnVariance),
+      };
+    })(),
   };
 }
 

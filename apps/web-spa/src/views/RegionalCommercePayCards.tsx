@@ -1,10 +1,13 @@
-import { Info, Plus } from 'lucide-react';
-import type {
-  CommerceLocalizationConfig,
-  CommercePaymentMethodConfig,
-  CommerceTippingConfig,
+import { Info, Plus, ShieldCheck } from 'lucide-react';
+import {
+  DEFAULT_CASH_CLOSING_CONFIG,
+  type CommerceCashClosingConfig,
+  type CommerceLocalizationConfig,
+  type CommercePaymentMethodConfig,
+  type CommerceTippingConfig,
 } from '@shac/kernel';
-import { parsePercentToBps } from './phase2-format';
+import { getPosClosingStrings } from '../lib/posLocaleClosing';
+import { formatMinorToInput, parseMajorToMinor, parsePercentToBps } from './phase2-format';
 import {
   CARD_CLS,
   FIELD_CLS,
@@ -74,15 +77,24 @@ export function PaymentMethodsCard({
 export function TippingLocalizationCard({
   tipping,
   localization,
+  cashClosing = DEFAULT_CASH_CLOSING_CONFIG,
+  baseCurrency = 'USD',
   onChangeTipping,
   onChangeLocalization,
+  onChangeCashClosing,
 }: {
   tipping: CommerceTippingConfig;
   localization: CommerceLocalizationConfig;
+  cashClosing?: CommerceCashClosingConfig;
+  baseCurrency?: string;
   onChangeTipping: (next: CommerceTippingConfig) => void;
   onChangeLocalization: (next: CommerceLocalizationConfig) => void;
+  onChangeCashClosing?: (next: CommerceCashClosingConfig) => void;
 }) {
   const presetsText = tipping.presetsBps.map((b) => formatBpsPercent(b, 0)).join(', ');
+  const closingStrings = getPosClosingStrings(localization.locale);
+  const updateCash = (patch: Partial<CommerceCashClosingConfig>) =>
+    onChangeCashClosing?.({ ...cashClosing, ...patch });
   const handlePresetsBlur = (raw: string) => {
     const parsed = raw.split(',').map((s) => parsePercentToBps(s)).filter((b) => b > 0);
     onChangeTipping({ ...tipping, presetsBps: parsed.length > 0 ? parsed : [1000, 1500, 2000] });
@@ -135,6 +147,53 @@ export function TippingLocalizationCard({
           <span className={LABEL_UPPER}>Walk-in Label</span>
           <input value={localization.anonymousCustomerLabel} onChange={(e) => onChangeLocalization({ ...localization, anonymousCustomerLabel: e.target.value || 'Walk-in' })} className={FIELD_CLS} />
         </label>
+      </div>
+      <div className="space-y-2.5 border-t border-border pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <ShieldCheck className="size-3.5 text-primary shrink-0" />
+            <span>{closingStrings.settings.sectionTitle}</span>
+          </span>
+          <span className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${cashClosing.blindMode ? 'bg-status-info-bg text-status-info-text' : 'bg-muted text-muted-foreground'}`}>
+            {cashClosing.blindMode ? 'BLIND ON' : 'OPEN COUNT'}
+          </span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">{closingStrings.settings.blindModeLabel}</p>
+              <p className="text-[11px] text-muted-foreground truncate">{closingStrings.settings.blindModeHint}</p>
+            </div>
+            <SwitchToggle checked={cashClosing.blindMode} label={closingStrings.settings.blindModeLabel} onChange={(blindMode) => updateCash({ blindMode })} />
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">{closingStrings.settings.recountGateLabel}</p>
+              <p className="text-[11px] text-muted-foreground truncate">{closingStrings.settings.recountGateHint}</p>
+            </div>
+            <SwitchToggle checked={cashClosing.enableRecountGate} label={closingStrings.settings.recountGateLabel} onChange={(enableRecountGate) => updateCash({ enableRecountGate })} />
+          </div>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-3 items-center">
+          <label className="space-y-1">
+            <span className={LABEL_UPPER}>{closingStrings.settings.toleranceLabel} ({baseCurrency})</span>
+            <input
+              aria-label={`${closingStrings.settings.toleranceLabel} (${baseCurrency})`}
+              defaultValue={formatMinorToInput(cashClosing.varianceToleranceMinor)}
+              key={cashClosing.varianceToleranceMinor}
+              onBlur={(e) => updateCash({ varianceToleranceMinor: parseMajorToMinor(e.target.value) })}
+              className={`${FIELD_CLS} font-mono tabular-nums`}
+            />
+          </label>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2 sm:mt-4">
+            <span className="text-[11px] font-medium text-foreground">{closingStrings.settings.requireReasonLabel}</span>
+            <SwitchToggle checked={cashClosing.requireReasonOnVariance} label={closingStrings.settings.requireReasonLabel} onChange={(requireReasonOnVariance) => updateCash({ requireReasonOnVariance })} />
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2 sm:mt-4">
+            <span className="text-[11px] font-medium text-foreground">{closingStrings.settings.requireSupervisorPinLabel}</span>
+            <SwitchToggle checked={cashClosing.requireSupervisorPinOnVariance} label={closingStrings.settings.requireSupervisorPinLabel} onChange={(requireSupervisorPinOnVariance) => updateCash({ requireSupervisorPinOnVariance })} />
+          </div>
+        </div>
       </div>
     </div>
   );
