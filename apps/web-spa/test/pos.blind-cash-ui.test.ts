@@ -4,6 +4,8 @@ import { getDefaultRegionalCommerceConfig } from '@shac/kernel';
 import * as shacUi from '@shac/ui';
 import { describe, expect, it, vi } from 'vitest';
 import { SOP_CHEAT_SHEETS } from '../src/lib/demoScenarios';
+import { clearAuthSession, getAuthSession, setAuthSession } from '../src/lib/authSession';
+import { createRpcClient } from '../src/lib/rpc';
 import { MarketProfileProvider, type ActiveMarketProfile } from '../src/lib/marketProfile';
 import { getPosClosingStrings } from '../src/lib/posLocaleClosing';
 import type { ZReportSummary } from '../src/lib/posCheckoutHelpers';
@@ -269,5 +271,26 @@ describe('Task 5: 4A Blind Denomination Modal, 4B Variance Gate & 4C Z-Report 80
     expect(combined).toMatch(/Arqueo Ciego|Blind/i);
     expect(combined).toMatch(/Supervisor|PIN/i);
     expect(combined).toMatch(/Reporte Z.*80mm|ESC\/POS/i);
+  });
+
+  it('preserves auth session on 401 INVALID_SUPERVISOR_PIN and clears it on 401 UNAUTHORIZED', async () => {
+    const sampleSession = {
+      token: 'tok-test',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      actor: { id: 'usr_1', fullName: 'Cashier', type: 'staff' as const, tenantId: 't1', orgId: 'o1', orgPath: '/o1', branchName: 'Main', perms: ['pos.*'] },
+    };
+    setAuthSession(sampleSession);
+    const pinRpc = createRpcClient('https://edge.shac.local', {
+      fetchImpl: async () => new Response(JSON.stringify({ error: { code: 'INVALID_SUPERVISOR_PIN' } }), { status: 401 }),
+    });
+    await pinRpc.api.pos.shifts.close.$post({ json: { clientMutationId: '11111111-1111-4111-8111-111111111111', actualCountedBalancesMinor: { USD: 0 } } });
+    expect(getAuthSession()?.token).toBe('tok-test');
+
+    const expRpc = createRpcClient('https://edge.shac.local', {
+      fetchImpl: async () => new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED' } }), { status: 401 }),
+    });
+    await expRpc.api.pos.shifts.close.$post({ json: { clientMutationId: '22222222-2222-4222-8222-222222222222', actualCountedBalancesMinor: { USD: 0 } } });
+    expect(getAuthSession()).toBeNull();
+    clearAuthSession();
   });
 });

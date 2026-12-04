@@ -6,6 +6,21 @@ export interface RpcClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+const NON_SESSION_401_CODES = new Set([
+  'INVALID_SUPERVISOR_PIN',
+  'SUPERVISOR_PIN_REQUIRED',
+]);
+
+async function shouldClearSessionOn401(response: Response): Promise<boolean> {
+  try {
+    const body = (await response.clone().json()) as { error?: { code?: unknown } };
+    const code = typeof body?.error?.code === 'string' ? body.error.code : '';
+    return !NON_SESSION_401_CODES.has(code);
+  } catch {
+    return true;
+  }
+}
+
 /** Creates a typed Hono RPC client that attaches active session credentials. */
 export function createRpcClient(baseUrl: string, options: RpcClientOptions = {}) {
   const baseFetch = options.fetchImpl ?? fetch;
@@ -31,7 +46,12 @@ export function createRpcClient(baseUrl: string, options: RpcClientOptions = {})
 
     const response = await baseFetch(input, { ...init, headers });
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (response.status === 401 && session && !url.includes('/api/auth/')) {
+    if (
+      response.status === 401 &&
+      session &&
+      !url.includes('/api/auth/') &&
+      (await shouldClearSessionOn401(response))
+    ) {
       clearAuthSession();
     }
     return response;
