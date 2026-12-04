@@ -44,11 +44,11 @@
 - Produces in `@shac/kernel`: `CommerceTaxRateConfig`, `CommercePaymentMethodConfig`, `CommerceTippingConfig`, `CommerceLocalizationConfig`, `RegionalCommerceConfig`, `BranchCommerceOverride`, optional `commerce?` and `branchCommerceOverrides?` on `TenantMarketProfile`.
 - Produces in `@shac/editions`: `getDefaultRegionalCommerceConfig(regionPack)`, `resolveEffectiveBranchCommerce(profile, orgId?)` -> `{ regionPack, currency, commerce, isDualCurrency, secondaryCurrency }`, Zod schemas `RegionalCommerceConfigSchema`, `BranchCommerceOverrideSchema`, and extended `AppStoreToggleSchema`.
 
-- [ ] **Step 1: Add the commerce contract interfaces to `packages/kernel/src/contracts.ts` (`<= 260` lines total)**
+- [x] **Step 1: Add the commerce contract interfaces to `packages/kernel/src/contracts.ts` (`<= 260` lines total)**
 
 Add `CommerceTaxRateConfig`, `CommercePaymentMethodConfig`, `CommerceTippingConfig`, `CommerceLocalizationConfig`, `RegionalCommerceConfig`, and `BranchCommerceOverride` right below `CurrencyProfile`, and add optional `commerce?: RegionalCommerceConfig` + `branchCommerceOverrides?: Record<string, BranchCommerceOverride>` to `TenantMarketProfile`.
 
-- [ ] **Step 2: Write the failing preset & resolver test suite `editions/presets/test/commerce-presets.test.ts`**
+- [x] **Step 2: Write the failing preset & resolver test suite `editions/presets/test/commerce-presets.test.ts`**
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -108,16 +108,16 @@ describe('Regional commerce presets & branch overrides', () => {
 });
 ```
 
-- [ ] **Step 3: Run test to verify it fails**
+- [x] **Step 3: Run test to verify it fails**
 
 Run: `pnpm --filter @shac/editions test:run`
 Expected: FAIL because `getDefaultRegionalCommerceConfig` and `resolveEffectiveBranchCommerce` are not exported yet.
 
-- [ ] **Step 4: Create `editions/presets/src/commerce-presets.ts` and wire `app-store-merger.ts` + `index.ts`**
+- [x] **Step 4: Create `editions/presets/src/commerce-presets.ts` and wire `app-store-merger.ts` + `index.ts`**
 
 Implement `RegionalCommerceConfigSchema`, `BranchCommerceOverrideSchema`, `getDefaultRegionalCommerceConfig(regionPack)` for `'ve' | 'us' | 'co' | 'mx' | 'global'`, and `resolveEffectiveBranchCommerce(profile, orgId?)`. Extend `AppStoreToggleSchema`, `buildMarketProfileFromPreset`, and `applyAppStoreToggle` to populate `commerce`, handle `regionPack` + `resetCommerceToRegionPreset`, `currencyOverride`, `commerceOverride`, and `branchOverride` (`null` deletes branch key), keeping every edited file `<= 300` lines.
 
-- [ ] **Step 5: Run `@shac/kernel` typecheck and `@shac/editions` tests + commit**
+- [x] **Step 5: Run `@shac/kernel` typecheck and `@shac/editions` tests + commit**
 
 Run: `pnpm --filter @shac/kernel typecheck; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/editions typecheck }; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/editions test:run }`
 Expected: PASS (`0` type errors, all preset/override tests pass).
@@ -139,19 +139,19 @@ Commit: `feat(kernel,editions): add data-driven regional commerce contracts, cou
 - Consumes: `resolveEffectiveBranchCommerce` from `@shac/editions`.
 - Produces: extended `posSalesCheckoutInputSchema` (`tipMinor`, `tenderSurchargeMinor`, `tenderSurchargeLabel`, `isTaxExempt`, `taxExemptCertificateRef`), exact `grandTotalMinor` settlement in `pos-checkout.ts`, and `handleBootstrap` returning `{ regionPack, currency, commerce, branchCommerceOverrides }`.
 
-- [ ] **Step 1: Write failing test in `packages/modules/pos/test/pos.regional-checkout.test.ts`**
+- [x] **Step 1: Write failing test in `packages/modules/pos/test/pos.regional-checkout.test.ts`**
 
 Write a unit/worker test verifying:
 1. `posSalesCheckoutInputSchema.parse(...)` accepts optional `tipMinor: 466`, `tenderSurchargeMinor: 0`, `isTaxExempt: true`, `taxExemptCertificateRef: 'FL-88-9021'`, and rejects negative `tipMinor` (`-1`).
 2. `prepareCheckoutLines` with `isTaxExempt: true` forces `line.taxMinor === 0`, `taxGeneralMinor === 0`, and `taxReducedMinor === 0`.
 3. Passing exact `revenueExclTaxMinor + taxTotalMinor + tipMinor + tenderSurchargeMinor` to `preparePaymentsAndSettleTender` yields `changeDueMinor === 0` (Review Focus #1).
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @shac/mod-pos test:run`
 Expected: FAIL (`isTaxExempt` not accepted/zeroed yet).
 
-- [ ] **Step 3: Implement backend POS checkout & setup/bootstrap enhancements**
+- [x] **Step 3: Implement backend POS checkout & setup/bootstrap enhancements**
 
 - In `pos-schemas.ts`: add optional `tipMinor`, `tenderSurchargeMinor` (default `0`), `tenderSurchargeLabel?`, `isTaxExempt` (default `false`), and `taxExemptCertificateRef?`.
 - In `pos-checkout-pricing.ts`: accept optional `isTaxExempt?: boolean` inside `prepareCheckoutLines`; when `true`, clamp effective line `taxRateBps = 0`.
@@ -159,7 +159,7 @@ Expected: FAIL (`isTaxExempt` not accepted/zeroed yet).
 - In `pos-checkout-db.ts`: persist `{ tipMinor, tenderSurchargeMinor, tenderSurchargeLabel, isTaxExempt, taxExemptCertificateRef }` inside `comOrders.customFieldsJson` (schema field `customFieldsJson` on `comOrders`).
 - In `apps/node-worker/src/auth-setup-routes.ts`: include `regionPack`, `currency`, `commerce: resolveEffectiveBranchCommerce(active).commerce`, and `branchCommerceOverrides: active.branchCommerceOverrides ?? {}` in `handleBootstrap`; in `handleInitialSetup`, insert `acc_usd_cash` using `baseCurrency` (e.g., `Caja Principal ${baseCurrency}`) and only insert `acc_ves_pm` when `secondaryCurrency` exists (still respecting single `db.batch()`, Review Focus #4). Keep `auth-setup-routes.ts <= 315` lines.
 
-- [ ] **Step 4: Run `@shac/mod-pos` & `@shac/node-worker` suites + commit**
+- [x] **Step 4: Run `@shac/mod-pos` & `@shac/node-worker` suites + commit**
 
 Run: `pnpm --filter @shac/mod-pos typecheck; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/mod-pos test:run }; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/node-worker typecheck }; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/node-worker test:run }`
 Expected: PASS (`0` failures across both suites).
@@ -183,7 +183,7 @@ Commit: `feat(pos,node-worker): support tips, tender surcharges, tax-exempt chec
   - `marketProfile.tsx`: extended `ActiveMarketProfile`, `useEffectiveCommerce()`, `useLocale()` (`[locale, setLocale]` persisted in `localStorage`).
   - `posTaxAndTender.ts`: `DynamicTaxBucketBreakdown`, `DynamicTaxBreakdownResult`, `computeDynamicTaxBreakdownMinor(cart, taxRates, couponDiscountBps, isTaxExempt)`, `computePreTaxTipMinor(subtotalMinor, tipBps, customTipMinor)`, `computeTenderSurchargeMinor(methods, rateMicros, baseCurrency)`, `createPaymentMethodDraftsFromConfig(methods)`, updated `computeMultiMethodSummaryMinor(..., payableOverrideMinor?)` & `computeMethodRemainingMinor(..., payableOverrideMinor?)` (keeping `computeSeniatTaxBreakdownMinor` exported).
 
-- [ ] **Step 1: Write failing tests in `apps/web-spa/test/pos.regional-commerce.test.ts`**
+- [x] **Step 1: Write failing tests in `apps/web-spa/test/pos.regional-commerce.test.ts`**
 
 Test:
 1. `computeDynamicTaxBreakdownMinor` with US `Sales Tax 7.00%` tax-exclusive cart (`$25.90` subtotal) returns `totalTaxMinor === 181`, `grandTotalMinor === 2771`; with `isTaxExempt === true` returns `totalTaxMinor === 0`, `grandTotalMinor === 2590`.
@@ -191,16 +191,16 @@ Test:
 3. `computeTenderSurchargeMinor` computes exact `300 bps` (`IGTF 3%`) only on methods carrying `tenderTaxBps: 300` (USD cash / Zelle), leaving `VES` methods at `0`, using `BigInt` rate conversion with `0` drift in `computeMethodRemainingMinor`.
 4. `buildNavItems` includes `app-store` (`App Store & Región`) for `'retail-pos'` preset as well as `'omni-enterprise'`.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @shac/web-spa exec vitest run test/pos.regional-commerce.test.ts`
 Expected: FAIL because `computeDynamicTaxBreakdownMinor` and `computePreTaxTipMinor` do not exist yet.
 
-- [ ] **Step 3: Implement `posLocale.ts`, `marketProfile.tsx`, `nav.ts`, and `posTaxAndTender.ts`**
+- [x] **Step 3: Implement `posLocale.ts`, `marketProfile.tsx`, `nav.ts`, and `posTaxAndTender.ts`**
 
 Ensure every file stays `<= 295` lines post-format, all numeric math stays in integers / `BigInt`, and `computeSeniatTaxBreakdownMinor` stays intact so all existing `test/pos.georgina-ux.test.ts` tests remain green.
 
-- [ ] **Step 4: Run `@shac/web-spa` unit tests + commit**
+- [x] **Step 4: Run `@shac/web-spa` unit tests + commit**
 
 Run: `pnpm --filter @shac/web-spa typecheck; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/web-spa test:run }`
 Expected: PASS (`pos.georgina-ux.test.ts`, `pos.regional-commerce.test.ts`, and all existing tests pass).
@@ -221,20 +221,20 @@ Commit: `feat(web-spa): add dynamic regional tax/tip/surcharge math, ES/EN local
 - Consumes: `useMarketProfile`, `useLocale`, `resolveEffectiveBranchCommerce`, `getDefaultRegionalCommerceConfig`, `AppStoreViewProps`.
 - Produces: `RegionalCommerceSettingsPanel` implementing Stitch `Screen 6A` (`Módulos & Verticales | Comercio Regional y Pagos` segmented tabs, 1-click `VE / US / Global / CO / MX` template cards, `Alcance: Toda la Empresa` vs `Override Sucursal` dropdown, 2×2 grid of the 4 editable cards, 1-click `IGTF 3%` toggle for foreign-currency VE methods, global optional Tips toggle & preset chips, Save to `CONFIG_KV`) + header `ES | EN` compact switcher in `main.tsx`.
 
-- [ ] **Step 1: Write failing UI render & interaction test in `apps/web-spa/test/regional-settings-ui.test.ts`**
+- [x] **Step 1: Write failing UI render & interaction test in `apps/web-spa/test/regional-settings-ui.test.ts`**
 
 Render `AppStoreView` (switching to `Comercio Regional y Pagos`), click the `United States (US · USD)` template card, enable `Propinas Globales`, click `Save to CONFIG_KV`, and assert `POST /api/system/app-store/toggle` receives `{ regionPack: 'us', resetCommerceToRegionPreset: true, commerceOverride: ... }` with `tipping.enabled === true`. Also test saving a per-branch override (`branchOverride: { orgId: 'branch-mia', ... }`).
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @shac/web-spa exec vitest run test/regional-settings-ui.test.ts`
 Expected: FAIL because `Comercio Regional y Pagos` tab / `RegionalCommerceSettingsPanel` is not implemented.
 
-- [ ] **Step 3: Implement `RegionalCommerceSettingsPanel.tsx`, update `AppStoreView.tsx`, `main.tsx`, and `SetupOnboardingCard.tsx`**
+- [x] **Step 3: Implement `RegionalCommerceSettingsPanel.tsx`, update `AppStoreView.tsx`, `main.tsx`, and `SetupOnboardingCard.tsx`**
 
 Match Stitch `Screen 6A` structure, semantic tokens (`bg-card`, `border-border`, `bg-primary`, `bg-checkout`, `bg-status-success-bg`), bilingual labels via `getPosStrings(locale)`, and pass full bootstrap fields (`regionPack`, `currency`, `commerce`, `branchCommerceOverrides`, `activeOrgId`, `branches`) through `MarketProfileProvider` in `main.tsx` while keeping `main.tsx <= 315` lines (extracting header lang/sync helpers cleanly if needed). In `SetupOnboardingCard.tsx`, adjust default labels cleanly when selecting `'us'` or `'global'`.
 
-- [ ] **Step 4: Run tests + verify line counts + commit**
+- [x] **Step 4: Run tests + verify line counts + commit**
 
 Run: `pnpm --filter @shac/web-spa exec vitest run test/regional-settings-ui.test.ts test/market-nav.test.ts`
 Expected: PASS, and all modified files `<= 320` lines.
@@ -256,22 +256,22 @@ Commit: `feat(web-spa): implement RegionalCommerceSettingsPanel (Stitch 6A), ES/
 - Consumes: `useEffectiveCommerce()`, `useLocale()`, `computeDynamicTaxBreakdownMinor`.
 - Produces: Stitch `Screen 3E` layout on `/pos` when `isDualCurrency === false` (`us`): single-currency USD pricing, zero `BCV`/`VES` text in toolbar/catalog/receipt/quick-product modal/Z-Report (Review Focus #5), dynamic tax filter chips from `commerce.taxRates`, interactive `Tax-Exempt: OFF/ON` badge, and bilingual copy — while keeping `ve` (`isDualCurrency === true`) visually identical.
 
-- [ ] **Step 1: Add failing React render assertions in `apps/web-spa/test/pos.regional-commerce.test.ts`**
+- [x] **Step 1: Add failing React render assertions in `apps/web-spa/test/pos.regional-commerce.test.ts`**
 
 Render `PosView` + `PosCashClosingModal` inside `MarketProfileProvider` configured for `regionPack: 'us'` (`USD` only, `FL Sales Tax 7.00%`, `locale: 'en'`):
 - Assert rendered text includes `POS · Sales Ticket`, `$` USD amounts, `FL Sales Tax`, `Tax-Exempt`, and **`not.toMatch(/BCV|VES|Bs\.|SENIAT/i)`** (Review Focus #5).
 - Assert Z-Report (`PosCashClosingModal`) asks only for `USD` counted when `!isDualCurrency`.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @shac/web-spa exec vitest run test/pos.regional-commerce.test.ts`
 Expected: FAIL because `PosView` / `PosReceiptPanel` / `PosCashClosingModal` still render `BCV` and `VES`.
 
-- [ ] **Step 3: Implement `PosTipAndHeaderStrip.tsx` and update `PosView.tsx`, `PosReceiptPanel.tsx`, `PosCashClosingModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`**
+- [x] **Step 3: Implement `PosTipAndHeaderStrip.tsx` and update `PosView.tsx`, `PosReceiptPanel.tsx`, `PosCashClosingModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`**
 
 Use `effectiveCommerce = useEffectiveCommerce()` throughout (never `if (country === 've')`). Conditionally render `BCV` pill & secondary-currency totals on `effectiveCommerce.isDualCurrency` and `secondaryCurrency`. Drive `PosQuickProductModal` tax rate chips dynamically from `effectiveCommerce.commerce.taxRates`.
 
-- [ ] **Step 4: Run `@shac/web-spa` suite + line-count ratchet + commit**
+- [x] **Step 4: Run `@shac/web-spa` suite + line-count ratchet + commit**
 
 Run: `pnpm --filter @shac/web-spa typecheck; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/web-spa test:run }`
 Expected: PASS (`pos.georgina-ux.test.ts` + `pos.regional-commerce.test.ts` + all suites green; every file `<= 320` lines).
@@ -292,23 +292,23 @@ Commit: `feat(web-spa): adapt PosView, PosReceiptPanel and Z-Report to Stitch 3E
 - Consumes: `PosTipSelectorStrip`, `computePreTaxTipMinor`, `computeTenderSurchargeMinor`, `createPaymentMethodDraftsFromConfig`, `useEffectiveCommerce()`, `posSalesCheckoutInputSchema`.
 - Produces: Complete Stitch `Screen 3F` Step 1 (`Tip` selector when `commerce.tipping.enabled` + dynamic payment rows + `tenderTaxBps` surcharge + `Remaining`) and Step 2 (`Tax-Exempt` override + certificate # + dynamic `taxIdLabel`/`taxIdPrefixes`/`anonymousCustomerLabel` + 80mm thermal lines for `Tax`, `Tip`, `IGTF/Surcharge`), plus updated `/demo-sop` SOP cheat-sheets matching `docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`.
 
-- [ ] **Step 1: Add failing modal, guard & checkout payload assertions in `apps/web-spa/test/pos.regional-commerce.test.ts`**
+- [x] **Step 1: Add failing modal, guard & checkout payload assertions in `apps/web-spa/test/pos.regional-commerce.test.ts`**
 
 Assert:
 1. With `commerce.tipping.enabled === true` in US mode (`$25.90` subtotal, `$1.81` tax), clicking `18%` Tip updates Payable Total to `$32.37` (`$4.66` tip), clicking `Remaining` on `CARD_EMV` fills `32.37` (`Remaining: $0.00`), and submitted checkout JSON carries `tipMinor: 466`, matching currency `financialAccountId`, and `payments[0].amountMinor === 3237` (Review Focus #1 & #4).
 2. Toggling `Tax-Exempt` in Step 2 resets `paymentProcessed` to `false` when Step 1 was already paid with tax, preventing under/over-paid receipt printing (Review Focus #3).
 3. Under VE with `IGTF 3%` enabled on `USD_CASH`, paying `$10.00` USD computes `tenderSurchargeMinor: 30` (`$0.30`).
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `pnpm --filter @shac/web-spa exec vitest run test/pos.regional-commerce.test.ts`
 Expected: FAIL on missing Tip strip / Tax-Exempt reset / `IGTF 3%` surcharge handling.
 
-- [ ] **Step 3: Implement `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `usePosShiftAndCheckout.ts`, and `demoScenarios.ts`**
+- [x] **Step 3: Implement `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `usePosShiftAndCheckout.ts`, and `demoScenarios.ts`**
 
 Keep `PosConfirmReceiptModal.tsx` `<= 310` lines and `usePosShiftAndCheckout.ts <= 315` lines. Reset `paymentProcessed` automatically on `isTaxExempt` changes or `activeBranchId` changes. Add the concise printable `sop-regional` card & updated `sop-pos` shortcuts into `SOP_CHEAT_SHEETS` inside `demoScenarios.ts`.
 
-- [ ] **Step 4: Run full `@shac/web-spa` suite + line-count ratchet + commit**
+- [x] **Step 4: Run full `@shac/web-spa` suite + line-count ratchet + commit**
 
 Run: `pnpm --filter @shac/web-spa typecheck; if ($LASTEXITCODE -eq 0) { pnpm --filter @shac/web-spa test:run }`
 Expected: PASS (all `@shac/web-spa` unit & component tests green; every file `<= 320` lines).
@@ -322,7 +322,7 @@ Commit: `feat(web-spa): complete adaptive 2-step checkout (tips, IGTF 3%, Walk-i
 - Modify: `docs/superpowers/DECISIONS.md` (append `ADR-107` after all checks pass)
 - Modify: `docs/superpowers/plans/2026-12-03-global-regional-commerce-config-plan.md` (mark `- [x]` upon completion)
 
-- [ ] **Step 1: Enforce file-size ratchet (`<= 320` lines), zero OS paths, typecheck, unit tests, `knip`, Vite build & Worker gzip budget**
+- [x] **Step 1: Enforce file-size ratchet (`<= 320` lines), zero OS paths, typecheck, unit tests, `knip`, Vite build & Worker gzip budget**
 
 Run in PowerShell from repo root:
 - Check `Get-ChildItem packages\**\*.ts*, apps\*\src\**\*.ts* -Recurse | Where-Object { (Get-Content $_.FullName).Count -gt 320 }` -> `0` files.
@@ -332,7 +332,7 @@ Run in PowerShell from repo root:
 - `pnpm --filter @shac/web-spa build` -> exit `0`.
 - `pnpm --filter @shac/node-worker exec wrangler deploy --dry-run --outdir .wrangler/dist` -> `< 1024 KiB` gzip.
 
-- [ ] **Step 2: Run Live Forensic E2E QA (`wrangler dev --local` + D1 + `BranchInventoryDO` + Chrome CDP `1024×768` + `impeccable detect`) for BOTH `VE` and `US`**
+- [x] **Step 2: Run Live Forensic E2E QA (`wrangler dev --local` + D1 + `BranchInventoryDO` + Chrome CDP `1024×768` + `impeccable detect`) for BOTH `VE` and `US`**
 
 Verify end-to-end against real built `dist/` + local Worker:
 1. Open `/app-store` -> switch to **`Comercio Regional y Pagos`** tab -> apply **`United States (US · USD)`** preset -> enable **`Global Optional Tips (15% / 18% / 20%)`** -> click **Save (`POST /api/system/app-store/toggle`)** (`200 OK`).
@@ -341,7 +341,7 @@ Verify end-to-end against real built `dist/` + local Worker:
 4. Execute a second US ticket testing **`Tax-Exempt` toggle + `FL-88-9021`** -> confirm tax drops to `$0.00` and checkout settles cleanly (`200 OK`).
 5. Switch preset back to **`Venezuela (VE)`**, toggle `IGTF 3%` on `USD_CASH`, verify bimonetario `USD/VES`, `BCV`, `IVA 16%/8%/0%`, and exact `Restante` still settle cleanly with `0` HTTP/JS errors and `0` severe `impeccable detect` findings.
 
-- [ ] **Step 3: Record `ADR-107` in `docs/superpowers/DECISIONS.md` and mark plan checkboxes `- [x]` + commit**
+- [x] **Step 3: Record `ADR-107` in `docs/superpowers/DECISIONS.md` and mark plan checkboxes `- [x]` + commit**
 
 Commit: `docs(decisions): record ADR-107 for global US/VE/Global commerce config, optional tipping and dual E2E QA`
 
