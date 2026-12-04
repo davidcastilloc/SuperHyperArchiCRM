@@ -75,10 +75,10 @@ const ES_CLOSING: PosClosingStrings = {
     reconciliationTitle: 'Reconciliación por Moneda',
     colCurrency: 'Moneda', colOpening: 'Fondo', colSales: 'Ventas', colExpenses: 'Gastos',
     colExpected: 'Esperado', colCounted: 'Contado', colVariance: 'Diferencia',
-    methodsTitle: 'Desglose por Método de Pago', denominationsTitle: 'Denominaciones Contadas',
+    methodsTitle: 'Desglose por Método de Pago', denominationsTitle: 'Resumen de Denominaciones Contadas',
     preview80mmTitle: 'Vista Previa Térmica 80mm',
-    print80mmBtn: 'Imprimir 80mm', usbSerialBtn: 'USB / Serial',
-    downloadBinBtn: 'Descargar .bin', doneCloseBtn: 'Finalizar',
+    print80mmBtn: 'Imprimir 80mm', usbSerialBtn: 'USB/Serial',
+    downloadBinBtn: '.bin', doneCloseBtn: 'Cerrar',
   },
 };
 
@@ -99,7 +99,7 @@ const EN_CLOSING: PosClosingStrings = {
   screen4a: {
     modalTitle: 'Shift Closing · Blind Cash Count',
     blindBadge: 'Blind Mode · Expected Hidden', standardBadge: 'Drawer Count',
-    denominationMode: 'By Denomination', lumpSumMode: 'Lump Sum',
+    denominationMode: 'By Denomination', lumpSumMode: 'Direct Lump-Sum',
     billsLabel: 'Bills', coinsLabel: 'Coins',
     declaredTotalLabel: 'Declared Total (Blind)', keypadTargetHint: 'Tap a denomination to edit with keypad',
     observationsLabel: 'Closing Observations', observationsPlaceholder: 'Shift notes, change or petty cash...',
@@ -123,10 +123,10 @@ const EN_CLOSING: PosClosingStrings = {
     reconciliationTitle: 'Currency Reconciliation',
     colCurrency: 'Currency', colOpening: 'Opening', colSales: 'Sales', colExpenses: 'Expenses',
     colExpected: 'Expected', colCounted: 'Counted', colVariance: 'Variance',
-    methodsTitle: 'Payment Methods Breakdown', denominationsTitle: 'Counted Denominations',
+    methodsTitle: 'Payment Methods Breakdown', denominationsTitle: 'Counted Denominations Summary',
     preview80mmTitle: '80mm Thermal Preview',
-    print80mmBtn: 'Print 80mm', usbSerialBtn: 'USB / Serial',
-    downloadBinBtn: 'Download .bin', doneCloseBtn: 'Done',
+    print80mmBtn: 'Print 80mm', usbSerialBtn: 'USB/Serial',
+    downloadBinBtn: '.bin', doneCloseBtn: 'Close',
   },
 };
 

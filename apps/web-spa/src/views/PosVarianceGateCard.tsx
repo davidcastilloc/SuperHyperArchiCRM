@@ -32,7 +32,8 @@ export function PosVarianceGateCard({
 }: PosVarianceGateCardProps) {
   const missingReason = challenge.requiresReason && reason.trim().length === 0;
   const missingPin = challenge.requiresSupervisorPin && !/^\d{4}$/.test(supervisorPin.trim());
-  const confirmDisabled = submitting || missingReason || missingPin;
+  const partialPin = supervisorPin.trim().length > 0 && !/^\d{4}$/.test(supervisorPin.trim());
+  const confirmDisabled = submitting || missingReason || missingPin || partialPin;
 
   const blindHelper = locale === 'es'
     ? 'El saldo esperado permanece oculto hasta el bloqueo final.'

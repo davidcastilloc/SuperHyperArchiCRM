@@ -1,3 +1,8 @@
+import type { CommerceCashClosingConfig } from '@shac/kernel';
+import type { CloseShiftPayload } from './posCheckoutHelpers';
+
+export type DenomCountsByCurrency = Record<string, Record<string, number>>;
+
 export interface DenominationDef {
   minor: number;
   kind: 'bill' | 'coin';
@@ -189,5 +194,69 @@ export function parseVarianceChallengeError(err: unknown): VarianceChallengeInfo
       .map((c) => c.trim().toUpperCase()),
     requiresReason: Boolean(rawDetails.requiresReason),
     requiresSupervisorPin: Boolean(rawDetails.requiresSupervisorPin),
+  };
+}
+
+/** Updates one denomination count by a delta clamped to >= 0. */
+export function applyDenominationDelta(
+  countsByCurrency: DenomCountsByCurrency,
+  currency: string,
+  denomKey: string,
+  delta: number,
+): DenomCountsByCurrency {
+  const curCounts = countsByCurrency[currency] ?? {};
+  const nextQty = Math.max(0, Math.trunc(curCounts[denomKey] ?? 0) + Math.trunc(delta));
+  return { ...countsByCurrency, [currency]: { ...curCounts, [denomKey]: nextQty } };
+}
+
+/** Parses keypad integer input for a denomination count clamped to >= 0. */
+export function applyDenominationValue(
+  countsByCurrency: DenomCountsByCurrency,
+  currency: string,
+  denomKey: string,
+  rawValue: string,
+): DenomCountsByCurrency {
+  const digits = rawValue.replace(/\D/g, '');
+  const nextQty = digits ? Math.max(0, Number.parseInt(digits, 10) || 0) : 0;
+  return { ...countsByCurrency, [currency]: { ...(countsByCurrency[currency] ?? {}), [denomKey]: nextQty } };
+}
+
+/** Computes exact minor-unit declared totals per active currency from denomination counts. */
+export function computeDeclaredTotalsByCurrency(
+  countsByCurrency: DenomCountsByCurrency,
+  currencies: readonly string[],
+): Record<string, number> {
+  const totals: Record<string, number> = {};
+  for (const cur of currencies) totals[cur] = computeDenominationsTotalMinor(countsByCurrency[cur] ?? {});
+  return totals;
+}
+
+/** Builds a CloseShiftPayload from blind denomination counts and closing policy. */
+export function buildBlindClosePayload(params: {
+  countsByCurrency: DenomCountsByCurrency;
+  currencies: readonly string[];
+  observations: string;
+  supervisorPin?: string;
+  policy: CommerceCashClosingConfig;
+  recountAttempts: number;
+  confirmVarianceOverride?: boolean;
+}): CloseShiftPayload {
+  const counted = computeDeclaredTotalsByCurrency(params.countsByCurrency, params.currencies);
+  const denominationCounts: DenomCountsByCurrency = {};
+  for (const cur of params.currencies) {
+    const nonZero = Object.fromEntries(Object.entries(params.countsByCurrency[cur] ?? {}).filter(([, qty]) => Math.trunc(qty) > 0));
+    if (Object.keys(nonZero).length > 0) denominationCounts[cur] = nonZero;
+  }
+  const gateActive =
+    params.policy.enableRecountGate || params.policy.requireSupervisorPinOnVariance || params.policy.requireReasonOnVariance;
+  const trimmedPin = params.supervisorPin?.trim();
+  const trimmedObs = params.observations.trim();
+  return {
+    counted,
+    confirmVariance: params.confirmVarianceOverride ?? !gateActive,
+    recountAttempts: params.recountAttempts,
+    ...(trimmedObs ? { observations: trimmedObs } : {}),
+    ...(trimmedPin ? { supervisorPin: trimmedPin } : {}),
+    ...(Object.keys(denominationCounts).length > 0 ? { denominationCounts } : {}),
   };
 }

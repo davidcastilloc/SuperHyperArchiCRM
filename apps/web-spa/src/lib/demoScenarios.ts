@@ -88,33 +88,36 @@ export const DEMO_SCENARIOS: readonly DemoScenario[] = [
 export const SOP_CHEAT_SHEETS: readonly SopCheatSheet[] = [
   {
     id: 'sop-pos',
-    title: 'SOP Caja Rápida POS (2 Pasos) & Hardware ESC/POS',
+    title: 'SOP Caja Rápida POS (2 Pasos), Arqueo Ciego & ESC/POS 80mm',
     shortcuts: [
       { keys: 'F2', action: 'Buscar / enfocar lector de código de barras / SKU' },
       { keys: 'F8', action: 'Espera: aparcar carrito activo (Leylan)' },
       { keys: 'F9', action: 'Descuento: alternar 10% en la última línea del carrito' },
       { keys: 'F10', action: 'Cobrar: abrir Paso 1 (Pago Multi-Método, Propinas e IGTF)' },
+      { keys: 'Cierre Z', action: 'Arqueo Ciego (4A), Guardia Descuadre/PIN (4B) y Reporte Z 80mm ESC/POS (4C)' },
       { keys: '⌘K / Ctrl+K', action: 'Paleta de comandos global entre los módulos habilitados' },
     ],
     checklist: [
       'Abrir turno en POS declarando fondo inicial en moneda base (y VES en modo dual VE).',
       'Paso 1 (Pago): seleccionar métodos, propina pre-impuesto opcional y validar recargo IGTF 3% si aplica.',
       'Paso 2 (Recibo): asignar cliente (Cédula/RIF/EIN o Walk-in), certificado Tax-Exempt y emitir ticket 80mm.',
+      'Cierre Z (4A/4B/4C): contar billetes y monedas en Arqueo Ciego (saldo esperado oculto), superar Guardia de Descuadre/PIN Supervisor si hay diferencia e imprimir Reporte Z 80mm (USB/Serial o .bin).',
     ],
   },
   {
     id: 'sop-regional',
-    title: 'SOP Comercio Regional (VE / US / Global), IGTF 3% y Propinas',
+    title: 'SOP Comercio Regional (VE / US / Global), IGTF 3%, Propinas & Política de Cierre',
     shortcuts: [
-      { keys: '/app-store', action: 'PLATAFORMA → App Store & Región → Comercio Regional y Pagos' },
+      { keys: '/app-store', action: 'PLATAFORMA → App Store & Región → Comercio Regional, Pagos y Seguridad de Cierre' },
       { keys: 'VE / US / Global', action: 'Packs de impuestos, moneda única o dual USD/VES y overrides por sucursal' },
       { keys: 'IGTF 3%', action: 'Recargo configurable por método en divisa extranjera (ej. USD_CASH / Zelle)' },
       { keys: 'Tax-Exempt', action: 'Exoneración de impuestos en Paso 2 con ID de certificado y recálculo inmediato' },
+      { keys: 'Blind + PIN', action: 'Política de Modo Ciego, Tolerancia, Motivo y PIN de Supervisor de 4 dígitos' },
     ],
     checklist: [
-      'Configurar País/Región y overrides de sucursal en PLATAFORMA → App Store & Región.',
-      'Activar Propinas Globales sobre subtotal pre-impuesto (15%/18%/20% o monto personalizado).',
-      'Si alternas Tax-Exempt en Paso 2, regresar a Paso 1 para reconfirmar el nuevo total exacto.',
+      'Configurar País/Región, Propinas Globales (15%/18%/20%) y overrides de sucursal en PLATAFORMA → App Store & Región.',
+      'Definir Seguridad de Arqueo Ciego: Modo Ciego, Guardia de Reconteo (409), Tolerancia de Descuadre, Motivo y PIN de Supervisor.',
+      'Si alternas Tax-Exempt en Paso 2, regresar a Paso 1 para reconfirmar el nuevo total exacto antes de emitir ESC/POS.',
     ],
   },
   {
