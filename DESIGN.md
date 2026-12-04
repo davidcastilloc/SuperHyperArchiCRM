@@ -126,7 +126,7 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
 | 2 | `Catalog, Labels & Custom Fields Studio` | `CatalogView.tsx`, `CatalogStructureView.tsx`, `CustomFieldsView.tsx` | `compact` |
 | 3 | `Tactile Multi-Currency POS` (`VE` + `US` + `Global`) | `PosView.tsx`, `PosReceiptPanel.tsx`, `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`, `PosHoldOrdersModal.tsx`, `PosProModals.tsx` | `touch` (62% / 38%, rail `64px`) |
 | 4 | `POS Blind Cash Count` | `PosCashClosingModal.tsx`, `PosReceiptPanel.tsx` | `touch` |
-| 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` + móvil `360px` |
+| 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` (`1280×800`) + móvil `360px` (`touch`) |
 | 6 | `Control Plane, Market App Store & Regional Commerce` | `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` o `light`) |
 | 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `QuotesView.tsx`, `SalesOrdersView.tsx` | `compact` |
 | 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` |
@@ -151,7 +151,10 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
   - `4A` (*POS Blind Cash Count — Conteo Ciego por Denominaciones VE Bimonetario* — `OPERACIÓN PRINCIPAL → POS → Cierre Z`): `projects/14247334433776735639/screens/d7991d85b6e74d209d4088a438d0b8b3`
   - `4B` (*POS Blind Cash Count — EE. UU. USD Billetes/Monedas y Guardia Opcional de Descuadre*): `projects/14247334433776735639/screens/c9d20ecfd4924a32b852a961719fc7a0`
   - `4C` (*Reporte Z Post-Cierre — Reconciliación Completa y Ticket ESC/POS 80mm*): `projects/14247334433776735639/screens/7266675eca564579ae81098c3db215ef`
-- **Documentación de Manual de Usuario:** [`docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`](docs/manual/configuracion-regional-impuestos-pagos-y-pos.md) (configuración regional global, propinas, `IGTF 3%` y `Tax-Exempt`) y [`docs/manual/arqueo-ciego-y-reporte-z.md`](docs/manual/arqueo-ciego-y-reporte-z.md) (arqueo ciego por denominaciones, guardia de descuadre con PIN y Reporte Z 80mm).
+  - `5A` (*Consola WMS & Semáforo FEFO — Inspector Code128 y Cuarentena/Transferencia* — `OPERACIÓN PRINCIPAL → WMS Almacén`): `projects/14247334433776735639/screens/e21333ce4c6d4631ba3f0f95f814e637`
+  - `5B` (*Topología Física, Bins Code128 y Picking Doble Partida con Backorder* — `OPERACIÓN PRINCIPAL → Ubicaciones & Bins`): `projects/14247334433776735639/screens/70c7f9909b9e4aa68c6a8aa5ea6e067b`
+  - `5C` (*Colector Móvil WMS & Entrega Flota e-POD `360px` Touch* — `MÓVIL 360px → WMS Colector / Flota`): `projects/14247334433776735639/screens/fd66ab01160b4f1f97c6719fdd2184b7`
+- **Documentación de Manual de Usuario:** [`docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`](docs/manual/configuracion-regional-impuestos-pagos-y-pos.md) (configuración regional global, propinas, `IGTF 3%` y `Tax-Exempt`), [`docs/manual/arqueo-ciego-y-reporte-z.md`](docs/manual/arqueo-ciego-y-reporte-z.md) (arqueo ciego por denominaciones, guardia de descuadre con PIN y Reporte Z 80mm) y [`docs/manual/almacen-wms-fefo-y-flota-epod.md`](docs/manual/almacen-wms-fefo-y-flota-epod.md) (escáner GS1-128, semáforo FEFO, cuarentena/transferencia de lotes, bins Code128 y flota e-POD `360px`).
 
 Para mantener sincronizado el diseño visual en **Google Stitch** con el código de `@shac/ui` y `apps/web-spa`:
 
