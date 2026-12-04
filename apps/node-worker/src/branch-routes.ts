@@ -3,7 +3,9 @@ import {
   approvePhysicalReturnInputSchema,
   checkoutPosSaleInputSchema,
   closePosShiftInputSchema,
+  quarantineLotInputSchema,
   receiveLotInputSchema,
+  transferLotInputSchema,
   type AllocateFefoInput,
   type AllocateFefoResult,
   type ApprovePhysicalReturnInput,
@@ -13,8 +15,12 @@ import {
   type CheckoutPosSaleResult,
   type ClosePosShiftInput,
   type ClosePosShiftResult,
+  type QuarantineLotInput,
+  type QuarantineLotResult,
   type ReceiveLotInput,
   type ReceiveLotResult,
+  type TransferLotInput,
+  type TransferLotResult,
 } from '@shac/actor-branch';
 import { AppError, type ProfileLoader } from '@shac/kernel';
 import { Hono, type Context } from 'hono';
@@ -149,6 +155,44 @@ export function createBranchRoutes(profileLoader: ProfileLoader) {
           allocateFefoInputSchema,
           '/allocate-fefo',
           'Invalid branch inventory input',
+        ),
+    )
+    .post(
+      '/quarantine-lot',
+      (
+        c: Context<
+          HonoEnv,
+          string,
+          { in: { json: QuarantineLotInput }; out: { json: QuarantineLotInput } }
+        >,
+      ) =>
+        postBranchDo<typeof quarantineLotInputSchema, QuarantineLotResult>(
+          c,
+          profileLoader,
+          'wms',
+          'branch.inventory.write',
+          quarantineLotInputSchema,
+          '/quarantine-lot',
+          'Invalid branch inventory quarantine input',
+        ),
+    )
+    .post(
+      '/transfer-lot',
+      (
+        c: Context<
+          HonoEnv,
+          string,
+          { in: { json: TransferLotInput }; out: { json: TransferLotInput } }
+        >,
+      ) =>
+        postBranchDo<typeof transferLotInputSchema, TransferLotResult>(
+          c,
+          profileLoader,
+          'wms',
+          'branch.inventory.write',
+          transferLotInputSchema,
+          '/transfer-lot',
+          'Invalid branch inventory transfer input',
         ),
     )
     .get(

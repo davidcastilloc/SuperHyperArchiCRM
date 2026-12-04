@@ -22,6 +22,12 @@ import type {
   ClosePosShiftInput,
   ClosePosShiftResult,
 } from './pos-contracts.js';
+import type {
+  QuarantineLotInput,
+  QuarantineLotResult,
+  TransferLotInput,
+  TransferLotResult,
+} from './wms-lot-ops.js';
 
 import { parseRealtimeTopicsToTags } from './realtime-hub.js';
 
@@ -38,6 +44,8 @@ export interface BranchActorHttpTarget {
   approvePhysicalReturn(
     input: ApprovePhysicalReturnInput,
   ): Promise<ApprovePhysicalReturnResult>;
+  quarantineLot(input: QuarantineLotInput): Promise<QuarantineLotResult>;
+  transferLot(input: TransferLotInput): Promise<TransferLotResult>;
   listOutbox(limit?: number): Promise<OutboxEvent[]>;
   drainOutbox(options?: DrainOutboxOptions): Promise<OutboxEvent[]>;
   acceptBranchWebSocket?(ws: WebSocket, tags?: string[], sinceSeq?: number): void;
@@ -172,6 +180,14 @@ export async function handleBranchHttpRequest(
     if (method === 'POST' && path === '/pos-return-approve') {
       const body = (await readJsonBody(request)) as ApprovePhysicalReturnInput;
       return jsonResponse(await actor.approvePhysicalReturn(body));
+    }
+    if (method === 'POST' && path === '/quarantine-lot') {
+      const body = (await readJsonBody(request)) as QuarantineLotInput;
+      return jsonResponse(await actor.quarantineLot(body));
+    }
+    if (method === 'POST' && path === '/transfer-lot') {
+      const body = (await readJsonBody(request)) as TransferLotInput;
+      return jsonResponse(await actor.transferLot(body));
     }
     if (method === 'GET' && (path === '/ws' || path === '/branch/realtime/ws')) {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {

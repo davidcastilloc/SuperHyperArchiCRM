@@ -45,53 +45,22 @@ import {
   type SpaceLockRecord,
   type SpaceLockResult,
 } from './space-and-shift.js';
+import {
+  quarantineLotInTx,
+  transferLotInTx,
+  type QuarantineLotInput,
+  type QuarantineLotResult,
+  type TransferLotInput,
+  type TransferLotResult,
+} from './wms-lot-ops.js';
 
-export {
-  allocateFefoInTx,
-  allocateFefoInputSchema,
-  drainOutboxInTx,
-  drainOutboxOptionsSchema,
-  getBalancesInTx,
-  listOutboxInTx,
-  receiveLotInTx,
-  receiveLotInputSchema,
-  type AllocateFefoInput,
-  type AllocateFefoResult,
-  type BalancesResult,
-  type DrainOutboxOptions,
-  type FefoAllocationSlice,
-  type JsonScalar,
-  type JsonValue,
-  type LotBalanceItem,
-  type OutboxEvent,
-  type ReceiveLotInput,
-  type ReceiveLotResult,
-} from './fefo-engine.js';
+export * from './fefo-engine.js';
 export { checkoutPosSaleInTx } from './pos-checkout.js';
 export {
   approvePhysicalReturnInTx,
   closePosShiftInTx,
 } from './pos-close-and-return.js';
-export {
-  approvePhysicalReturnInputSchema,
-  checkoutPosSaleInputSchema,
-  closePosShiftInputSchema,
-  currencyCodeSchema,
-  posPaymentLineSchema,
-  posReturnItemInputSchema,
-  posSaleLineItemSchema,
-  type ApprovedReturnItemResult,
-  type ApprovePhysicalReturnInput,
-  type ApprovePhysicalReturnResult,
-  type CheckoutPosSaleInput,
-  type CheckoutPosSaleResult,
-  type ClosePosShiftInput,
-  type ClosePosShiftResult,
-  type PosPaymentLine,
-  type PosReturnItemInput,
-  type PosSaleLineAllocation,
-  type PosSaleLineItem,
-} from './pos-contracts.js';
+export * from './pos-contracts.js';
 export { ensureHotTables } from './schema.js';
 export {
   parseRealtimeTopicsToTags,
@@ -100,20 +69,8 @@ export {
   type BranchRealtimeEvent,
   type RealtimeTopic,
 } from './realtime-hub.js';
-export {
-  acquireSpaceLockInTx,
-  acquireSpaceLockInputSchema,
-  listPosShiftsInTx,
-  listSpaceLocksInTx,
-  openPosShiftInTx,
-  openPosShiftInputSchema,
-  type AcquireSpaceLockInput,
-  type OpenPosShiftInput,
-  type OpenPosShiftResult,
-  type PosShiftRecord,
-  type SpaceLockRecord,
-  type SpaceLockResult,
-} from './space-and-shift.js';
+export * from './space-and-shift.js';
+export * from './wms-lot-ops.js';
 
 export {
   classifyOutboxFailure,
@@ -274,6 +231,32 @@ export class BranchInventoryDO extends DurableObject<unknown> {
     return this.ctx.storage.transactionSync(() =>
       approvePhysicalReturnInTx(this.ctx.storage.sql, input),
     );
+  }
+
+  async quarantineLot(input: QuarantineLotInput): Promise<QuarantineLotResult> {
+    const result = this.ctx.storage.transactionSync(() =>
+      quarantineLotInTx(this.ctx.storage.sql, input),
+    );
+    this.broadcastBranchEvent(
+      'wms.inventory_changed',
+      { lotId: result.lotId, quarantineStatus: result.quarantineStatus },
+      'wms',
+      input.lotId,
+    );
+    return result;
+  }
+
+  async transferLot(input: TransferLotInput): Promise<TransferLotResult> {
+    const result = this.ctx.storage.transactionSync(() =>
+      transferLotInTx(this.ctx.storage.sql, input),
+    );
+    this.broadcastBranchEvent(
+      'wms.inventory_changed',
+      { lotId: result.lotId, sourceBinCode: result.sourceBinCode, destBinCode: result.destBinCode },
+      'wms',
+      input.lotId,
+    );
+    return result;
   }
 
   async listOutbox(limit?: number): Promise<OutboxEvent[]> {
