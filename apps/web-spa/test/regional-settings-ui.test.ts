@@ -263,5 +263,32 @@ describe('Regional Commerce Settings Panel (Stitch 6A), Header ES|EN Switch & On
       }),
     );
     expect(veSetupHtml).toContain('Tasa Inicial BCV');
+
+    const qc = new QueryClient();
+    const hydratedUsProfile: ActiveMarketProfile = {
+      ...BASE_PROFILE,
+      regionPack: 'us',
+      currency: {
+        baseCurrency: 'USD',
+        operatingCurrencies: ['USD'],
+        rateSource: 'manual',
+        enforceAccountCurrencyMatch: false,
+      },
+    };
+    const hydratedHtml = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(MarketProfileProvider, {
+          profile: hydratedUsProfile,
+          children: createElement(AppStoreView, {
+            fallbackProfile: { ...BASE_PROFILE, regionPack: 've' },
+            rpc: rpc as never,
+            initialTab: 'regional',
+          }),
+        }),
+      ),
+    );
+    expect(hydratedHtml).toContain('Region: US');
   });
 });

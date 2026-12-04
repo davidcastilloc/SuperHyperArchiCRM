@@ -2,18 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Blocks, Check, Globe, Languages, Zap } from 'lucide-react';
 import { PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
-import {
-  useLocale,
-  useMarketProfile,
-  type ActiveBranchOption,
-  type ActiveMarketProfile,
-} from '../lib/marketProfile';
+import { useLocale, useMarketProfile, type ActiveBranchOption, type ActiveMarketProfile } from '../lib/marketProfile';
 import type { createRpcClient } from '../lib/rpc';
 import { INPUT_CLS, readApiError } from './phase2-format';
-import {
-  RegionalCommerceSettingsPanel,
-  type AppStoreTogglePayload,
-} from './RegionalCommerceSettingsPanel';
+import { RegionalCommerceSettingsPanel, type AppStoreTogglePayload } from './RegionalCommerceSettingsPanel';
 
 export type AppStoreTabId = 'modules' | 'regional';
 
@@ -80,8 +72,13 @@ export function AppStoreView({
     onError: (err) => setFeedback(err instanceof Error ? err.message : 'Error al actualizar App Store'),
   });
 
+  const hydratedBase =
+    profileQuery.data?.profile ??
+    (marketProfile.commerce || marketProfile.currency || marketProfile.branchCommerceOverrides
+      ? marketProfile
+      : fallbackProfile);
   const activeProfile: ActiveMarketProfile = {
-    ...(profileQuery.data?.profile ?? fallbackProfile),
+    ...hydratedBase,
     orgId: marketProfile.orgId,
     activeOrgId: marketProfile.activeOrgId,
     branches: propBranches ?? marketProfile.branches ?? fallbackProfile.branches,
@@ -93,12 +90,7 @@ export function AppStoreView({
     new Set([
       ...activeProfile.activeModules,
       ...presets.flatMap((p) => p.activeModules),
-      'spaces',
-      'cases',
-      'finance',
-      'portal',
-      'automation',
-      'services',
+      'spaces', 'cases', 'finance', 'portal', 'automation', 'services',
     ]),
   );
 
@@ -114,12 +106,8 @@ export function AppStoreView({
 
   const pageTitle =
     activeTab === 'regional'
-      ? locale === 'en'
-        ? 'Regional Configuration, Taxes & Payments'
-        : 'Configuración Regional, Impuestos y Pagos'
-      : locale === 'en'
-        ? 'App Store & Region'
-        : 'App Store & Región';
+      ? (locale === 'en' ? 'Regional Configuration, Taxes & Payments' : 'Configuración Regional, Impuestos y Pagos')
+      : (locale === 'en' ? 'App Store & Region' : 'App Store & Región');
 
   return (
     <section className="space-y-6" data-slot="app-store-view">
@@ -144,9 +132,7 @@ export function AppStoreView({
       />
 
       {feedback ? (
-        <p className="rounded-md border border-status-info-border bg-status-info-bg px-3 py-2 text-xs font-medium text-status-info-text">
-          {feedback}
-        </p>
+        <p className="rounded-md border border-status-info-border bg-status-info-bg px-3 py-2 text-xs font-medium text-status-info-text">{feedback}</p>
       ) : null}
 
       {activeTab === 'regional' ? (
@@ -161,16 +147,10 @@ export function AppStoreView({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold">
-                <Blocks className="size-4 text-muted-foreground" />
-                <span>9 Presets Verticales Canónicos</span>
+                <Blocks className="size-4 text-muted-foreground" /><span>9 Presets Verticales Canónicos</span>
               </h2>
               <label className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={isolatePreset}
-                  onChange={(e) => setIsolatePreset(e.target.checked)}
-                  className="size-4 rounded border-border"
-                />
+                <input type="checkbox" checked={isolatePreset} onChange={(e) => setIsolatePreset(e.target.checked)} className="size-4 rounded border-border" />
                 <span>Aislar vertical (apagar módulos de otras industrias)</span>
               </label>
             </div>

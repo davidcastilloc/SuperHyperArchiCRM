@@ -45,8 +45,8 @@ export function SwitchToggle({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors ${
-        checked ? 'bg-checkout' : 'bg-muted'
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+        checked ? 'border-transparent bg-checkout' : 'border-border bg-input'
       }`}
     >
       <span

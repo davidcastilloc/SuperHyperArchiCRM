@@ -1,0 +1,101 @@
+import { Suspense } from 'react';
+import { Outlet } from '@tanstack/react-router';
+import { Bot, LogOut, UserRound } from 'lucide-react';
+import { ExternalPortalShell, ShacAppShell, ViewErrorBoundary } from '@shac/ui';
+import type { AuthSession } from '../lib/authSession';
+import { HeaderLocaleSwitch, useLocale, type ActiveMarketProfile } from '../lib/marketProfile';
+import type { createRpcClient } from '../lib/rpc';
+import { buildNavItems, type DEFAULT_BRANCHES, getDefaultCollapsedGroups } from '../nav';
+import { AiAssistantDrawer } from './AiAssistantDrawer';
+import { AuthPage } from './AuthPage';
+
+const ROUTE_FALLBACK = <div className="p-6 text-xs text-muted-foreground">Cargando módulo...</div>;
+
+export interface RootShellFrameProps {
+  rpc: ReturnType<typeof createRpcClient>;
+  activeProfile: ActiveMarketProfile;
+  activeBranchId?: string;
+  activeBranchName: string;
+  branches: typeof DEFAULT_BRANCHES;
+  pathname: string;
+  isPublicPortalRoute: boolean;
+  isExternalShell: boolean;
+  session: AuthSession | null;
+  syncStatus: 'online' | 'offline';
+  pendingMutations: number;
+  density: 'touch' | 'compact';
+  theme: 'light' | 'dark';
+  toggleTheme: () => void;
+  aiOpen: boolean;
+  setAiOpen: (fn: (prev: boolean) => boolean) => void;
+  onNavigate: (href: string) => void;
+  onSwitchBranch: (id: string) => void;
+  onLogout: () => void;
+}
+
+/** Authenticated ShacAppShell / ExternalPortalShell wrapper inside MarketProfileProvider. */
+export function RootShellFrame({
+  rpc, activeProfile, activeBranchId, activeBranchName, branches, pathname, isPublicPortalRoute,
+  isExternalShell, session, syncStatus, pendingMutations, density, theme, toggleTheme,
+  aiOpen, setAiOpen, onNavigate, onSwitchBranch, onLogout,
+}: RootShellFrameProps) {
+  const [locale] = useLocale();
+  const content = (
+    <Suspense fallback={ROUTE_FALLBACK}>
+      {session || pathname === '/auth' || isPublicPortalRoute ? (
+        <Outlet />
+      ) : (
+        <AuthPage rpc={rpc} onAuthenticated={() => onNavigate('/')} />
+      )}
+    </Suspense>
+  );
+
+  if (isExternalShell) {
+    return (
+      <ExternalPortalShell
+        title={isPublicPortalRoute ? 'Portal de Atención' : 'SuperHyperArchi'}
+        subtitle={activeBranchName}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        density={density}
+      >
+        {content}
+      </ExternalPortalShell>
+    );
+  }
+
+  return (
+    <ShacAppShell
+      profile={activeProfile}
+      branchName={activeBranchName}
+      activeBranchId={activeBranchId}
+      branches={branches}
+      onSwitchBranch={onSwitchBranch}
+      navItems={buildNavItems(activeProfile, locale)}
+      defaultCollapsedGroups={getDefaultCollapsedGroups(activeProfile.editionPreset)}
+      activeHref={pathname}
+      onNavigate={onNavigate}
+      syncState={{ status: syncStatus, pendingMutations }}
+      density={density}
+      theme={theme}
+      onToggleTheme={toggleTheme}
+      headerActions={
+        <div className="flex items-center gap-1.5">
+          <HeaderLocaleSwitch />
+          <button type="button" aria-label="Abrir AI Chat" onClick={() => setAiOpen((prev) => !prev)} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground">
+            <Bot className="size-3.5" /><span className="hidden lg:inline">Chat IA</span>
+          </button>
+          <span className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground xl:inline-flex">
+            <UserRound className="size-3.5" /><span className="max-w-28 truncate">{session?.actor.fullName}</span>
+          </span>
+          <button type="button" onClick={onLogout} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground">
+            <LogOut className="size-3.5" /><span className="hidden sm:inline">Salir</span>
+          </button>
+        </div>
+      }
+    >
+      <ViewErrorBoundary viewId={pathname} key={pathname}>{content}</ViewErrorBoundary>
+      <AiAssistantDrawer open={aiOpen} onClose={() => setAiOpen(() => false)} rpc={rpc} />
+    </ShacAppShell>
+  );
+}
