@@ -1,4 +1,5 @@
 import { AppError } from '@shac/kernel';
+import type { z } from 'zod';
 import {
   checkIdempotencySync,
   hashCommandPayload,
@@ -18,6 +19,44 @@ import {
 } from './pos-shift.js';
 
 export { approvePhysicalReturnInTx } from './pos-return.js';
+
+function enforceBlindVarianceGate(
+  discrepancyMap: Map<string, bigint>,
+  input: z.infer<typeof closePosShiftInputSchema>,
+): void {
+  const currenciesToCheck =
+    input.checkedCurrencies && input.checkedCurrencies.length > 0
+      ? [...new Set(input.checkedCurrencies)].sort()
+      : [...discrepancyMap.keys()].sort();
+  const tolerance = BigInt(input.varianceToleranceMinor ?? 0);
+  const exceededCurrencies: string[] = [];
+
+  for (const ccy of currenciesToCheck) {
+    const diff = discrepancyMap.get(ccy) ?? 0n;
+    const absDiff = diff < 0n ? -diff : diff;
+    if (absDiff > tolerance) {
+      exceededCurrencies.push(ccy);
+    }
+  }
+
+  if (exceededCurrencies.length === 0) return;
+
+  if (!input.confirmVariance) {
+    throw new AppError('VARIANCE_CONFIRMATION_REQUIRED', 409, 'Counted cash variance requires confirmation', {
+      exceededCurrencies,
+    });
+  }
+  if (input.requireReasonOnVariance && !(input.observations && input.observations.trim().length > 0)) {
+    throw new AppError('VARIANCE_REASON_REQUIRED', 400, 'Observations reason is required when cash variance exceeds tolerance', {
+      exceededCurrencies,
+    });
+  }
+  if (input.requireSupervisorPinOnVariance && !input.hasSupervisorApproval) {
+    throw new AppError('SUPERVISOR_PIN_REQUIRED', 401, 'Supervisor PIN approval is required when cash variance exceeds tolerance', {
+      exceededCurrencies,
+    });
+  }
+}
 
 function parsePettyExpensesBigInt(rawJson: string): Map<string, bigint> {
   const parsed = JSON.parse(rawJson) as unknown;
@@ -61,6 +100,12 @@ export function closePosShiftInTx(
     actualCountedBalancesMinor: input.actualCountedBalancesMinor,
     closedByUserId: input.closedByUserId ?? null,
     observations: input.observations ?? null,
+    confirmVariance: input.confirmVariance,
+    varianceToleranceMinor: input.varianceToleranceMinor ?? null,
+    checkedCurrencies: input.checkedCurrencies ?? null,
+    requireReasonOnVariance: input.requireReasonOnVariance,
+    requireSupervisorPinOnVariance: input.requireSupervisorPinOnVariance,
+    hasSupervisorApproval: input.hasSupervisorApproval,
   });
 
   const replay = checkIdempotencySync<ClosePosShiftResult>(
@@ -98,6 +143,8 @@ export function closePosShiftInTx(
     actualMap.set(ccy, actual);
     discrepancyMap.set(ccy, actual - expected);
   }
+
+  enforceBlindVarianceGate(discrepancyMap, input);
 
   const closedAt = input.closedAt ?? Date.now();
   const durationMs =

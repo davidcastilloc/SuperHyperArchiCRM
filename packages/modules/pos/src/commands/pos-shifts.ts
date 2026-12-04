@@ -6,7 +6,13 @@ import {
   posCashClosings,
   type ShacD1Database,
 } from '@shac/db-d1';
-import { defineCommand, resolveEffectiveBranchCommerce } from '@shac/kernel';
+import {
+  AppError,
+  DEFAULT_CASH_CLOSING_CONFIG,
+  defineCommand,
+  resolveEffectiveBranchCommerce,
+  sha256Hex,
+} from '@shac/kernel';
 import type { z } from 'zod';
 import {
   callBranchDoJson,
@@ -20,38 +26,21 @@ import {
   posShiftsOpenInputSchema,
   posShiftsOpenOutputSchema,
 } from './pos-schemas.js';
+import {
+  formatRichZReportPlainText,
+  resolveClosingAuditStatus,
+  verifySupervisorClosingPin,
+} from './pos-shift-close-helpers.js';
 
-function filterReportBalances(
-  balances: Record<string, number>,
-  operatingCurrencies?: readonly string[],
-): Record<string, number> {
-  if (!operatingCurrencies || operatingCurrencies.length === 0) return balances;
-  const activeSet = new Set(operatingCurrencies.map((c) => c.toUpperCase()));
-  return Object.fromEntries(
-    Object.entries(balances).filter(([ccy, amount]) => activeSet.has(ccy.toUpperCase()) || amount !== 0),
-  );
-}
-
-function formatPlainTextClosingReport(
-  result: ClosePosShiftResult,
-  observations?: string,
-  operatingCurrencies?: readonly string[],
-): string {
-  const expected = filterReportBalances(result.expectedBalancesMinor, operatingCurrencies);
-  const actual = filterReportBalances(result.actualCountedBalancesMinor, operatingCurrencies);
-  const discrepancy = filterReportBalances(result.discrepancyBalancesMinor, operatingCurrencies);
-  const lines = [
-    `SHIFT CLOSING ${result.shiftId} (REG ${result.registerId})`,
-    `CASHIER: ${result.cashierName} (${result.cashierUserId})`,
-    `TICKETS: ${result.totalTickets} | DURATION_SEC: ${result.shiftDurationSec}`,
-    `EXPECTED: ${JSON.stringify(expected)}`,
-    `ACTUAL: ${JSON.stringify(actual)}`,
-    `DISCREPANCY: ${JSON.stringify(discrepancy)}`,
-  ];
-  if (observations) {
-    lines.push(`OBSERVATIONS: ${observations}`);
+function normalizeDenominationCounts(
+  raw?: Record<string, Record<string, number>>,
+): Record<string, Record<string, number>> | undefined {
+  if (!raw) return undefined;
+  const normalized: Record<string, Record<string, number>> = {};
+  for (const [ccy, counts] of Object.entries(raw)) {
+    normalized[ccy.trim().toUpperCase()] = { ...counts };
   }
-  return lines.join('\n');
+  return normalized;
 }
 
 export const posShiftsOpenCommand = defineCommand<
@@ -68,8 +57,7 @@ export const posShiftsOpenCommand = defineCommand<
   mcp: {
     expose: true,
     idempotentHint: true,
-    description:
-      'Open an exclusive POS register shift with integer multi-currency initial drawer balances',
+    description: 'Open an exclusive POS register shift with integer multi-currency initial drawer balances',
   },
   inputSchema: posShiftsOpenInputSchema,
   outputSchema: posShiftsOpenOutputSchema,
@@ -84,7 +72,6 @@ export const posShiftsOpenCommand = defineCommand<
       cashierName: input.cashierName,
       initialBalancesMinor,
     });
-
     const replay = await checkIdempotency(
       ctx.db,
       ctx.tenantId,
@@ -95,48 +82,23 @@ export const posShiftsOpenCommand = defineCommand<
     if (replay) return replay;
 
     const targetOrgId = await resolveScopedTargetOrg(ctx, input.orgId);
-
-    const doResult = await callBranchDoJson<OpenPosShiftResult>(
-      ctx,
-      targetOrgId,
-      '/pos-shift',
-      {
-        clientMutationId: input.clientMutationId,
-        shiftId: input.shiftId,
-        registerId: input.registerId,
-        cashierUserId,
-        cashierName: input.cashierName,
-        initialBalancesMinor,
-        openedAt: input.openedAt,
-      },
-    );
+    const doResult = await callBranchDoJson<OpenPosShiftResult>(ctx, targetOrgId, '/pos-shift', {
+      clientMutationId: input.clientMutationId,
+      shiftId: input.shiftId,
+      registerId: input.registerId,
+      cashierUserId,
+      cashierName: input.cashierName,
+      initialBalancesMinor,
+      openedAt: input.openedAt,
+    });
 
     const nowSec = Math.floor(Date.now() / 1000);
     const output = posShiftsOpenOutputSchema.parse(doResult);
     const responseJson = JSON.stringify(output);
-
     await ctx.db.batch([
-      buildIdempotencyInsert(ctx.db, {
-        tenantId: ctx.tenantId,
-        orgId: targetOrgId,
-        clientMutationId: input.clientMutationId,
-        commandId: 'pos.shifts.open',
-        requestHash,
-        responseJson,
-        nowSec,
-      }),
-      buildActionLogInsert(ctx.db, {
-        tenantId: ctx.tenantId,
-        orgId: targetOrgId,
-        actor: ctx.actor,
-        commandId: 'pos.shifts.open',
-        resourceKind: 'pos_shift',
-        resourceId: output.shiftId,
-        snapshotAfterJson: responseJson,
-        nowSec,
-      }),
+      buildIdempotencyInsert(ctx.db, { tenantId: ctx.tenantId, orgId: targetOrgId, clientMutationId: input.clientMutationId, commandId: 'pos.shifts.open', requestHash, responseJson, nowSec }),
+      buildActionLogInsert(ctx.db, { tenantId: ctx.tenantId, orgId: targetOrgId, actor: ctx.actor, commandId: 'pos.shifts.open', resourceKind: 'pos_shift', resourceId: output.shiftId, snapshotAfterJson: responseJson, nowSec }),
     ]);
-
     return output;
   },
 });
@@ -155,23 +117,25 @@ export const posShiftsCloseCommand = defineCommand<
   mcp: {
     expose: true,
     idempotentHint: true,
-    description:
-      'Close the active POS register shift in BranchInventoryDO and persist pos_cash_closings in D1',
+    description: 'Close the active POS register shift in BranchInventoryDO and persist pos_cash_closings in D1',
   },
   inputSchema: posShiftsCloseInputSchema,
   outputSchema: posShiftsCloseOutputSchema,
   async handler(ctx, input) {
-    const actualCountedBalancesMinor = normalizeCurrencyMap(
-      input.actualCountedBalancesMinor,
-    );
+    const actualCountedBalancesMinor = normalizeCurrencyMap(input.actualCountedBalancesMinor);
+    const denominationCounts = normalizeDenominationCounts(input.denominationCounts);
+    const pinHash = input.supervisorPin ? await sha256Hex(input.supervisorPin.trim()) : null;
     const requestHash = await computeCommandRequestHash('pos.shifts.close', {
       orgId: input.orgId ?? null,
       shiftId: input.shiftId ?? null,
       registerId: input.registerId ?? null,
       actualCountedBalancesMinor,
       observations: input.observations ?? null,
+      confirmVariance: input.confirmVariance,
+      denominationCounts: denominationCounts ?? null,
+      recountAttempts: input.recountAttempts,
+      pinHash,
     });
-
     const replay = await checkIdempotency(
       ctx.db,
       ctx.tenantId,
@@ -182,12 +146,16 @@ export const posShiftsCloseCommand = defineCommand<
     if (replay) return replay;
 
     const targetOrgId = await resolveScopedTargetOrg(ctx, input.orgId);
+    const effective = resolveEffectiveBranchCommerce(ctx.profile, targetOrgId);
+    const operatingCurrencies = effective.currency.operatingCurrencies;
+    const policy = effective.commerce.cashClosing ?? DEFAULT_CASH_CLOSING_CONFIG;
+    const supervisorApproval = input.supervisorPin
+      ? await verifySupervisorClosingPin(ctx, targetOrgId, input.supervisorPin)
+      : null;
 
-    const doResult = await callBranchDoJson<ClosePosShiftResult>(
-      ctx,
-      targetOrgId,
-      '/pos-close',
-      {
+    let doResult: ClosePosShiftResult;
+    try {
+      doResult = await callBranchDoJson<ClosePosShiftResult>(ctx, targetOrgId, '/pos-close', {
         clientMutationId: input.clientMutationId,
         shiftId: input.shiftId,
         registerId: input.registerId,
@@ -195,15 +163,48 @@ export const posShiftsCloseCommand = defineCommand<
         closedByUserId: ctx.actor.id,
         observations: input.observations,
         closedAt: input.closedAt,
-      },
-    );
+        confirmVariance: policy.enableRecountGate ? input.confirmVariance : true,
+        varianceToleranceMinor: policy.varianceToleranceMinor,
+        checkedCurrencies: operatingCurrencies,
+        requireReasonOnVariance: policy.requireReasonOnVariance,
+        requireSupervisorPinOnVariance: policy.requireSupervisorPinOnVariance,
+        hasSupervisorApproval: Boolean(supervisorApproval),
+      });
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'VARIANCE_CONFIRMATION_REQUIRED') {
+        const raw = err.details && typeof err.details === 'object' ? (err.details as { exceededCurrencies?: string[] }) : {};
+        throw new AppError(err.code, err.status, err.message, {
+          exceededCurrencies: raw.exceededCurrencies ?? [],
+          requiresReason: policy.requireReasonOnVariance,
+          requiresSupervisorPin: policy.requireSupervisorPinOnVariance,
+        });
+      }
+      throw err;
+    }
 
     const nowSec = Math.floor(Date.now() / 1000);
     const closingId = crypto.randomUUID();
-    const operatingCurrencies = resolveEffectiveBranchCommerce(ctx.profile, targetOrgId).currency.operatingCurrencies;
+    const auditStatus = resolveClosingAuditStatus(
+      doResult.discrepancyBalancesMinor,
+      operatingCurrencies,
+      supervisorApproval?.userId ?? null,
+    );
     const plainTextReport =
       input.plainTextReport ??
-      formatPlainTextClosingReport(doResult, input.observations, operatingCurrencies);
+      formatRichZReportPlainText({
+        result: doResult,
+        auditStatus,
+        operatingCurrencies,
+        denominationCounts,
+        observations: input.observations,
+        auditedByName: supervisorApproval?.fullName ?? null,
+      });
+    const customFieldsJson = JSON.stringify({
+      ...(denominationCounts ? { denominationCounts } : {}),
+      recountAttempts: input.recountAttempts,
+      varianceGateTriggered: input.recountAttempts > 0 || auditStatus !== 'balanced',
+      ...(supervisorApproval ? { auditedByName: supervisorApproval.fullName } : {}),
+    });
 
     const output: z.infer<typeof posShiftsCloseOutputSchema> = {
       id: closingId,
@@ -225,7 +226,11 @@ export const posShiftsCloseCommand = defineCommand<
       expectedBalancesMinor: doResult.expectedBalancesMinor,
       actualCountedBalancesMinor: doResult.actualCountedBalancesMinor,
       discrepancyBalancesMinor: doResult.discrepancyBalancesMinor,
-      auditStatus: 'pending',
+      auditStatus,
+      auditedByUserId: supervisorApproval?.userId ?? null,
+      auditedByName: supervisorApproval?.fullName ?? null,
+      observations: input.observations ?? null,
+      ...(denominationCounts ? { denominationCounts } : {}),
       plainTextReport,
       outboxSeqId: doResult.outboxSeqId,
     };
@@ -246,49 +251,25 @@ export const posShiftsCloseCommand = defineCommand<
           shiftDurationSec: doResult.shiftDurationSec,
           initialBalancesJson: JSON.stringify(doResult.initialBalancesMinor),
           expectedBalancesJson: JSON.stringify(doResult.expectedBalancesMinor),
-          actualCountedBalancesJson: JSON.stringify(
-            doResult.actualCountedBalancesMinor,
-          ),
-          discrepancyBalancesJson: JSON.stringify(
-            doResult.discrepancyBalancesMinor,
-          ),
+          actualCountedBalancesJson: JSON.stringify(doResult.actualCountedBalancesMinor),
+          discrepancyBalancesJson: JSON.stringify(doResult.discrepancyBalancesMinor),
           salesByCurrencyJson: JSON.stringify(doResult.salesByCurrencyMinor),
           salesByMethodJson: JSON.stringify(doResult.salesByMethodMinor),
-          expensesByCurrencyJson: JSON.stringify(
-            doResult.expensesByCurrencyMinor,
-          ),
+          expensesByCurrencyJson: JSON.stringify(doResult.expensesByCurrencyMinor),
           topPartiesJson: '[]',
           totalTickets: doResult.totalTickets,
-          auditStatus: 'pending',
+          auditStatus,
+          auditedByUserId: supervisorApproval?.userId ?? null,
           observations: input.observations ?? null,
           plainTextReport,
+          customFields: customFieldsJson,
           createdAt: nowSec,
           updatedAt: nowSec,
         })
-        .onConflictDoNothing({
-          target: [posCashClosings.tenantId, posCashClosings.shiftId],
-        }),
-      buildIdempotencyInsert(ctx.db, {
-        tenantId: ctx.tenantId,
-        orgId: targetOrgId,
-        clientMutationId: input.clientMutationId,
-        commandId: 'pos.shifts.close',
-        requestHash,
-        responseJson,
-        nowSec,
-      }),
-      buildActionLogInsert(ctx.db, {
-        tenantId: ctx.tenantId,
-        orgId: targetOrgId,
-        actor: ctx.actor,
-        commandId: 'pos.shifts.close',
-        resourceKind: 'pos_cash_closing',
-        resourceId: closingId,
-        snapshotAfterJson: responseJson,
-        nowSec,
-      }),
+        .onConflictDoNothing({ target: [posCashClosings.tenantId, posCashClosings.shiftId] }),
+      buildIdempotencyInsert(ctx.db, { tenantId: ctx.tenantId, orgId: targetOrgId, clientMutationId: input.clientMutationId, commandId: 'pos.shifts.close', requestHash, responseJson, nowSec }),
+      buildActionLogInsert(ctx.db, { tenantId: ctx.tenantId, orgId: targetOrgId, actor: ctx.actor, commandId: 'pos.shifts.close', resourceKind: 'pos_cash_closing', resourceId: closingId, snapshotAfterJson: responseJson, nowSec }),
     ]);
-
     return output;
   },
 });

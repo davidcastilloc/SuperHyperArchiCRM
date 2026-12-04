@@ -305,7 +305,8 @@ describe('@shac/mod-pos regional checkout (tip, surcharge, tax-exempt)', () => {
         actualCountedBalancesMinor: { USD: 5000, VES: 0 },
       }),
     );
-    expect(closed.plainTextReport).toContain('"USD":5000');
+    expect(closed.plainTextReport).toContain('MONEDA: USD');
+    expect(closed.plainTextReport).toContain('50.00');
     expect(closed.plainTextReport).not.toContain('VES');
   });
 });

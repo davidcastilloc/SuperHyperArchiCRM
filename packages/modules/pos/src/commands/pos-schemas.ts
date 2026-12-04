@@ -43,6 +43,12 @@ export const posShiftsCloseInputSchema = z
     shiftId: z.string().min(1).optional(),
     registerId: z.string().min(1).optional(),
     actualCountedBalancesMinor: z.record(currencyCodeSchema, safeNonNegIntSchema),
+    confirmVariance: z.boolean().default(true),
+    supervisorPin: z.string().regex(/^\d{4}(\d{2})?$/).optional(),
+    denominationCounts: z
+      .record(currencyCodeSchema, z.record(z.string().regex(/^\d+$/), safeNonNegIntSchema))
+      .optional(),
+    recountAttempts: safeNonNegIntSchema.default(0),
     observations: z.string().max(1000).optional(),
     plainTextReport: z.string().max(16_000).optional(),
     closedAt: safeNonNegIntSchema.optional(),
@@ -72,6 +78,12 @@ export const posShiftsCloseOutputSchema = z.object({
   actualCountedBalancesMinor: z.record(z.string(), z.number().int()),
   discrepancyBalancesMinor: z.record(z.string(), z.number().int()),
   auditStatus: z.string(),
+  auditedByUserId: z.string().nullable().optional(),
+  auditedByName: z.string().nullable().optional(),
+  observations: z.string().nullable().optional(),
+  denominationCounts: z
+    .record(z.string(), z.record(z.string(), safeNonNegIntSchema))
+    .optional(),
   plainTextReport: z.string(),
   outboxSeqId: safePositiveIntSchema,
 });

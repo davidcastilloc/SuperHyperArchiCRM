@@ -93,6 +93,12 @@ export const closePosShiftInputSchema = z
     closedByUserId: z.string().min(1).optional(),
     observations: z.string().max(1000).optional(),
     closedAt: z.number().int().safe().nonnegative().optional(),
+    confirmVariance: z.boolean().default(true),
+    varianceToleranceMinor: z.number().int().safe().nonnegative().optional(),
+    checkedCurrencies: z.array(currencyCodeSchema).optional(),
+    requireReasonOnVariance: z.boolean().default(false),
+    requireSupervisorPinOnVariance: z.boolean().default(false),
+    hasSupervisorApproval: z.boolean().default(false),
   })
   .refine((value) => Boolean(value.shiftId || value.registerId), {
     message: 'Either shiftId or registerId is required',
