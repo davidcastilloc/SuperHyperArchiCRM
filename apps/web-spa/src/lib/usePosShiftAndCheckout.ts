@@ -3,15 +3,20 @@ import { useState } from 'react';
 import { enqueueOfflineMutation, flushOfflineQueue } from './offlineQueue';
 import { PosAudio } from './posAudio';
 import {
+  buildCloseShiftRequestBody,
   buildCompletedReceiptSnapshot,
   buildDefaultPosCustomer,
   buildPosCheckoutPayload,
   loadPersistedPosState,
+  mapCloseShiftResponseToZReport,
   resolveCheckoutCustomerOverride,
+  resolveCloseShiftError,
   savePersistedPosState,
   type CheckoutCustomerOverride,
+  type CloseShiftPayload,
   type CompletedPosReceiptSnapshot,
   type PosSelectedCustomer,
+  type VarianceChallenge,
   type ZReportSummary,
 } from './posCheckoutHelpers';
 import type { PosPaymentMethodDraft } from './posTaxAndTender';
@@ -20,15 +25,20 @@ import { parseMajorToMinor, readApiError, ShacApiError, type Phase2ViewProps } f
 import type { PosCartLine } from '../views/PosReceiptPanel';
 
 export {
+  buildCloseShiftRequestBody,
   buildCompletedReceiptSnapshot,
   buildDefaultPosCustomer,
   buildPosCheckoutPayload,
   loadPersistedPosState,
+  mapCloseShiftResponseToZReport,
   resolveCheckoutCustomerOverride,
+  resolveCloseShiftError,
   savePersistedPosState,
   type CheckoutCustomerOverride,
+  type CloseShiftPayload,
   type CompletedPosReceiptSnapshot,
   type PosSelectedCustomer,
+  type VarianceChallenge,
   type ZReportSummary,
 };
 
@@ -75,6 +85,9 @@ export function usePosShiftAndCheckout({
   const queryClient = useQueryClient();
   const [lastClosedReport, setLastClosedReport] = useState<ZReportSummary | null>(null);
   const [lastCompletedReceipt, setLastCompletedReceipt] = useState<CompletedPosReceiptSnapshot | null>(null);
+  const [varianceChallenge, setVarianceChallenge] = useState<VarianceChallenge | null>(null);
+  const [recountAttempts, setRecountAttempts] = useState(0);
+  const [closeError, setCloseError] = useState<string | null>(null);
 
   const finAccountsQuery = useQuery({
     queryKey: ['pos', 'finAccounts', financeEnabled],
@@ -110,6 +123,9 @@ export function usePosShiftAndCheckout({
     },
     onSuccess: (data) => {
       setLastClosedReport(null);
+      setVarianceChallenge(null);
+      setRecountAttempts(0);
+      setCloseError(null);
       setShiftId(data.shiftId);
       setStatusMsg(`Caja ${data.registerId} abierta`);
     },
@@ -127,25 +143,32 @@ export function usePosShiftAndCheckout({
   });
 
   const closeShiftMutation = useMutation({
-    mutationFn: async (counted: Record<string, number>) => {
-      const res = await rpc.api.pos.shifts.close.$post({
-        json: { clientMutationId: crypto.randomUUID(), shiftId: shiftId.trim(), actualCountedBalancesMinor: counted },
-      });
+    mutationFn: async (input: CloseShiftPayload | Record<string, number>) => {
+      setCloseError(null);
+      const json = buildCloseShiftRequestBody(shiftId, input, recountAttempts);
+      const res = await rpc.api.pos.shifts.close.$post({ json });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
     onSuccess: (data) => {
-      setLastClosedReport({
-        expectedBalancesMinor: data.expectedBalancesMinor ?? {},
-        actualCountedBalancesMinor: data.actualCountedBalancesMinor ?? {},
-        discrepancyBalancesMinor: data.discrepancyBalancesMinor ?? {},
-        plainTextReport: data.plainTextReport ?? '',
-      });
+      setLastClosedReport(mapCloseShiftResponseToZReport(data, registerId));
+      setVarianceChallenge(null);
+      setRecountAttempts(0);
+      setCloseError(null);
       setShiftId('');
       setCart([]);
       setStatusMsg(`Caja ${registerId} cerrada con arqueo`);
     },
-    onError: (err) => setStatusMsg(err.message),
+    onError: (err) => {
+      const resolved = resolveCloseShiftError(err);
+      if (resolved.varianceChallenge) {
+        setVarianceChallenge(resolved.varianceChallenge);
+        setCloseError(null);
+      } else {
+        setCloseError(resolved.closeError);
+      }
+      setStatusMsg(resolved.statusMessage);
+    },
   });
 
   const checkoutMutation = useMutation({
@@ -213,8 +236,20 @@ export function usePosShiftAndCheckout({
     onError: (err) => setStatusMsg(err.message),
   });
 
+  const clearVarianceChallenge = () => {
+    setVarianceChallenge(null);
+    setCloseError(null);
+  };
+
+  const triggerRecount = () => {
+    setVarianceChallenge(null);
+    setCloseError(null);
+    setRecountAttempts((n) => n + 1);
+  };
+
   return {
     openShiftMutation, closeShiftMutation, checkoutMutation, syncMutation,
     lastClosedReport, clearLastClosedReport: () => setLastClosedReport(null), lastCompletedReceipt,
+    varianceChallenge, recountAttempts, closeError, clearVarianceChallenge, triggerRecount,
   };
 }

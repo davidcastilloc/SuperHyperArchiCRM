@@ -16,13 +16,22 @@ import {
   updateDraftCashClosing,
 } from '../src/lib/regionalCommerceDraft';
 import { ShacApiError } from '../src/views/phase2-format';
+import { PosBlindDenominationGrid } from '../src/views/PosBlindDenominationGrid';
+import { PosVarianceGateCard } from '../src/views/PosVarianceGateCard';
 import { RegionalCommerceSettingsPanel } from '../src/views/RegionalCommerceSettingsPanel';
+import {
+  buildCloseShiftRequestBody,
+  mapCloseShiftResponseToZReport,
+  resolveCloseShiftError,
+} from '../src/lib/posCheckoutHelpers';
 
-function hasSubsequence(bytes: Uint8Array, seq: readonly number[]): boolean {
-  for (let i = 0; i <= bytes.length - seq.length; i++) {
-    if (seq.every((val, idx) => bytes[i + idx] === val)) return true;
-  }
-  return false;
+function collectElements(node: unknown, predicate: (el: { type: unknown; props: Record<string, unknown> }) => boolean): Array<{ type: unknown; props: Record<string, unknown> }> {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap((child) => collectElements(child, predicate));
+  const el = node as { type?: unknown; props?: Record<string, unknown> };
+  if (typeof el.type === 'function' && el.props) return collectElements((el.type as (p: unknown) => unknown)(el.props), predicate);
+  const matches = el.props && predicate({ type: el.type, props: el.props }) ? [{ type: el.type, props: el.props }] : [];
+  return el.props?.children !== undefined ? [...matches, ...collectElements(el.props.children, predicate)] : matches;
 }
 
 const BASE_PROFILE: ActiveMarketProfile = {
@@ -60,7 +69,6 @@ describe('POS Blind Cash Count Engine & Settings Policy (Task 3)', () => {
         expect(item.minor).toBeGreaterThan(0);
       }
     }
-    expect(hasSubsequence(new Uint8Array([1, 2, 3]), [1, 2])).toBe(true);
   });
 
   it('computes exact BigInt denomination totals and skips zero-qty entries in summary', () => {
@@ -140,5 +148,153 @@ describe('POS Blind Cash Count Engine & Settings Policy (Task 3)', () => {
     );
     expect(html).toContain('Blind Mode');
     expect(html).toContain('Require Supervisor PIN');
+  });
+});
+
+describe('POS Blind Cash Counter & Variance Gate (Task 4)', () => {
+  it('renders US PosBlindDenominationGrid with Bills/Coins, zero VE copy, active ring, and callbacks', () => {
+    const strings = getPosClosingStrings('en').screen4a;
+    const selected: string[] = [];
+    const deltas: Array<[string, number]> = [];
+    const props = {
+      currency: 'USD',
+      locale: 'en' as const,
+      counts: { '10000': 2, '2000': 3, '25': 10, '10': 10, '5': 4, '1': 5 },
+      selectedDenomKey: '2000',
+      onSelectDenom: (key: string) => selected.push(key),
+      onDeltaDenom: (key: string, delta: number) => deltas.push([key, delta]),
+      strings,
+    };
+
+    const html = renderToStaticMarkup(createElement(PosBlindDenominationGrid, props));
+    expect(html).toContain('BILLS (USD)');
+    expect(html).toContain('COINS');
+    expect(html).toContain('$100');
+    expect(html).toContain('$1');
+    expect(html).toContain('25¢ Quarters');
+    expect(html).toContain('10¢ Dimes');
+    expect(html).toContain('5¢ Nickels');
+    expect(html).toContain('1¢ Pennies');
+    expect(html).toContain('border-primary bg-primary/5');
+    expect(html).toContain('tabular-nums');
+    expect(html).not.toMatch(/VES|BCV|SENIAT/);
+
+    const tree = PosBlindDenominationGrid(props);
+    const selectBtns = collectElements(tree, (el) => el.type === 'button' && typeof el.props['data-denom-select'] === 'string');
+    const hundredBtn = selectBtns.find((b) => b.props['data-denom-select'] === '10000');
+    (hundredBtn?.props.onClick as (() => void) | undefined)?.();
+    expect(selected).toEqual(['10000']);
+
+    const deltaBtns = collectElements(tree, (el) => el.type === 'button' && typeof el.props['data-denom-delta'] === 'string');
+    const plusQuarter = deltaBtns.find((b) => b.props['data-denom-delta'] === '25:+1');
+    const minusQuarter = deltaBtns.find((b) => b.props['data-denom-delta'] === '25:-1');
+    (plusQuarter?.props.onClick as ((e: { stopPropagation: () => void }) => void) | undefined)?.({ stopPropagation: () => {} });
+    (minusQuarter?.props.onClick as ((e: { stopPropagation: () => void }) => void) | undefined)?.({ stopPropagation: () => {} });
+    expect(deltas).toEqual([['25', 1], ['25', -1]]);
+  });
+
+  it('renders VE PosBlindDenominationGrid with − / count / + steppers and tabular-nums subtotal', () => {
+    const html = renderToStaticMarkup(createElement(PosBlindDenominationGrid, {
+      currency: 'VES',
+      locale: 'es',
+      counts: { '50000': 2, '10000': 5 },
+      selectedDenomKey: '50000',
+      onSelectDenom: () => {},
+      onDeltaDenom: () => {},
+      strings: getPosClosingStrings('es').screen4a,
+    }));
+    expect(html).toContain('Bs 500');
+    expect(html).toContain('−');
+    expect(html).toContain('+');
+    expect(html).toContain('VES 1000.00');
+    expect(html).toContain('VES 500.00');
+    expect(html).toContain('tabular-nums');
+  });
+
+  it('renders PosVarianceGateCard without expected balance leaks and wires recount/confirm + alert', () => {
+    const en = getPosClosingStrings('en').screen4b;
+    let recounted = 0;
+    let confirmed = 0;
+    const baseProps = {
+      challenge: { exceededCurrencies: ['USD', 'VES'], requiresReason: true, requiresSupervisorPin: true },
+      reason: 'Paid courier from drawer',
+      onChangeReason: () => {},
+      supervisorPin: '1234',
+      onChangeSupervisorPin: () => {},
+      onRecount: () => { recounted += 1; },
+      onConfirm: () => { confirmed += 1; },
+      submitting: false,
+      error: 'Invalid supervisor PIN',
+      strings: en,
+      locale: 'en' as const,
+    };
+
+    const html = renderToStaticMarkup(createElement(PosVarianceGateCard, baseProps));
+    expect(html).toContain('bg-status-warning-bg');
+    expect(html).toContain('USD');
+    expect(html).toContain('VES');
+    expect(html).toContain('required');
+    expect(html).toContain('type="password"');
+    expect(html).toContain('inputMode="numeric"');
+    expect(html).toContain('maxLength="4"');
+    expect(html).toContain('Recount Drawer');
+    expect(html).toContain('Confirm &amp; Lock Z-Report');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Invalid supervisor PIN');
+    expect(html).not.toMatch(/expected:\s*\$?\d+|discrepancy:\s*[+-]?\$?\d+/i);
+
+    const tree = PosVarianceGateCard(baseProps);
+    const buttons = collectElements(tree, (el) => el.type === 'button');
+    (buttons[0]?.props.onClick as (() => void) | undefined)?.();
+    (buttons[1]?.props.onClick as (() => void) | undefined)?.();
+    expect(recounted).toBe(1);
+    expect(confirmed).toBe(1);
+  });
+
+  it('builds CloseShiftPayload cleanly, maps 409 challenge without leaks, and maps Z-report response', () => {
+    const body = buildCloseShiftRequestBody('shift-1', {
+      counted: { USD: 41275 },
+      confirmVariance: true,
+      observations: 'Courier tip',
+      supervisorPin: '1234',
+      denominationCounts: { USD: { '10000': 4, '25': 51 } },
+      recountAttempts: 1,
+    });
+    expect(body.shiftId).toBe('shift-1');
+    expect(body.actualCountedBalancesMinor).toEqual({ USD: 41275 });
+    expect(body.confirmVariance).toBe(true);
+    expect(body.observations).toBe('Courier tip');
+    expect(body.supervisorPin).toBe('1234');
+    expect(body.denominationCounts).toEqual({ USD: { '10000': 4, '25': 51 } });
+    expect(body.recountAttempts).toBe(1);
+
+    const err409 = new ShacApiError(409, 'VARIANCE_CONFIRMATION_REQUIRED', 'Confirm variance', {
+      exceededCurrencies: ['USD'],
+      requiresReason: true,
+      requiresSupervisorPin: false,
+    });
+    const resolved = resolveCloseShiftError(err409);
+    expect(resolved.varianceChallenge).toEqual({
+      exceededCurrencies: ['USD'],
+      requiresReason: true,
+      requiresSupervisorPin: false,
+    });
+    expect(resolved.closeError).toBeNull();
+
+    const zReport = mapCloseShiftResponseToZReport({
+      shiftId: 'shift-1', registerId: 'REG-US-01', cashierName: 'Alex Rivera',
+      openedAt: 1000, closedAt: 2000, shiftDurationSec: 1000, totalTickets: 12,
+      initialBalancesMinor: { USD: 10000 }, salesByCurrencyMinor: { USD: 31500 },
+      salesByMethodMinor: { USD_CASH: 31500 }, expensesByCurrencyMinor: { USD: 0 },
+      expectedBalancesMinor: { USD: 41500 }, actualCountedBalancesMinor: { USD: 41275 },
+      discrepancyBalancesMinor: { USD: -225 }, auditStatus: 'approved_variance',
+      auditedByUserId: 'usr-sup', auditedByName: 'Manager Pat', observations: 'Courier tip',
+      denominationCounts: { USD: { '10000': 4, '25': 51 } }, plainTextReport: 'Z-REPORT',
+    }, 'REG-FALLBACK');
+    expect(zReport.registerId).toBe('REG-US-01');
+    expect(zReport.totalTickets).toBe(12);
+    expect(zReport.auditStatus).toBe('approved_variance');
+    expect(zReport.auditedByName).toBe('Manager Pat');
+    expect(zReport.discrepancyBalancesMinor).toEqual({ USD: -225 });
   });
 });
