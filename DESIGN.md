@@ -1,187 +1,158 @@
 # DESIGN.md — Design System de SuperHyperArchiCRM
 
-**Versión:** 2.2.0  
-**Documentos Compañeros:** `SPEC.md` (v2.2.0), `DATA_MODEL.md` (v2.2.0) y `AGENTS.md` (v2.2.0)  
-**Herramientas de Destino:** [Google Stitch](https://www.therundown.ai/tools/stitch) ([Stitch Agent Skills](https://github.com/google-labs-code/stitch-skills)), Google Antigravity 2.0, `@shac/ui` (`packages/ui`) y `apps/web-spa`  
-**Stack Frontend:** **React 19 + [Vite (@cloudflare/vite-plugin)](https://developers.cloudflare.com/workers/vite-plugin/tutorial/) + [TanStack Router](https://tanstack.com/router/latest/docs/overview) + [TanStack Query (offlineFirst)](https://tanstack.com/query/latest/docs/framework/react/guides/network-mode) + [Tailwind CSS v4 (@theme inline) + shadcn/ui (new-york)](https://ui.shadcn.com/docs/tailwind-v4)** reutilizando primitivas MIT de `@open-mercato/ui`
+- **Versión:** 2.3.0
+- **Documentos Compañeros:** `SPEC.md` (v2.3.0), `DATA_MODEL.md` (v2.3.0) y `AGENTS.md` (v2.3.0)
+- **Herramientas de Destino:** [Google Stitch](https://stitch.withgoogle.com/) ([Stitch Agent Skills](https://github.com/google-labs-code/stitch-skills)), Google Antigravity 2.0, `@shac/ui` (`packages/ui`) y `apps/web-spa`
+- **Stack Frontend Real (`package.json`):** **React 19 + Vite 6 + [TanStack Router](https://tanstack.com/router/latest/docs/overview) + [TanStack Query (`offlineFirst` + `idb-keyval`)](https://tanstack.com/query/latest/docs/framework/react/guides/network-mode) + [Tailwind CSS v4 (`@theme inline` + `tw-animate-css`)](https://tailwindcss.com/) + `lucide-react` + Hono RPC (`hc<AppType>`)** con tokens compatibles con `shadcn/ui` (`new-york`) y primitivas propias sin dependencias pesadas de runtime.
 
 ---
 
 ## 1. Dirección Visual y Concepto
 
-- **Estética y tono:** *Precisión Industrial Táctil* (*Industrial Tactile Precision*). Combina la claridad inmediata libre de ruido de una caja registradora moderna con la densidad estructurada de los componentes `shadcn/ui` (`new-york` style sobre primitivas Radix UI), evitando degradados decorativos, sombras difusas excesivas o tarjetas infladas (*Propuesta base - validar en Stitch*).
-- **Modo de color:** `Adaptativo` controlado por clase `.dark` / `data-theme="dark"` compatible de serie con `shadcn/ui`:
+- **Estética y tono:** *Precisión Industrial Táctil* (*Industrial Tactile Precision*). Combina la claridad inmediata libre de ruido de una caja registradora moderna con la densidad estructurada de los tokens `shadcn/ui` (`new-york`), evitando degradados decorativos, sombras difusas excesivas o tarjetas infladas.
+- **Modo de color:** `Adaptativo` controlado por clase `.dark` (`color-scheme: light | dark` en `packages/ui/src/styles/globals.css`):
   - `Light` (Predeterminado en mostradores POS iluminados, consultorios y pisos de recepción WMS con luz cenital intensa).
   - `Dark` (Optimizado para turnos nocturnos, garitas de seguridad LPR, monitoreo continuo del Control Plane y ahorro de batería en tablets o colectores de mano).
-- **Plataforma y densidad bimodal (`data-density`):** Una misma SPA en React 19 + Vite responde a dos ergonomías físicas distintas según el módulo activo:
-  - **Modo Táctil (`data-density="touch"`, POS, Kiosco `SmartCheck`, Colector Móvil WMS y Consola de Garita):** Botones `shadcn/ui` con variante de tamaño `size="touch"` (`min-h-12` / `48x48px`, `56px` en teclado numérico, apertura de portón y cierre de venta), lectura a brazo extendido (`60–80 cm`) y operación híbrida dedo + lector de barras HID + teclas `F1–F12`.
-  - **Modo Operativo Denso (`data-density="compact"`, Consola WMS, CRM, PMS Hotelero, Condominios, Estación Clínica/Legal, Servicios Técnicos, Control Plane y Hub B2B):** Basado en `DataTable` (`@tanstack/react-table`) y `CrudForm` portados de `@open-mercato/ui` con filas de `36px`, cabeceras fijas, paneles divididos maestro-detalle y paleta rápida `Command` (`cmdk`, `Cmd/Ctrl + K`).
+- **Plataforma y densidad bimodal (`data-density`):** Una misma SPA en React 19 + Vite responde a dos ergonomías físicas distintas mediante el atributo `data-density` y la variante `@custom-variant touch`:
+  - **Modo Táctil (`data-density="touch"`, POS, Kiosco `SmartCheck`, Colector Móvil WMS y Consola de Garita):** Controles con altura mínima `min-h-12` (`48x48px`, `56px` en teclado numérico `PosVirtualKeypad`, apertura de portón y cierre de venta), lectura a brazo extendido (`60–80 cm`) y operación híbrida dedo + lector de barras HID + teclas `F1–F12`.
+  - **Modo Operativo Denso (`data-density="compact"`, Consola WMS, CRM, PMS Hotelero, Condominios, Estación Clínica/Legal, Servicios Técnicos, Control Plane y Hub B2B):** Basado en `DataTable` virtualizable (`computeVirtualWindowSlice`), `FilterBar`, `SavedViewsBar`, `SegmentedTabs` y `CommandPalette` (`Cmd/Ctrl + K`).
 
 ---
 
 ## 2. Tokens de Color
 
-Valores deterministas de alto contraste (WCAG AA/AAA) mapeados directamente a las variables semánticas de `shadcn/ui` y listos para Google Stitch:
+Valores deterministas de alto contraste (WCAG AA/AAA) definidos en `packages/ui/src/styles/globals.css` y listos para Google Stitch:
 
-| Token Semántico (`shadcn/ui` + Dominio) | Rol en POS, WMS, Verticales y Control Plane | Modo Claro (`:root`) | Modo Oscuro (`.dark`) |
+| Token Semántico | Rol en POS, WMS, Verticales y Control Plane | Modo Claro (`:root`) | Modo Oscuro (`.dark`) |
 | :--- | :--- | :--- | :--- |
-| `--background` | Lienzo base de aplicación detrás de paneles | `#F6F7F9` | `#0C0E12` |
-| `--card` / `--surface` | Tarjetas `Card`, `DataTable` WMS, *Room Rack* y grilla POS | `#FFFFFF` | `#141820` |
-| `--popover` / `--surface-elevated` | Ticket activo POS, `Dialog`/`Sheet` de arqueo y cajón `AiChat` MCP | `#FFFFFF` | `#1C222D` |
-| `--muted` | Fondos de `Input`, `TabsList`, barras de filtro y filas alternas | `#ECEEF2` | `#0F131A` |
-| `--border` / `--input` | Divisores estructurales `1px` y bordes de controles Radix | `#E2E8F0` | `#262E3D` |
-| `--foreground` | Títulos, nombres de producto/tercero y montos monetarios | `#0F172A` | `#F1F5F9` |
-| `--muted-foreground` | Etiquetas `Label`, metadatos de sucursal y cabeceras `TableHead` | `#475569` | `#94A3B8` |
-| `--primary` (`accent-primary`) | Navegación activa, anillo `--ring` de escáner y CTA WMS/CRM | `#2563EB` | `#60A5FA` |
-| `--checkout` (`accent-checkout`) | Acción primaria de cobro POS (`Cobrar / Emitir Ticket`) | `#059669` | `#34D399` |
-| `--status-success` | Nodo en línea, habitación libre, lote vigente (> 90 días) | `#059669` (`#ECFDF5`) | `#34D399` (`#062E22`) |
-| `--status-warning` | POS Offline con cola en TanStack Query, lote FEFO (< 30 días), cuota D1 > 75% | `#D97706` (`#FFFBEB`) | `#FBBF24` (`#332107`) |
-| `--destructive` / `--status-error` | Sin stock, lote vencido/cuarentena, plazo fatal vencido, descuadre de caja | `#DC2626` (`#FEF2F2`) | `#F87171` (`#381012`) |
-| `--status-federation` | Ofertas del Hub Federado B2B, nodos verificados `did:shac:*` y *Proposal Cards* IA | `#4F46E5` (`#EEF2FF`) | `#818CF8` (`#1E1B4B`) |
+| `--background` | Lienzo base de aplicación detrás de paneles | `#f6f7f9` | `#0c0e12` |
+| `--card` / `--surface` | Tarjetas `Card`, `DataTable` WMS, *Room Rack* y grilla POS | `#ffffff` | `#141820` |
+| `--popover` | Ticket activo POS, modales de arqueo y cajón `AiAssistantDrawer` | `#ffffff` | `#1c222d` |
+| `--secondary` / `--muted` | Fondos de filtros, `SegmentedTabs` y filas alternas | `#eceef2` | `#1c222d` / `#0f131a` |
+| `--border` | Divisores estructurales `1px` y bordes de contenedores | `#e2e8f0` | `#262e3d` |
+| `--input` | Borde de controles de formulario e inputs | `#cbd5e1` | `#334155` |
+| `--foreground` | Títulos, nombres de producto/tercero y montos monetarios | `#0f172a` | `#f1f5f9` |
+| `--muted-foreground` | Etiquetas `Label`, metadatos de sucursal y cabeceras de tabla | `#475569` | `#94a3b8` |
+| `--primary` (`--primary-hover`) | Navegación activa, anillo `--ring` de escáner y CTA WMS/CRM | `#2563eb` (`#1d4ed8`) | `#60a5fa` (`#3b82f6`) |
+| `--sidebar` / `--sidebar-accent` | Fondo y estado activo de `ShacSidebar` | `#ffffff` / `#f1f5f9` | `#141820` / `#1c222d` |
+| `--checkout` | Acción primaria de cobro POS (`Cobrar / Emitir Ticket`) | `#059669` | `#34d399` |
+| `--status-success` (`-bg` / `-text` / `-border`) | Nodo en línea, habitación libre, lote vigente (> 90 días) | `#059669` (`#ecfdf5` / `#065f46` / `#a7f3d0`) | `#34d399` (`#062e22` / `#a7f3d0` / `#047857`) |
+| `--status-warning` (`-bg` / `-text` / `-border`) | POS Offline con cola, lote FEFO (< 30 días), cuota D1 > 75% | `#d97706` (`#fffbeb` / `#92400e` / `#fde68a`) | `#fbbf24` (`#332107` / `#fde68a` / `#b45309`) |
+| `--destructive` / `--status-error` (`-bg` / `-text` / `-border`) | Sin stock, lote vencido/cuarentena, plazo fatal vencido, descuadre | `#dc2626` (`#fef2f2` / `#991b1b` / `#fecaca`) | `#f87171` (`#381012` / `#fecaca` / `#b91c1c`) |
+| `--status-federation` / `--status-info-*` | Hub Federado B2B, nodos `did:shac:*` y *Proposal Cards* IA | `#4f46e5` (`#eef2ff` / `#3730a3` / `#c7d2fe`) | `#818cf8` (`#1e1b4b` / `#c7d2fe` / `#4338ca`) |
+| `--status-neutral-*` | Estados neutros, borradores e historial | `#f1f5f9` / `#334155` / `#e2e8f0` | `#1c222d` / `#cbd5e1` / `#262e3d` |
+
+> **Regla de contraste:** En texto pequeño (`text-xs` / `StatusBadge`) nunca uses `--status-warning` (`#d97706`) directo sobre blanco; usa siempre el par `--status-warning-text` (`#92400e`) sobre `--status-warning-bg` (`#fffbeb`).
 
 ---
 
 ## 3. Tipografía y Escala
 
-- **Fuente UI principal:** `'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif`.
-- **Fuente datos / SKUs / moneda / lotes / expedientes:** `'JetBrains Mono', ui-monospace, SFMono-Regular, monospace` aplicando obligatoriamente `tabular-nums` (`font-variant-numeric: tabular-nums`) en precios (`basePriceMinor`), tasas cambiarias, cantidades de *bins*, conteos regresivos FEFO, números de serie, placas vehiculares y relojes de turno.
-- **Escala tipográfica estricta:**
-  - `12px / 16px` (`text-xs`): `Badge` de estado, atajos `F1–F12`, códigos `ZONA-PASILLO-BIN` y fechas de lote.
-  - `14px / 20px` (`text-sm`): Cuerpo estándar en `DataTable`, `CrudForm`, expedientes clínicos/legales y órdenes técnicas.
+- **Fuente UI principal:** `"Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif`.
+- **Fuente datos / SKUs / moneda / lotes / expedientes:** `"JetBrains Mono", ui-monospace, SFMono-Regular, monospace` aplicando obligatoriamente `tabular-nums` (`font-variant-numeric: tabular-nums`) en precios (`basePriceMinor`), tasas cambiarias, cantidades de *bins*, conteos regresivos FEFO, números de serie, placas vehiculares y relojes de turno.
+- **Carga Offline-First:** Dado que el POS y el colector WMS operan sin conexión (`offlineFirst`), las fuentes deben servirse localmente (empaquetadas en `apps/web-spa` vía `@fontsource` o `public/fonts`) con fallback limpio a `system-ui` / `ui-monospace`, sin bloquear el primer render en CDNs externos.
+- **Escala tipográfica y utilidades:**
+  - `11px / 16px` (`@utility text-overline`, `letter-spacing: 0.04em`): Etiquetas de sección en `SectionHeader` y `ShacSidebar`.
+  - `12px / 16px` (`text-xs`): `StatusBadge`, atajos `F1–F12`, códigos `ZONA-PASILLO-BIN` y fechas de lote.
+  - `14px / 20px` (`text-sm`): Cuerpo estándar en `DataTable`, formularios, expedientes clínicos/legales y órdenes técnicas.
   - `16px / 24px` (`text-base`): Cuerpo táctil en tarjetas POS y líneas del carrito de mostrador.
-  - `20px / 28px` (`text-xl`): Títulos de vista activa, `DialogTitle` de pago y KPIs secundarios.
+  - `20px / 28px` (`text-xl`): Títulos de vista activa, encabezados de pago y KPIs secundarios.
   - `28px / 34px` (`text-2xl`, semibold): Subtotales, cambio a entregar en caja y contadores de recepción ASN.
   - `36px / 40px` (`text-4xl`, bold monoespaciado): **Gran Total a Cobrar** en el panel derecho del POS y precio principal en Kiosco `SmartCheck`.
 
 ---
 
-## 4. Geometría, Layout y Espaciado
+## 4. Geometría, Layout, Elevación e Impresión
 
 - **Unidad base de espaciado:** Múltiplos estrictos de `4px` (`4px`, `8px`, `12px`, `16px`, `24px`).
-- **Radio de bordes (`--radius: 0.5rem`):** `6px` (`rounded-sm`) en insignias; `8px` (`rounded-md`) en controles densos; `12px` (`rounded-xl`) en tarjetas táctiles y `Card`; `16px` (`rounded-2xl`) en `Dialog` y `Sheet`.
+- **Radio de bordes (`--radius: 0.5rem`):**
+  - `--radius-sm` (`6px`): insignias y badges.
+  - `--radius-md` (`8px`): inputs, botones densos y filas interactivas.
+  - `--radius-lg` (`12px`): tarjetas `KpiCard` y paneles.
+  - `--radius-xl` (`16px`): modales (`PosTenderModal`, `ThermalReceiptModal`) y drawers.
+- **Escala de elevación (`--shadow-*`):** `--shadow-xs` (controles), `--shadow-sm` (tarjetas en reposo), `--shadow-md` (popovers/dropdowns) y `--shadow-lg` (modales y `CommandPalette`), con opacidad calibrada por tema (`rgb(15 23 42 / ...)` en claro y `rgb(0 0 0 / ...)` en oscuro).
+- **Reglas de impresión (`@media print`):** Oculta automáticamente `[data-slot="app-shell-sidebar"]`, `[data-slot="app-shell-header"]` y `.no-print`, y fuerza fondo `#ffffff` y altura automática en `[data-slot="app-shell-main"]` para tickets térmicos y reportes.
 - **Breakpoints responsivos y superficies objetivo:**
   - `360px – 639px` (Colector portátil Android WMS / App móvil EVV y e-POD): Una sola columna vertical centrada en tarea única (*Scan -> Confirm -> Next*).
-  - `640px – 1023px` (Tablet vertical / Kiosco `SmartCheck`): Carrito POS en `Drawer` inferior o visor de precios autoatendido con autocierre en 10s.
-  - `1024px – 1279px` (Terminal táctil POS `1024x768` / Tablet de Garita LPR): División fija **62% Catálogo + Buscador FTS5** a la izquierda y **38% Ticket Activo + Cobro** a la derecha con `ScrollArea` independiente.
-  - `1280px+` (Escritorio WMS, PMS, Clínica, Bufete, Control Plane y Hub B2B): `Sidebar` de `shadcn/ui` colapsable (`240px` / `64px`), cabecera contextual (`56px`) y `Sheet` de inspección (`420px`).
+  - `640px – 1023px` (Tablet vertical / Kiosco `SmartCheck`): Carrito POS en panel inferior o visor de precios autoatendido con autocierre en 10s.
+  - `1024px – 1279px` (Terminal táctil POS `1024x768` / Tablet de Garita LPR): División fija **62% Catálogo + Buscador FTS5** a la izquierda y **38% Ticket Activo + Cobro** a la derecha con scroll independiente (`no-scrollbar` opcional).
+  - `1280px+` (Escritorio WMS, PMS, Clínica, Bufete, Control Plane y Hub B2B): `ShacSidebar` colapsable, cabecera contextual (`ShacAppShell`) y panel lateral de inspección.
 
 ---
 
-## 5. Integración en React 19, Vite, Tailwind CSS v4 y `shadcn/ui`
+## 5. Integración en `@shac/ui` (`packages/ui`) y `apps/web-spa`
 
-Todos los tokens viven en `packages/ui/src/styles/globals.css` usando `@theme inline` y `tw-animate-css`:
+La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada como `@shac/ui/globals.css`). Todo componente nuevo debe respetar:
+1. Tokens definidos en `:root`, `.dark` y `@theme inline` de `packages/ui/src/styles/globals.css` (incluyendo `--status-*-bg/text/border/icon`, `--sidebar*`, `--shadow-*` y `--radius-*`).
+2. `@source "../components";` para que Tailwind v4 escanee las clases de `@shac/ui`.
+3. React 19 nativo (`ref` como prop estándar, **sin** `React.forwardRef`) y atributos `data-slot="..."` para hooks de estilo e impresión.
 
-```css
-/* packages/ui/src/styles/globals.css */
-@import "tailwindcss";
-@import "tw-animate-css";
+### Inventario Real de Primitivas en `@shac/ui` y `apps/web-spa`
 
-@custom-variant dark (&:is(.dark *));
-@custom-variant touch (&:where([data-density="touch"], [data-density="touch"] *));
-
-:root {
-  --radius: 0.5rem;
-  --background: #f6f7f9;
-  --foreground: #0f172a;
-  --card: #ffffff;
-  --card-foreground: #0f172a;
-  --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --muted: #eceef2;
-  --muted-foreground: #475569;
-  --destructive: #dc2626;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #2563eb;
-  --checkout: #059669;
-  --checkout-foreground: #ffffff;
-  --status-success: #059669;
-  --status-warning: #d97706;
-  --status-error: #dc2626;
-  --status-federation: #4f46e5;
-}
-
-.dark {
-  --background: #0c0e12;
-  --foreground: #f1f5f9;
-  --card: #141820;
-  --card-foreground: #f1f5f9;
-  --popover: #1c222d;
-  --popover-foreground: #f1f5f9;
-  --primary: #60a5fa;
-  --primary-foreground: #0c0e12;
-  --muted: #0f131a;
-  --muted-foreground: #94a3b8;
-  --destructive: #f87171;
-  --border: #262e3d;
-  --input: #262e3d;
-  --ring: #60a5fa;
-  --checkout: #34d399;
-  --checkout-foreground: #062e22;
-  --status-success: #34d399;
-  --status-warning: #fbbf24;
-  --status-error: #f87171;
-  --status-federation: #818cf8;
-}
-
-@theme inline {
-  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-checkout: var(--checkout);
-  --color-checkout-foreground: var(--checkout-foreground);
-  --color-ok: var(--status-success);
-  --color-warn: var(--status-warning);
-  --color-danger: var(--status-error);
-  --color-fed: var(--status-federation);
-}
-```
-
-### Mapa de Reutilización Directa desde `../base/open-mercato/packages/ui` (MIT)
-
-| Componente en `@open-mercato/ui` | Destino en `@shac/ui` | Adaptación Quirúrgica Requerida |
+| Concepto de Diseño | Implementación Real en el Repo | Ubicación |
 | :--- | :--- | :--- |
-| `AppShell.tsx` + selector de `orgId` | `ShacAppShell.tsx` | Cambiar `next/link` y `usePathname()` por `<Link>` y `useLocation()` de TanStack Router + App Store de módulos activos según `TenantMarketProfile` |
-| `DataTable` + barras de filtro | `ShacDataTable.tsx` | Mantener `@tanstack/react-table`, agregar variante compacta `36px`, perspectivas por rol y soporte `offline-cached` desde TanStack Query |
-| `CrudForm` (`hiddenGroupIds`) + `FieldDefinitionsEditor.tsx` | `ShacCrudForm.tsx` + `CustomFieldsEditor.tsx` | Conservar validación Zod y edición visual de `cf_*` (`v_cf_*`), conectando el submit al cliente tipado Hono RPC (`hc<AppType>`) |
-| `AiChat` + `remarkBlockAiImages` | `ShacCopilotSheet.tsx` | Conservar política anti-exfiltración de imágenes Markdown y tarjetas de aprobación *Proposal Cards* apuntando a `/mcp` stateless |
+| Shell de aplicación y barra lateral | `ShacAppShell` (auto-colapso a rail `64px` en `data-density="touch"`), `ShacSidebar`, `SyncStatusPill` | `packages/ui/src/components/ShacAppShell.tsx`, `ShacSidebar.tsx` |
+| Portal externo (clientes/residentes) | `ExternalPortalShell` | `packages/ui/src/components/ExternalPortalShell.tsx` |
+| Acceso bimodal + PIN de sucursal | `AuthBranchGate` | `packages/ui/src/components/AuthBranchGate.tsx` |
+| Tablas densas, filtros y vistas | `DataTable` (`computeVirtualWindowSlice`), `FilterBar`, `SavedViewsBar` | `packages/ui/src/components/DataTable.tsx`, `FilterBar.tsx`, `SavedViewsBar.tsx` |
+| Navegación rápida y pestañas | `CommandPalette` (`Cmd/Ctrl + K`), `SegmentedTabs`, `SectionHeader`, `PageHeader` | `packages/ui/src/components/CommandPalette.tsx`, `SegmentedTabs.tsx`, `SectionHeader.tsx` |
+| KPIs, gráficas y estados | `KpiCard`, `StatusBadge`, `TimeSeriesChart`, `EmptyState`, `ViewErrorBoundary` | `packages/ui/src/components/KpiCard.tsx`, `StatusBadge.tsx`, `TimeSeriesChart.tsx` |
+| Hardware POS / Impresión | `PosVirtualKeypad`, `BarcodeSvg` (`encodeCode128Bars`), `ThermalReceiptModal` (`encodeEscPosReceipt`) | `packages/ui/src/components/PosVirtualKeypad.tsx`, `BarcodeSvg.tsx`, `ThermalReceiptModal.tsx` |
+| Copiloto IA | `AiCopilotBanner` + `AiAssistantDrawer` | `packages/ui/src/components/AiCopilotBanner.tsx`, `apps/web-spa/src/views/AiAssistantDrawer.tsx` |
+| Campos dinámicos `cf_*` | `CustomFieldsSection` + `CustomFieldsView` | `apps/web-spa/src/views/CustomFieldsSection.tsx`, `CustomFieldsView.tsx` |
+| Auditoría criptográfica | `AuditLogsView` (verificador Hash-Chain `SHA-256` multi-stream vía `/api/audit-chain/verify`) | `apps/web-spa/src/views/AuditLogsView.tsx` |
+
+*(Nota: Al portar pantallas adicionales desde `../base/open-mercato/packages/ui` (MIT), seguir el protocolo de `AGENTS.md` §7.1: sustituir `next/link` por `@tanstack/react-router`, eliminar `forwardRef` y conectar al cliente `hc<AppType>` + TanStack Query).*
 
 ---
 
 ## 6. Reglas de Componentes, Resiliencia Offline y Vocabulario Camaleón
 
-- **Persistencia Offline-First con TanStack Query + IndexedDB (`SyncStatusPill`):** El `QueryClient` usa `networkMode: 'offlineFirst'`, `persistQueryClient` sobre IndexedDB y `setMutationDefaults(['pos.checkout'], ...)`. La píldora superior derecha muestra: `En línea · Tiempo real` (verde), `Offline · X mutaciones en cola` (ámbar; listas para `resumePausedMutations()`), `Sincronizando...` y `Revisión pendiente` (rojo), con avisos efímeros en `sonner`.
-- **Disciplina Barcode & Keyboard First en POS y Kiosco:** `useBarcodeScanner()` captura ráfagas HID en `< 30 ms` terminadas en `Enter` (incluyendo decodificación GS1-128) y despacha directo al carrito React. Botones primarios muestran `F2 Buscar`, `F4 Cant.`, `F8 Cliente/RIF`, `F9 Descuento`, `F12 Cobrar`.
-- **Semáforo Visual FEFO en Almacén y Farmacia (`LotBadge`):** Ordenamiento automático *First-Expired, First-Out* con insignias `FEFO #1 · Vence 18d` (ámbar), `Vigente` (verde) y `BLOQUEADO · Vencido / Cuarentena` (rojo inseleccionable).
-- **Adaptación Semántica por Perfil de Mercado (`useMarketVocabulary()` + `cf_*`):** Ningún componente `.tsx` escribe sustantivos fijos; consume `useMarketVocabulary()` (`Cliente` vs. `Paciente` vs. `Huésped` vs. `Residente` vs. `Representado`) y monta `<CustomFieldsSection />` dinámicamente.
-- **Matriz obligatoria de estados:** Todo componente React 19 (`data-slot` sin `forwardRef`) contempla `default`, `hover`, `focus` (`focus-visible:ring-2`), `loading` (`Skeleton`), `offline-cached`, `empty` y `error`.
+- **Persistencia Offline-First con TanStack Query + IndexedDB (`SyncStatusPill`):** El `QueryClient` (`apps/web-spa/src/lib/queryClient.ts`) usa `networkMode: 'offlineFirst'`, persistencia sobre `idb-keyval` y cola offline (`apps/web-spa/src/lib/offlineQueue.ts`). `SyncStatusPill` muestra: `En línea · Tiempo real` (verde), `Offline · X mutaciones en cola` (ámbar), `Sincronizando...` y `Revisión pendiente` (rojo).
+- **Ergonomía Táctil Bimodal (`ShacAppShell`):** Cuando `data-density="touch"` está activo (`/pos`, `/kiosk/price-check`, `/physical`), `ShacAppShell` colapsa automáticamente `ShacSidebar` al rail de iconos de `64px` (`lg:w-16`), maximizando el lienzo útil `62% / 38%` en terminales `1024×768`.
+- **Disciplina Barcode & Keyboard First y Flujo `GeorginaPOS` en 2 Pasos:** `useGlobalBarcodeHid()` (`apps/web-spa/src/lib/usePosScanner.ts`) captura ráfagas HID terminadas en `Enter` (incluyendo GS1-128) y despacha directo al carrito o abre `PosQuickProductModal` si el código no existe. Atajos reales de `PosView.tsx`: `F2 Buscar`, `F8 Espera`, `F9 Descuento` (10% al último ítem) y `F10 Cobrar`. El cobro sigue una máquina de estados de 2 pasos (`1. Registrar Pago` en `PosTenderModal` con checklist multi-método + botón `Restante` en enteros/`BigInt` + acción directa `Cobro Express` -> `2. Imprimir Recibo` en `PosConfirmReceiptModal` con búsqueda/alta `Cédula/RIF`, `Contribuyente Anónimo`, desglose SENIAT `16%/8%/0%` y reimpresión `Último Recibo`), revirtiendo automáticamente `paymentProcessed = false` si se edita el carrito antes de imprimir.
+- **Verificador Multi-Stream `SHA-256` en `AuditLogsView`:** `AuditLogsView.tsx` permite seleccionar entre los 5 streams criptográficos (`finance:trust`, `finance:journal`, `clinical:soap`, `legal:docket`, `physical:tamper`) y ejecutar verificación de integridad vía `POST /api/audit-chain/verify`.
+- **Semáforo Visual FEFO en Almacén y Farmacia:** Ordenamiento automático *First-Expired, First-Out* con `StatusBadge` en tonos `warning` (`FEFO #1 · Vence 18d`), `success` (`Vigente`) y `error` (`BLOQUEADO · Vencido / Cuarentena`, inseleccionable).
+- **Adaptación Semántica por Perfil de Mercado (`useMarketVocabulary()` + `cf_*`):** Ningún componente `.tsx` escribe sustantivos fijos; consume `useMarketVocabulary()` (`apps/web-spa/src/lib/marketProfile.tsx`) (`Cliente` vs. `Paciente` vs. `Huésped` vs. `Residente` vs. `Representado`) y monta `<CustomFieldsSection />` dinámicamente.
+- **Matriz obligatoria de estados:** Todo componente React 19 (`data-slot` sin `forwardRef`) contempla `default`, `hover`, `focus` (`focus-visible:ring-2`), `loading`, `offline-cached`, `empty` y `error`.
 
 ---
 
 ## 7. Inventario Maestro de Pantallas para Google Stitch (All-in-One)
 
-- **Acceso Rápido Bimodal y PIN Delegado (`Auth, Floor PIN & Delegation Gate` — Fase 1):** Login corporativo + selector jerárquico de sucursal/sede a la izquierda, y teclado táctil de `56px` a la derecha para cambio rápido de cajero (4 dígitos) o PIN de delegación supervisada (6 dígitos).
-- **Catálogo Maestro, Habladores y Diseñador `cf_*` (`Catalog, Labels & Custom Fields Studio` — Fase 2):** `DataTable` densa con búsqueda `FTS5`, precios de 5 capas, carrito de impresión de habladores multimoneda (`USD` + moneda local) y `Sheet` de atributos `cf_*`.
-- **Terminal POS Táctil Multimoneda + Cobro Mixto (`Tactile Multi-Currency POS` — Fase 3):** División 62%/38% sin scroll global, barra de tasas BCV/oficiales en vivo, píldora `Offline` y `Dialog` de cobro mixto con botón de 1 clic **"Restante"** por divisa y validación Cuenta=Moneda.
-- **Cierre y Arqueo Ciego de Caja (`POS Blind Cash Count` — Fase 3):** Conteo físico por divisa frente a saldos esperados, resaltado de sobrante/faltante y emisión térmica/texto.
-- **Consola WMS, Recepción GS1 ASN y Flota `e-POD` (`WMS & Fleet Console` — Fase 3):** Existencias por `Zona -> Pasillo -> Bin` con semáforo FEFO, *wave picking*, costos en destino y vista móvil `360px` de chofer con firma SVG + foto `e-POD`.
-- **Torre de Control de Flota + App Store de Módulos (`Control Plane & Market App Store` — Fase 4):** Panel `.dark` de despliegues, cuotas D1, anillos `canary`/`stable` y conmutador instantáneo en `CONFIG_KV` de los 9 mercados.
-- **Hub Federado B2B y Consola MCP (`B2B Mesh & Buffer 24h` — Fase 5):** Comparador mayorista por `GTIN`, monitor del buffer de consolidación de 24h y emisión `B2B_PO_SUBMITTED -> ASN`.
-- **Matriz Visual de Espacios, Folios y Contratos (`Live Space Rack & Lease Desk` — Fase 6):** Cuadrícula por piso/estado para habitaciones de hotel, unidades en renta o consultorios, con modal de *Quick Check-In*, Folio abierto, *Housekeeping* y calculadora **Split Rent**.
-- **Estación Unificada de Casos, Historia Clínica IA y Cuentas Trust/IOLTA (`Case, EHR & RMA Workstation` — Fase 7):** Cabecera con banner de co-presencia en vivo, panel de notas `SOAP` / expedientes `dockets` / SLA de taller, Escriba Ambiental IA y libro separado de fondos en custodia `Trust/IOLTA`.
-- **Consola Táctil de Garita LPR y Accesos IoT (`Tactile Gatehouse & Smart Locks Deck` — Fase 8):** Cuadrícula 2x2 de cámaras/portones, botonera táctil de `56px` (`Pulso 5s`, `Lockdown`), lectura LPR `< 15 ms` y emisión de pases QR/PIN por WhatsApp.
+| # | Pantalla Stitch | Vista Real en `apps/web-spa/src/views/` | Densidad |
+| :--- | :--- | :--- | :--- |
+| 1 | `Auth, Floor PIN & Delegation Gate` | `AuthPage.tsx` (`AuthBranchGate`) | Bimodal (`touch` PIN `56px` + `compact`) |
+| 2 | `Catalog, Labels & Custom Fields Studio` | `CatalogView.tsx`, `CatalogStructureView.tsx`, `CustomFieldsView.tsx` | `compact` |
+| 3 | `Tactile Multi-Currency POS` | `PosView.tsx`, `PosReceiptPanel.tsx`, `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`, `PosHoldOrdersModal.tsx`, `PosProModals.tsx` | `touch` (62% / 38%, rail `64px`) |
+| 4 | `POS Blind Cash Count` | `PosCashClosingModal.tsx`, `PosReceiptPanel.tsx` | `touch` |
+| 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` + móvil `360px` |
+| 6 | `Control Plane & Market App Store` | `AppStoreView.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` por defecto) |
+| 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `QuotesView.tsx`, `SalesOrdersView.tsx` | `compact` |
+| 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` |
+| 9 | `Case, EHR & RMA Workstation` | `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `LegalPracticeView.tsx`, `ClaimsAndServicesView.tsx` | `compact` |
+| 10 | `Tactile Gatehouse & Smart Locks Deck` | `HeliosSecurityView.tsx`, `HeliosPassAndLprModal.tsx`, `SmartCheckKioskView.tsx` | `touch` (`56px`) |
+
+---
+
+## 8. Protocolo de Conexión con Google Stitch (MCP + Stitch Skills)
+
+- **Proyecto Stitch:** `projects/14247334433776735639` (*SuperHyperArchiCRM Design System*)
+- **Design System Activo:** `assets/33a30b5d7f824eb1a132f26685646a8f` (*Industrial Tactile Precision*)
+- **Regla Operativa y Guardrail Tailwind:** [`.agents/rules/stitch-ui-ux.md`](.agents/rules/stitch-ui-ux.md) (exige usar utilidades estándar de Tailwind + hex exactos de `DESIGN.md` en prompts de Stitch para evitar fallos del wrapper `web_dashboard` en `<script id="tailwind-config">`).
+- **Pantallas POS Aprobadas en Stitch (`1024×768`):**
+  - `3A` (*Recibo Limpio + IVA SENIAT 16%/8%/0% + Botonera 2 Pasos*): `projects/14247334433776735639/screens/471a4a3ee3d143f9984ef35556c5a384`
+  - `3B` (*Modal Paso 1: Pago Multi-Método + Restante + VirtualKeypad*): `projects/14247334433776735639/screens/713e6ae1012e41f2854b9ef402d1ddfe`
+  - `3C` (*Modal Paso 2: Confirmar Recibo + Cliente Cédula/RIF*): `projects/14247334433776735639/screens/94495e6aa3c74b8db088dfd7629d94b6`
+  - `3D` (*Modales Operativos: Cantidad VirtualKeypad + Producto No Existente + Caja Cerrada*): `projects/14247334433776735639/screens/defe8794e55b4e95987b45ecf77fbd92`
+
+Para mantener sincronizado el diseño visual en **Google Stitch** con el código de `@shac/ui` y `apps/web-spa`:
+
+1. **Fuente Única de Verdad (`DESIGN.md`):** Stitch lee este archivo como *Design System Specification* (colores hexadecimales exactos, escala tipográfica, radios, sombras y densidad bimodal `touch` vs `compact`).
+2. **Instalación de Stitch Skills / MCP y Guardrail de Prompt:**
+   - Instalar las skills oficiales de Stitch (`google-labs-code/stitch-skills`) o conectar el servidor MCP de Stitch en el cliente IDE/CLI (`get_screen`, `generate_screen_from_text`, `edit_screens`, `list_projects`).
+   - **Guardrail de utilidades Tailwind (`.agents/rules/stitch-ui-ux.md`):** En los prompts hacia Stitch usar únicamente clases utilitarias estándar de Tailwind (`p-3`, `gap-2.5`, `rounded-xl`, `font-mono tabular-nums`) con valores hexadecimales explícitos (`bg-[#f6f7f9]`, `bg-white`, `bg-[#2563eb]`, `bg-[#059669]`) y nunca alias custom (`p-space-md`, `bg-surface-light`).
+3. **Flujo bidireccional Pantalla ↔ Código (1 vista a la vez, según `AGENTS.md` §7.1.4):**
+   - **Diseño en Stitch:** Generar o iterar una pantalla del inventario (Sección 7) inyectando las secciones 1–4 de `DESIGN.md` como prompt de sistema visual.
+   - **Extracción a React 19 (`apps/web-spa`):** Mapear la estructura visual entregada por Stitch únicamente hacia los componentes existentes de `@shac/ui` (`ShacAppShell`, `DataTable`, `FilterBar`, `KpiCard`, `StatusBadge`, `PosVirtualKeypad`, etc.) usando tokens de `@theme inline` (`bg-card`, `text-foreground`, `bg-checkout`, `touch:min-h-12`) y nunca colores hexadecimales sueltos.
+   - **Validación:** Verificar en navegador real las dos densidades (`data-density="touch"` y `data-density="compact"`) y ambos temas (`light` y `.dark`).

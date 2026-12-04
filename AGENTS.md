@@ -1,6 +1,6 @@
 # AGENTS.md — Manual Operativo para Agentes de Código (SuperHyperArchiCRM)
 
-**Documentos Compañeros Obligatorios:** `SPEC.md` (v2.2.0), `DATA_MODEL.md` (v2.2.0) y `DESIGN.md` (v2.2.0)  
+**Documentos Compañeros Obligatorios:** `SPEC.md` (v2.3.0), `DATA_MODEL.md` (v2.3.0) y `DESIGN.md` (v2.3.0)
 **Metodología:** Spec-Driven Development (SDD) + Organic, Outcome & Receipt-Driven Development (ODD / RDD)  
 **Entornos Soportados:** Google Antigravity, Claude Code, Gemini CLI, Codex, Neovim / Terminal Multi-Instancia (Windows, macOS, Linux)
 
@@ -10,11 +10,15 @@
 
 Ningún agente debe depender de la memoria conversacional de una sesión previa. Toda la memoria del proyecto vive versionada en Git (y espejada en Google Drive) bajo esta jerarquía estricta:
 
-1. **`SPEC.md`, `DATA_MODEL.md` y `DESIGN.md` (Raíz):** Definen la arquitectura invariante del **Motor Único All-in-One** (`< 1024 KiB gzip`, con App Store instantáneo en `CONFIG_KV`), las **116 tablas canónicas** (`108` en D1 + `8` en `BranchInventoryDO`), el modelo de almacenamiento en **5 Capas Físicas**, el sistema visual en **React 19 + Vite + TanStack Router/Query + Tailwind v4 + `shadcn/ui`**, el Control Plane de flota y el Hub Federado B2B/B2C. Si una instrucción contradice una invariante de estos documentos, detente y pide confirmación explícita antes de escribir código.
-2. **`docs/superpowers/specs/` y `docs/superpowers/plans/`:** Especificaciones detalladas (incluyendo `2026-11-16-multi-market-storage-architecture.md`) e hitos activos con checkboxes `- [ ]` / `- [x]`, sincronizados vía Git entre estaciones de trabajo.
-3. **`docs/superpowers/DECISIONS.md`:** Registro cronológico conciso (ADR) de decisiones arquitectónicas y hallazgos críticos.
-4. **Cero Rutas Absolutas de Sistema Operativo y Cero Symlinks:** Queda estrictamente prohibido escribir rutas dependientes del SO (unidades locales o directorios de usuario) en documentación, planes, configuraciones o código versionado. Usa siempre rutas relativas a la raíz del repositorio.
-5. **Identidad Git y Regla de Remotos (`origin` vs. `upstream`):**
+1. **`SPEC.md`, `DATA_MODEL.md` y `DESIGN.md` (Raíz, v2.3.0):** Definen la arquitectura invariante del **Motor Único All-in-One** (`< 1024 KiB gzip`, con App Store instantáneo en `CONFIG_KV`), las **120 tablas canónicas de nodo** (`112` en D1 —`108` de dominio + `4` de hardening/escala en `0007`/`0008`— más `8` en `BranchInventoryDO`, junto a `5` en Control Plane y `6` en Federation Hub), el modelo de almacenamiento en **5 Capas Físicas**, el sistema visual en **React 19 + Vite + TanStack Router/Query + Tailwind v4 + `shadcn/ui`**, el Control Plane de flota y el Hub Federado B2B/B2C. Si una instrucción contradice una invariante de estos documentos, detente y pide confirmación explícita antes de escribir código.
+2. **`.agents/rules/` (Ratchets y Guardrails Automáticos):**
+   - [`.agents/rules/ts-architecture-ratchets.md`](./.agents/rules/ts-architecture-ratchets.md): techo estricto de `320` líneas post-format, aislamiento único vía `packages/db-d1/src/scope.ts`, aritmética monetaria `BigInt` sin IEEE-754, prohibición de nuevos archivos `phaseN-*`, techo de `<= 90` parámetros D1 y paginación keyset $O(1)$.
+   - [`.agents/rules/d1-and-do-migrations.md`](./.agents/rules/d1-and-do-migrations.md): inmutabilidad de migraciones congeladas (`0001`–`0008` en D1, `0001` en Control Plane y `0001`–`0002` en Federation Hub); toda evolución aditiva futura entra exclusivamente como `0009_*.sql`+.
+   - [`.agents/rules/stitch-ui-ux.md`](./.agents/rules/stitch-ui-ux.md): proyecto Stitch (`projects/14247334433776735639`), Design System (`assets/33a30b5d7f824eb1a132f26685646a8f`), guardrail de utilidades Tailwind estándar en prompts Stitch y tokens semánticos React 19 + densidad bimodal (`data-density="touch" | "compact"`).
+3. **`docs/superpowers/specs/` y `docs/superpowers/plans/`:** Especificaciones detalladas (incluyendo `2026-11-16-multi-market-storage-architecture.md` y `2026-11-18-georginapos-ux-evolution-spec.md`) e hitos activos con checkboxes `- [ ]` / `- [x]`, sincronizados vía Git entre estaciones de trabajo.
+4. **`docs/superpowers/DECISIONS.md`:** Registro cronológico conciso (ADR) de decisiones arquitectónicas y hallazgos críticos (`ADR-001`–`ADR-016` y `ADR-101`–`ADR-106`).
+5. **Cero Rutas Absolutas de Sistema Operativo y Cero Symlinks:** Queda estrictamente prohibido escribir rutas dependientes del SO (unidades locales o directorios de usuario) en documentación, planes, configuraciones o código versionado. Usa siempre rutas relativas a la raíz del repositorio.
+6. **Identidad Git y Regla de Remotos (`origin` vs. `upstream`):**
    - Verifica antes de cada commit que `git config user.name` sea `"David Castillo"` y `git config user.email` sea `"vikruzdavid@gmail.com"`, creando commits pequeños y atómicos (`feat(kernel): ...`, `fix(actor-branch): ...`, `docs(specs): ...`).
    - `origin` (`https://github.com/davidcastilloc/SuperHyperArchiCRM.git`, rama `main`) aloja exclusivamente el monorepo 100% Cloudflare (`@shac/*`). Nunca hagas `git push` sin instrucción explícita del usuario.
    - `upstream` ([open-mercato/open-mercato](https://github.com/open-mercato/open-mercato)) y los repositorios hermanos de cosecha actúan estrictamente como **referencia de dominio y primitivas UI MIT de solo lectura**; queda prohibido ejecutar `git merge upstream/main` sobre el Micro-Core.
@@ -39,7 +43,7 @@ Para mantener precisión máxima y cero regresiones silenciosas, cada turno o su
 | :--- | :--- | :--- |
 | **Volumen por iteración** | **50 a 200 líneas** netas agregadas/modificadas | Dividir el trabajo en sub-pasos secuenciales verificados individualmente en terminal |
 | **Alcance de archivos por paso** | Máximo **3 archivos de implementación** + sus archivos `.test.ts` | Completar y verificar el primer corte vertical antes de abrir el siguiente paquete |
-| **Tamaño máximo por archivo fuente** | **300 líneas** por archivo `.ts` o `.tsx` | Al llegar a `260` líneas, realizar primero un commit estructural puro (*Tidy First*) extrayendo submódulos cohesivos sin cambiar comportamiento |
+| **Tamaño máximo por archivo fuente** | **320 líneas** post-format por archivo `.ts` o `.tsx` (gatillo blando en `260` líneas) | Al llegar a `260` líneas, realizar primero un commit estructural puro (*Tidy First*) extrayendo submódulos cohesivos sin cambiar comportamiento; nunca superar `320` líneas post-format (`.agents/rules/ts-architecture-ratchets.md`) |
 | **Ejecución multi-agente en paralelo** | **1 `git worktree` aislado por agente** | Crear árbol independiente (`git worktree add ../wt-<tarea> -b feat/<tarea>`) para evitar colisiones de compilación o pisado de archivos |
 
 ### Asignación Eficiente de Modelos (*Model Tiering*)
@@ -64,6 +68,13 @@ La siguiente tabla tiene carácter de **bloqueo automático** en revisión de c�
 | Condicionales `if (tenantId === 'x')`, ramas Git por cliente o tablas duplicadas por vertical | `TenantMarketProfile` en `CONFIG_KV` + Tronco y Satélites de `DATA_MODEL.md` + `v_cf_*` en D1 | Garantiza un único motor All-in-One donde cualquier mercado se enciende en `0 ms` sin migrar ni recompilar |
 | Números en punto flotante (`number` decimal) para dinero o tasas | Enteros en unidades menores (`basePriceMinor`), puntos básicos (`taxRateBps`) y micro-tasas (`exchangeRateMicros`) | Elimina errores de redondeo IEEE-754 en cobros mixtos multimoneda, arqueos ciegos, lotes y cuentas Trust/IOLTA |
 | Mezclar monedas en una misma cuenta de caja/banco | Validación estricta `account.currency === payment.currency` en cada asiento | Impide descuadres contables en economías bimonetarias/trimonetarias (`BS` / `USD` / `EUR`) |
+| Consultas D1 con `IN (...)` o `INSERT` sin límite de parámetros (`> 90` `?`) | Particionamiento en lotes `<= 90` parámetros con `chunkRowsForD1Insert` / `chunkIdsForD1InClause` (`SAFE_D1_PARAMETER_CEILING = 90`) | Evita errores de límite de variables ligadas en SQLite/Cloudflare D1 en cargas masivas y pickings WMS |
+| Paginación con `OFFSET` en listados de alto volumen | Paginación keyset $O(1)$ con `encodeKeysetCursor` / `buildCursorPage` (`packages/kernel/src/cursor-pagination.ts`) | Evita escaneos lineales degradados en tablas transaccionales y de auditoría |
+| `Math.round(v * 100)` / flotantes en dinero o `scope-helpers.ts` por módulo | Primitivas `BigInt` Half-Even (`MoneySnapshot`, `roundHalfEvenBigInt`, `allocateByRatios`, `assertZeroSumBalanced` en `packages/kernel/src/money.ts`) + aislamiento único `ScopedD1Database` / `assertTenantScope` / `assertOrgScope` / `assertBranchScope` en `packages/db-d1/src/scope.ts` | Garantiza suma cero exacta sin deriva IEEE-754 y elimina lógica de tenant dispersa en `packages/modules/*/src/lib/scope-helpers.ts` |
+| Nuevos archivos cronológicos `phaseN-*` | Nombres por dominio o capacidad (`phase7-registry.ts` y `phase8-registry.ts` se mantienen únicamente como shims delgados de `<= 25` líneas) | Evita acoplar la arquitectura a hitos históricos y mantiene limpio el árbol de módulos |
+| Editar migraciones congeladas (`0001`–`0008`) o usar `DROP` destructivo | Migraciones `0001_phase1_iam_core.sql` .. `0008_hash_chain_audit_and_cf_indexes.sql` inmutables; nuevas evoluciones aditivas exclusivamente como `0009_*.sql`+ | Preserva paridad con producción, D1 Time Travel y despliegues sin caída |
+| Polling agresivo sobre eventos de sede o flujos críticos sin cadena de auditoría | WebSocket hibernado en `BranchInventoryDO` (`/api/branch/:branchId/realtime/ws` con tags y `sinceSeq`) + ledger SHA-256 `immutable_audit_chain_ledger` | Sincroniza cajas/recepción en `< 15 ms` sin costo en reposo y garantiza evidencia anti-manipulación |
+| Ignorar el gate visual Stitch o hacer cambios UI sin QA en vivo | Seguir `.agents/rules/stitch-ui-ux.md` + `impeccable detect` + verificación en vivo (`wrangler dev --local` + Chrome CDP `1024×768`) | Previene regresiones visuales, desbordamientos en pantalla táctil y roturas de integración real |
 
 ---
 
@@ -111,6 +122,7 @@ pnpm --filter @shac/node-worker exec wrangler deploy --dry-run --outdir .wrangle
 # - Motor Completo True All-in-One (los 12 dominios incluidos): gzip < 1024 KiB (tope Free: 3072 KiB, Paid: 10240 KiB)
 
 # 5. Guardia de seguridad sobre migraciones SQL generadas para D1 (debe retornar 0 coincidencias)
+#    y verificación de inmutabilidad de las migraciones congeladas 0001..0008 (futuras adiciones solo 0009_*.sql+)
 ! rg -i "DROP TABLE|DROP COLUMN" packages/db-d1/migrations/
 ```
 
@@ -118,6 +130,12 @@ pnpm --filter @shac/node-worker exec wrangler deploy --dry-run --outdir .wrangle
 
 - **Presupuesto de consultas D1 por endpoint:** Todo test de integración de lectura/listado en D1 debe envolver el binding con un contador de sentencias y afirmar `expect(queryCount).toBeLessThanOrEqual(2)` usando `db.batch()`.
 - **Prueba de fuego en `BranchInventoryDO`:** Cualquier cambio en `@shac/actor-branch`, `@shac/mod-wms`, `@shac/mod-pos` o `@shac/mod-spaces` debe pasar el test de ráfaga concurrente (`Promise.all` con 25 a 50 operaciones simultáneas contra el mismo lote o habitación/unidad) verificando saldo `>= 0`, cero dobles reservas, orden **FEFO** respetado y cero duplicados ante reintento del mismo `clientMutationId`.
+
+### 6.4 Recibos de Hardening, Auditoría Criptográfica, Realtime y QA Visual/E2E
+
+- **Verificación de Hash-Chain SHA-256:** Toda modificación en flujos auditables debe preservar el encadenamiento en `immutable_audit_chain_ledger` y pasar la verificación por stream vía `POST /api/audit-chain/verify` o la herramienta MCP `audit_verify_hash_chain` (`verifyAuditChainStream` / `verifyAuditHashChain`).
+- **Sincronización Realtime con WebSockets Hibernados:** Los cambios de estado caliente por sede deben publicarse por `/api/branch/:branchId/realtime/ws` (tags por tópico y replay desde `sinceSeq` con respaldo de polling 30s en `@shac/web-spa`).
+- **Gate Visual Stitch y QA Forense E2E en Vivo:** Todo cambio en `@shac/ui` o `@shac/web-spa` debe respetar `.agents/rules/stitch-ui-ux.md`, reportar `[]` limpio en `impeccable detect` y validarse contra `wrangler dev --local` (D1 + `BranchInventoryDO`) mediante Chrome CDP a `1024×768` (`0` errores JS, `0px` de desbordamiento horizontal y HTTP `200`).
 
 ---
 

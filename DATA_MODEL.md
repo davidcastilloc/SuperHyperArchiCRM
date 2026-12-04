@@ -1,7 +1,7 @@
 # DATA_MODEL.md — Modelo de Datos Canónico Maestro All-in-One (`SuperHyperArchiCRM`)
 
-**Versión:** 2.2.0 (True All-in-One — Auditoría Completa a Nivel de Columna + Almacenamiento en 5 Capas)  
-**Documentos Compañeros:** `SPEC.md` (v2.2.0), `DESIGN.md` (v2.2.0), `AGENTS.md` (v2.2.0) y `STORAGE_ARCHITECTURE_PLAN.md`  
+**Versión:** 2.3.0 (True All-in-One — Auditoría Completa a Nivel de Columna + Almacenamiento en 5 Capas + Tablas de Endurecimiento & Control Multi-Worker)
+**Documentos Compañeros:** `SPEC.md` (v2.3.0), `DESIGN.md` (v2.3.0), `AGENTS.md` (v2.3.0) y `STORAGE_ARCHITECTURE_PLAN.md`
 **Fuentes Auditadas Columna por Columna:** **711 tablas/modelos y más de 10,000 columnas** consolidadas desde:
 1. `open-mercato` (**346 tablas**, 5,056 columnas en 57 módulos)
 2. `Doctors-EHR-New` local + **Supabase Cloud en vivo (`doctors-ehr` Postgres 17)** (**173 tablas únicas**, incluyendo las 22 tablas vivas `therapist_*` / `therapy_*` / `EVV`)
@@ -15,14 +15,15 @@
 
 ---
 
-## 1. Principio de Unificación: De 711 Tablas Repetidas a 116 Tablas Canónicas
+## 1. Principio de Unificación: De 711 Tablas Repetidas a 120 Tablas Canónicas de Nodo (+ Control Plane y Federation Hub)
 
 En lugar de copiar 9 esquemas aislados (lo que produciría 9 tablas de usuarios, 8 de facturas, 7 de clientes/pacientes/huéspedes/inquilinos y 6 de inventario inconexas), **SuperHyperArchiCRM** aplica el patrón empresarial **Tronco Compartido + Satélites Tipados**:
 
-- **108 Tablas Relacionales en Cloudflare D1 (`@shac/db-d1`):** Datos maestros, transaccionales históricos, clínicos, legales, hoteleros, inmobiliarios, contables y analíticos. Todas las tablas de negocio llevan el encabezado invariante:
+- **112 Tablas Relacionales de Nodo en Cloudflare D1 (`@shac/db-d1`):** `108` tablas canónicas de dominio (datos maestros, transaccionales históricos, clínicos, legales, hoteleros, inmobiliarios, contables y analíticos) más `4` tablas ortogonales de endurecimiento y escala introducidas en las migraciones `0007` y `0008` (`kernel_idempotency_locks`, `branch_outbox_dlq_audit`, `immutable_audit_chain_ledger`, `custom_field_search_projections`). Todas las tablas de negocio llevan el encabezado invariante:
   `id TEXT PK (ULID), tenant_id TEXT NOT NULL, org_id TEXT NOT NULL, custom_fields TEXT NOT NULL DEFAULT '{}', version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER`
 - **8 Tablas Calientes en `BranchInventoryDO` (`@shac/actor-branch`):** Estado en vivo de ultra-baja latencia (`< 1 ms` sin locks externos) para saldos por ubicación/lote FEFO, sesiones de caja POS, bloqueo de habitaciones/unidades/consultorios, cola de sala de espera y pases físicos QR/PIN/LPR.
-- **0 Campos Perdidos:** Cada columna especializada de los 9 repositorios vive en su tabla satélite tipada o como campo virtual indexado `v_cf_*` en SQLite.
+- **11 Tablas de Servicios Centrales Multi-Worker:** `5` tablas en `apps/control-plane` (`0001_control_plane_core.sql`) y `6` tablas en `apps/federation-hub` (`0001_federation_hub_core.sql`, `0002_envelope_nonces.sql`).
+- **0 Campos Perdidos:** Cada columna especializada de los 9 repositorios vive en su tabla satélite tipada, como campo virtual indexado `v_cf_*` en SQLite o proyectada en `custom_field_search_projections`.
 
 | Dominio Canónico | Tablas D1 | Tablas DO | Tablas Fuente Absorbidas |
 | :--- | :--- | :--- | :--- |
@@ -38,11 +39,14 @@ En lugar de copiar 9 esquemas aislados (lo que produciría 9 tablas de usuarios,
 | 10. Contabilidad General GAAP, Tesorería y Trust/IOLTA | 7 | 0 | `accounts`, `chart_of_accounts`, `journal_entries`, `bills`, `expenses`, `bank_reconciliations`, `fixed_assets`, `budgets`, `form_1099s`, `trust_accounting` |
 | 11. Documentos, Formularios GDPR, Omnicanalidad e IA | 12 | 0 | `attachments`, `documents` (Yjs), `forms`, `messages`, `communication_channels`, `voice_*`, `inbox_ops`, `business_rules`, `workflows`, `agent_orchestrator`, `webhooks` |
 | 12. Control Físico: Cerraduras, Casilleros QR y Garitas LPR | 5 | 0 | `helios` (`gate_states`, `visitor_passes`, `evidence_clips`, `federated_threat_shield`) + `doors`, `packages`, `parking` |
-| **TOTAL UNIFICADO ALL-IN-ONE** | **108** | **8** | **100% de las 711 tablas/modelos fuente cubiertas** |
+| 13. Endurecimiento Ortogonal, Auditoría Criptográfica e Índices CF (`0007`–`0008`) | 4 | 0 | `kernel_idempotency_locks`, `branch_outbox_dlq_audit`, `immutable_audit_chain_ledger`, `custom_field_search_projections` |
+| **TOTAL CANÓNICO DE NODO (`108` Dominio + `4` Endurecimiento + `8` DO)** | **112** | **8** | **120 tablas canónicas de nodo (100% de las 711 tablas/modelos fuente cubiertas)** |
+
+> **Nota sobre servicios centrales multi-worker:** Además de las **120 tablas canónicas de nodo** (`112` D1 + `8` DO), el repositorio mantiene **5 tablas** en `apps/control-plane` (`cp_*`) y **6 tablas** en `apps/federation-hub` (`hub_*`, `federation_envelope_nonces`), detalladas en la Sección 3.
 
 ---
 
-## 2. Diccionario Detallado de las 116 Tablas Canónicas (Columnas Clave)
+## 2. Diccionario Detallado de las 120 Tablas Canónicas de Nodo (Columnas Clave)
 
 ### Dominio 1 — Kernel, IAM, Seguridad, Dispositivos y Gobernanza (`14 tablas D1`)
 
@@ -220,8 +224,63 @@ En lugar de copiar 9 esquemas aislados (lo que produciría 9 tablas de usuarios,
 
 ---
 
-## 3. Verificación de Peso y Rendimiento del Esquema All-in-One en Cloudflare
+### Endurecimiento Ortogonal, Escala D1 y Auditoría Criptográfica (`4 tablas D1 — 0007`–`0008`)
 
-- **Espacio en Disco D1 por Inquilino:** Las 108 tablas vacías con sus índices compuestos `(tenant_id, ...)` ocupan `~620 KB` en SQLite (`0.12%` del límite gratuito de `500 MB` y `0.006%` de los `10 GB` incluidos en Workers Paid).
-- **Peso en el Binario del Worker (`gzip`):** Declaradas como constructores modulares Drizzle SQLite sin decoradores ni reflexión, las 116 tablas + sus validadores Zod pesan `~145 KiB gzip`, dejando más de `750 KiB gzip` libres para los comandos de negocio dentro de nuestra meta autoimpuesta de `< 1 MiB gzip` (frente a los límites reales de `3 MiB` Free y `10 MiB` Paid).
+117. **`kernel_idempotency_locks`** *(Migración `0007_hardening_outbox_and_audit.sql`, `WITHOUT ROWID`)*:
+     - **Columnas:** `scope_key TEXT PRIMARY KEY NOT NULL, org_id TEXT NOT NULL, command_name TEXT NOT NULL, payload_hash TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('IN_PROGRESS', 'COMPLETED', 'FAILED_RETRYABLE')), status_code INTEGER NOT NULL DEFAULT 200, response_json TEXT, locked_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL`
+     - **PK & Índices:** `PRIMARY KEY (scope_key)` (`WITHOUT ROWID`); `idx_kernel_idempotency_expires ON (org_id, expires_at_ms)`
+118. **`branch_outbox_dlq_audit`** *(Migración `0007_hardening_outbox_and_audit.sql`, `WITHOUT ROWID`)*:
+     - **Columnas:** `dlq_id TEXT PRIMARY KEY NOT NULL, org_id TEXT NOT NULL, branch_id TEXT NOT NULL, event_id TEXT NOT NULL, event_type TEXT NOT NULL, payload_json TEXT NOT NULL, attempt_count INTEGER NOT NULL, last_error TEXT NOT NULL, quarantined_at_ms INTEGER NOT NULL, replayed_at_ms INTEGER`
+     - **PK & Índices:** `PRIMARY KEY (dlq_id)` (`WITHOUT ROWID`); `idx_branch_outbox_dlq_org_branch ON (org_id, branch_id, quarantined_at_ms DESC)`
+119. **`immutable_audit_chain_ledger`** *(Migración `0008_hash_chain_audit_and_cf_indexes.sql` + `packages/db-d1/src/schema/hardening.ts`, `WITHOUT ROWID`)*:
+     - **Columnas:** `org_id TEXT NOT NULL, stream_key TEXT NOT NULL, seq_no INTEGER NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, target_id TEXT NOT NULL, occurred_at_ms INTEGER NOT NULL, prev_hash_hex TEXT NOT NULL, record_hash_hex TEXT NOT NULL, payload_json TEXT NOT NULL`
+     - **PK & Índices:** `PRIMARY KEY (org_id, stream_key, seq_no)` (`WITHOUT ROWID`); `idx_immutable_audit_target ON (org_id, target_id, occurred_at_ms DESC)`
+120. **`custom_field_search_projections`** *(Migración `0008_hash_chain_audit_and_cf_indexes.sql` + `packages/db-d1/src/schema/hardening.ts`, `WITHOUT ROWID`)*:
+     - **Columnas:** `org_id TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, field_key TEXT NOT NULL, text_val TEXT, num_val REAL, updated_at_ms INTEGER NOT NULL`
+     - **PK & Índices:** `PRIMARY KEY (org_id, entity_type, field_key, entity_id)` (`WITHOUT ROWID`); `idx_cf_proj_text ON (org_id, entity_type, field_key, text_val)` e `idx_cf_proj_num ON (org_id, entity_type, field_key, num_val)`
+
+---
+
+## 3. Tablas de Servicios Centrales (`apps/control-plane` & `apps/federation-hub`)
+
+### `apps/control-plane/migrations/0001_control_plane_core.sql` (`5 tablas D1`)
+
+1. **`cp_deployments`**: `id TEXT PK, slug UNIQUE, tenant_id, company_name, hosting_mode, cf_account_id, d1_database_id, config_kv_key, release_channel, current_version, status, created_at, updated_at`
+2. **`cp_market_profiles`**: `deployment_id TEXT PK (FK -> cp_deployments), preset_id, region_pack, active_packs_json, active_modules_json, vocabulary_json, currency_json, entitlements_json, federation_json, revision, updated_at`
+3. **`cp_appliance_licenses`**: `license_id TEXT PK, deployment_id (FK -> cp_deployments), hardware_fingerprint, edition_preset, issued_at, expires_at, hmac_signature, revoked_at`
+4. **`cp_telemetry_daily`**: `(deployment_id, date_ymd) PK (FK -> cp_deployments), d1_rows_read, d1_rows_written, worker_requests, storage_bytes, active_registers, alert_level, recommended_mode, updated_at`
+5. **`cp_rollout_jobs`**: `job_id TEXT PK, target_version, channel, migration_batch_hash, total_nodes, succeeded_nodes, failed_nodes, batches_json, status, created_at, updated_at`
+
+### `apps/federation-hub/migrations/` (`6 tablas D1`)
+
+1. **`hub_nodes`** (`0001_federation_hub_core.sql`): `did TEXT PK, deployment_id, company_name, region, city, public_key_jwk, status, created_at`
+2. **`hub_public_offers`** (`0001_federation_hub_core.sql`): `id TEXT PK, supplier_did, gtin, supplier_sku, title, category, city, region, unit_price_minor, min_order_qty, uom_factor_micros, available_qty, delivery_hours, is_active, updated_at`
+3. **`hub_envelopes_idempotency`** (`0001_federation_hub_core.sql`): `envelope_id TEXT PK, sender_did, event_type, payload_hash, response_json, processed_at`
+4. **`hub_b2b_orders`** (`0001_federation_hub_core.sql`): `id TEXT PK, po_number, buyer_did, supplier_did, status, items_json, total_minor, updated_at`
+5. **`hub_inventory_holds`** (`0001_federation_hub_core.sql`): `hold_id TEXT PK, offer_id, buyer_ref, qty, expires_at, status`
+6. **`federation_envelope_nonces`** (`0002_envelope_nonces.sql`, `WITHOUT ROWID`): `sender_org_id TEXT NOT NULL, envelope_id TEXT NOT NULL, received_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, PRIMARY KEY (sender_org_id, envelope_id)`
+
+---
+
+## 4. Libro de Migraciones Congeladas (`packages/db-d1/migrations/`)
+
+> **Regla Expand-Only:** Las migraciones `0001`–`0008` están **congeladas**. Prohibido editar o reescribir migraciones ya aplicadas; toda evolución futura de esquema entra exclusivamente como `0009_*.sql`+. *(Nota de reconciliación SQL: las migraciones `0001`–`0006` materializan 109 tablas físicas + 1 tabla virtual `FTS5` frente a las 108 entradas conceptuales de dominio; sumando las 4 tablas de `0007`–`0008` y las 8 de `BranchInventoryDO` se consolida el inventario canónico de **120 tablas de nodo**).*
+
+| Archivo de Migración (`packages/db-d1/migrations/`) | Estado | Tablas Creadas en SQL | Alcance Funcional |
+| :--- | :--- | :--- | :--- |
+| `0001_phase1_iam_core.sql` | Congelada | 7 | Tenants, organizaciones jerárquicas, usuarios, API keys, pines de delegación, idempotencia y action logs |
+| `0002_phase2_universal_trunk.sql` | Congelada | 25 + `FTS5` (`kernel_custom_records_fts`) | Campos personalizados, locks, terceros `crm_parties`, CRM/HR/nómina, catálogo universal, precios y tasas |
+| `0003_phase3_pos_wms_regional.sql` | Congelada | 22 | POS cajas/cierres, órdenes/facturas/pagos/devoluciones, cuentas `fin_accounts`, WMS doble partida y flota `e-POD` |
+| `0004_phase6_spaces_leases.sql` | Congelada | 10 | Espacios, reservas, lista de espera, folios, housekeeping, solicitudes/contratos de renta y comunidad |
+| `0005_phase7_services_cases_finance_portal.sql` | Congelada | 37 | Órdenes de taller/RMA, EVV, práctica legal, EHR/terapias ABA/RCM, GAAP/IOLTA, docs, comunicaciones, BPM e IA |
+| `0006_phase8_physical_iot.sql` | Congelada | 8 | Dispositivos/cerraduras, pases, smart lockers, garitas/eventos LPR, clips de media y alertas anti-sabotaje |
+| `0007_hardening_outbox_and_audit.sql` | Congelada | 2 | Endurecimiento ortogonal: `kernel_idempotency_locks` y `branch_outbox_dlq_audit` (`WITHOUT ROWID`) |
+| `0008_hash_chain_audit_and_cf_indexes.sql` | Congelada | 2 | Ledger SHA-256 `immutable_audit_chain_ledger` y proyecciones indexadas `custom_field_search_projections` (`WITHOUT ROWID`) |
+
+---
+
+## 5. Verificación de Peso y Rendimiento del Esquema All-in-One en Cloudflare
+
+- **Espacio en Disco D1 por Inquilino:** Las 112 tablas canónicas D1 de nodo vacías con sus índices compuestos `(tenant_id, ...)` y `WITHOUT ROWID` ocupan `~640 KB` en SQLite (`< 0.15%` del límite gratuito de `500 MB` y `< 0.01%` de los `10 GB` incluidos en Workers Paid).
+- **Peso en el Binario del Worker (`gzip`):** Declaradas como constructores modulares Drizzle SQLite sin decoradores ni reflexión, las 120 tablas de nodo + sus validadores Zod pesan `~150 KiB gzip`, dejando más de `750 KiB gzip` libres para los comandos de negocio dentro de nuestra meta autoimpuesta de `< 1 MiB gzip` (frente a los límites reales de `3 MiB` Free y `10 MiB` Paid).
 - **Activación Tipo "App Store Interno" en `CONFIG_KV`:** Las tablas existen listas desde el aprovisionamiento inicial; cuando el dueño de un negocio activa un nuevo módulo en Configuración (por ejemplo, un hotel activa *POS Restaurante*, *Eventos* y *Barrera LPR de Estacionamiento*, o una clínica activa *Farmacia FEFO* y *Visitas Domiciliarias EVV*), se enciende en **`0 milisegundos`** sin migraciones bloqueantes ni tiempo fuera de línea.
