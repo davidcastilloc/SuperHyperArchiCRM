@@ -110,7 +110,7 @@ export function PosReceiptPanel({
           <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-bold text-primary tabular-nums">
             {itemCount} {itemCount === 1 ? r.itemSingular : r.itemPlural}
           </span>
-          <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold ${paymentProcessed ? 'border-status-success-border bg-status-success-bg text-status-success-text' : 'border-status-error-border bg-status-error-bg text-status-error-text'}`}>
+          <span className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-bold ${paymentProcessed ? 'border-status-success-border bg-status-success-bg text-status-success-text' : 'border-status-error-border bg-status-error-bg text-status-error-text'}`}>
             {paymentProcessed ? r.paidBadge : r.pendingBadge}
           </span>
         </div>
@@ -132,7 +132,7 @@ export function PosReceiptPanel({
             type="button"
             aria-pressed={isTaxExempt}
             onClick={onToggleTaxExempt}
-            className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold transition-colors ${
+            className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold transition-colors ${
               isTaxExempt
                 ? 'border-status-success-border bg-status-success-bg text-status-success-text'
                 : 'border-status-warning-border bg-status-warning-bg text-status-warning-text'
@@ -162,9 +162,9 @@ export function PosReceiptPanel({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <p className="truncate font-semibold text-foreground">{line.name}</p>
-                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[9px] font-bold text-muted-foreground">{lineTaxBadge}</span>
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-bold text-muted-foreground">{lineTaxBadge}</span>
                       {line.discountBps ? (
-                        <span className="shrink-0 rounded bg-status-success-bg px-1 py-0.5 font-mono text-[9px] font-bold text-status-success-text">-{formatBpsLabel(line.discountBps)}%</span>
+                        <span className="shrink-0 rounded bg-status-success-bg px-1.5 py-0.5 font-mono text-[11px] font-bold text-status-success-text">-{formatBpsLabel(line.discountBps)}%</span>
                       ) : null}
                     </div>
                     <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -256,6 +256,7 @@ export function PosReceiptPanel({
       <ThermalReceiptModal
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
+        locale={locale}
         receipt={{
           storeName: locale === 'en' ? 'SuperHyperArchiCRM · Branch' : 'SuperHyperArchiCRM · Sucursal',
           orderNumber: locale === 'en' ? 'DRAFT-POS' : 'BORRADOR-POS',

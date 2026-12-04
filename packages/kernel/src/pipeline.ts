@@ -6,57 +6,10 @@ import {
   type TenantMarketProfile,
 } from './contracts.js';
 import { sha256Hex, verifyJwtEdDsa } from './crypto.js';
+import { profileSchema } from './profile-schema.js';
 
 const PROFILE_KEY = 'profile:current';
 const DEFAULT_PROFILE_TTL_MS = 60_000;
-
-const profileSchema = z.object({
-  deploymentId: z.string().min(1),
-  tenantId: z.string().min(1),
-  editionPreset: z.enum([
-    'retail-pos',
-    'distro-wms',
-    'tech-service',
-    'hospitality-pms',
-    'property-condo',
-    'clinic-practice',
-    'legal-psa',
-    'industrial-gate',
-    'omni-enterprise',
-  ]),
-  regionPack: z.enum(['ve', 'co', 'mx', 'us', 'global']),
-  activeModules: z.array(z.string().min(1)),
-  vocabulary: z.object({
-    partySingular: z.string(),
-    partyPlural: z.string(),
-    orderSingular: z.string(),
-    branchSingular: z.string(),
-    spaceSingular: z.string(),
-    caseSingular: z.string(),
-  }),
-  currency: z.object({
-    baseCurrency: z.string().min(3),
-    operatingCurrencies: z.array(z.string().min(3)).min(1),
-    rateSource: z.enum(['bcv', 'central_bank', 'manual']),
-    enforceAccountCurrencyMatch: z.boolean(),
-  }),
-  entitlements: z.object({
-    maxBranches: z.number().int().nonnegative(),
-    maxPosRegisters: z.number().int().nonnegative(),
-    maxSpacesOrUnits: z.number().int().nonnegative(),
-    aiCopilotEnabled: z.boolean(),
-    customEntitiesLimit: z.number().int().nonnegative(),
-  }),
-  federation: z.object({
-    enabled: z.boolean(),
-    nodeDid: z.string(),
-    publishPublicCatalog: z.boolean(),
-    acceptPeerB2BOrders: z.boolean(),
-    consolidateLowStockHours: z.number().int().nonnegative(),
-    allowedSupplierDids: z.array(z.string()),
-  }),
-  updatedAt: z.string(),
-});
 
 const delegationSessionSchema = z.object({
   userId: z.string().min(1),

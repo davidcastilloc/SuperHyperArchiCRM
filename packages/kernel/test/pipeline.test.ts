@@ -243,4 +243,46 @@ describe('@shac/kernel pipeline guards', () => {
       ),
     ).rejects.toMatchObject({ code: 'INVALID_SESSION', status: 401 });
   });
+
+  it('preserves commerce and branchCommerceOverrides when loading profile:current', async () => {
+    const richProfile: TenantMarketProfile = {
+      ...VALID_PROFILE,
+      commerce: {
+        taxRates: [
+          { code: 'VAT_16', label: 'IVA 16%', rateBps: 1600, taxClass: 'GENERAL', isDefault: true, enabled: true },
+        ],
+        paymentMethods: [
+          { key: 'USD_CASH', label: 'Efectivo USD', currency: 'USD', enabled: true, tenderTaxBps: 300, tenderTaxLabel: 'IGTF (3%)' },
+        ],
+        tipping: { enabled: true, presetsBps: [1000, 1500, 2000], allowCustom: true, basis: 'pre_tax_subtotal' },
+        localization: {
+          locale: 'es',
+          taxInclusivePrices: false,
+          allowTaxExemptToggle: true,
+          taxIdLabel: 'Cédula / RIF',
+          taxIdPrefixes: ['V', 'E', 'J'],
+          taxIdTypeDefault: 'RIF',
+          anonymousCustomerLabel: 'Contribuyente Anónimo',
+          anonymousTaxId: 'V-00000000-0',
+          fiscalAdapter: 've_seniat_hka',
+        },
+      },
+      branchCommerceOverrides: {
+        org_miami: {
+          regionPack: 'us',
+          currency: { baseCurrency: 'USD', operatingCurrencies: ['USD'], rateSource: 'manual', enforceAccountCurrencyMatch: true },
+          commerce: {
+            tipping: { enabled: true, presetsBps: [1500, 1800, 2000], allowCustom: true, basis: 'pre_tax_subtotal' },
+          },
+        },
+      },
+    };
+    const mem = createMemoryKv({ 'profile:current': JSON.stringify(richProfile) });
+    const loaded = await createProfileLoader(60_000).load(mem.kv);
+    expect(loaded.commerce?.tipping.enabled).toBe(true);
+    expect(loaded.commerce?.paymentMethods[0]?.tenderTaxBps).toBe(300);
+    expect(loaded.commerce?.paymentMethods[0]?.tenderTaxLabel).toBe('IGTF (3%)');
+    expect(loaded.branchCommerceOverrides?.['org_miami']?.regionPack).toBe('us');
+    expect(loaded.branchCommerceOverrides?.['org_miami']?.commerce?.tipping?.enabled).toBe(true);
+  });
 });

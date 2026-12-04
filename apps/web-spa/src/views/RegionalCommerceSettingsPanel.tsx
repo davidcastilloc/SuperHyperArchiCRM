@@ -8,10 +8,8 @@ import {
   REGION_TEMPLATES,
   switchDraftScope,
   toggleIgtfOnDraft,
-  updateDraftTipping,
   type AppStoreTogglePayload,
   type RegionalCommerceDraft,
-  type RegionalScope,
 } from '../lib/regionalCommerceDraft';
 import { CurrencyPricingCard, TaxRatesCard } from './RegionalCommerceCards';
 import { PaymentMethodsCard, TippingLocalizationCard } from './RegionalCommercePayCards';
@@ -23,10 +21,8 @@ export {
   REGION_TEMPLATES,
   switchDraftScope,
   toggleIgtfOnDraft,
-  updateDraftTipping,
   type AppStoreTogglePayload,
   type RegionalCommerceDraft,
-  type RegionalScope,
 };
 
 interface RegionalCommerceSettingsPanelProps {

@@ -137,7 +137,7 @@ export function PosConfirmReceiptModal({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <p className="font-bold text-foreground">{locale === 'en' ? 'POS RECEIPT PREVIEW' : 'Vista Previa del Recibo'} ({cart.length} {lineNoun})</p>
-                <span className="font-mono text-[10px] text-muted-foreground uppercase">{effective.regionPack}</span>
+                <span className="font-mono text-[11px] text-muted-foreground uppercase">{effective.regionPack}</span>
               </div>
               <ul className="max-h-28 space-y-1 overflow-y-auto border-b border-border pb-2 font-mono text-[11px] tabular-nums">
                 {cart.map((l) => (
@@ -184,7 +184,7 @@ export function PosConfirmReceiptModal({
               </div>
 
               {enabledMethods.length > 0 ? (
-                <div className="rounded border border-border bg-background px-2 py-1.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                <div className="rounded border border-border bg-background px-2 py-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                   {locale === 'en' ? 'Paid via: ' : 'Pagos: '}{enabledMethods.map((m) => `${m.label}: ${m.amountInput}${m.reference ? ` (Ref ${m.reference})` : ''}`).join(' + ')}
                 </div>
               ) : null}

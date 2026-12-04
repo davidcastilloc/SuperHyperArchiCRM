@@ -76,6 +76,7 @@ export function PosLineQtyModal({ open, lineName, initialQty, onClose, onConfirm
         <PosVirtualKeypad
           value={qtyStr}
           replaceOnFirstInput={true}
+          submitLabel={locale === 'en' ? 'Apply' : 'Aplicar'}
           onChange={(next) => setQtyStr(next.replace(/\D/g, '').slice(0, 4) || '1')}
           onSubmit={() => { onConfirmQty(parsedQty); onClose(); }}
         />

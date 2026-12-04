@@ -52,12 +52,14 @@ export interface ThermalReceiptModalProps {
   open: boolean;
   onClose: () => void;
   receipt: EscPosReceiptInput | null;
+  locale?: 'es' | 'en';
 }
 
 /** 80mm ESC/POS thermal receipt preview with WebSerial USB/COM direct print and .bin export. */
-export function ThermalReceiptModal({ open, onClose, receipt }: ThermalReceiptModalProps) {
+export function ThermalReceiptModal({ open, onClose, receipt, locale = 'es' }: ThermalReceiptModalProps) {
   const [hwStatus, setHwStatus] = useState<string | null>(null);
   if (!open || !receipt) return null;
+  const isEn = locale === 'en';
 
   async function handleWebSerialPrint() {
     if (!receipt) return;
@@ -71,7 +73,11 @@ export function ThermalReceiptModal({ open, onClose, receipt }: ThermalReceiptMo
       };
     };
     if (!nav.serial) {
-      setHwStatus('WebSerial no disponible en este navegador; usa Imprimir 80mm o Descargar .bin.');
+      setHwStatus(
+        isEn
+          ? 'WebSerial unavailable in this browser; use Print or Download .bin.'
+          : 'WebSerial no disponible en este navegador; usa Imprimir 80mm o Descargar .bin.',
+      );
       return;
     }
     try {
@@ -83,9 +89,13 @@ export function ThermalReceiptModal({ open, onClose, receipt }: ThermalReceiptMo
         writer.releaseLock();
       }
       await port.close();
-      setHwStatus('Ticket ESC/POS enviado por USB/Serial y gaveta abierta.');
+      setHwStatus(
+        isEn
+          ? 'ESC/POS ticket sent via USB/Serial and cash drawer opened.'
+          : 'Ticket ESC/POS enviado por USB/Serial y gaveta abierta.',
+      );
     } catch (err) {
-      setHwStatus(err instanceof Error ? err.message : 'Puerto serial cancelado');
+      setHwStatus(err instanceof Error ? err.message : isEn ? 'Serial port cancelled' : 'Puerto serial cancelado');
     }
   }
 
@@ -105,19 +115,21 @@ export function ThermalReceiptModal({ open, onClose, receipt }: ThermalReceiptMo
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Impresión Térmica ESC/POS 80mm"
+      aria-label={isEn ? 'Thermal Receipt · ESC/POS 80mm' : 'Impresión Térmica ESC/POS 80mm'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
       <div className="w-full max-w-sm rounded-lg border border-border bg-card p-4 shadow-xl">
         <div className="mb-3 flex items-center justify-between border-b border-border pb-2">
           <div>
-            <h3 className="text-sm font-semibold text-foreground">Ticket Térmico · ESC/POS 80mm</h3>
+            <h3 className="text-sm font-semibold text-foreground">
+              {isEn ? 'Thermal Receipt · ESC/POS 80mm' : 'Ticket Térmico · ESC/POS 80mm'}
+            </h3>
             <p className="text-[11px] text-muted-foreground">{receipt.orderNumber}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar ticket"
+            aria-label={isEn ? 'Close ticket' : 'Cerrar ticket'}
             className="rounded-md p-1 text-muted-foreground hover:bg-muted"
           >
             <X className="size-4" />
@@ -127,7 +139,9 @@ export function ThermalReceiptModal({ open, onClose, receipt }: ThermalReceiptMo
         <div className="rounded-md border border-dashed border-border bg-muted/40 p-3 font-mono text-xs text-foreground">
           <div className="text-center font-semibold">{receipt.storeName.toUpperCase()}</div>
           <div className="text-center text-[11px] text-muted-foreground">
-            Orden {receipt.orderNumber} · Cajero {receipt.cashierName}
+            {isEn
+              ? `Order ${receipt.orderNumber} · Cashier ${receipt.cashierName}`
+              : `Orden ${receipt.orderNumber} · Cajero ${receipt.cashierName}`}
           </div>
           <div className="my-2 border-t border-dashed border-border" />
           {receipt.lines.map((line, i) => (
@@ -154,7 +168,7 @@ export function ThermalReceiptModal({ open, onClose, receipt }: ThermalReceiptMo
             className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
           >
             <Printer className="size-3.5" />
-            Imprimir
+            {isEn ? 'Print' : 'Imprimir'}
           </button>
           <button
             type="button"

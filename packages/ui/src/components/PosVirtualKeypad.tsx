@@ -6,6 +6,7 @@ export interface PosVirtualKeypadProps {
   value: string;
   onChange: (next: string) => void;
   onSubmit?: () => void;
+  submitLabel?: string;
   replaceOnFirstInput?: boolean;
   className?: string;
 }
@@ -17,6 +18,7 @@ export function PosVirtualKeypad({
   value,
   onChange,
   onSubmit,
+  submitLabel = 'Aplicar',
   replaceOnFirstInput = false,
   className,
 }: PosVirtualKeypadProps) {
@@ -82,7 +84,7 @@ export function PosVirtualKeypad({
           className="col-span-2 inline-flex min-h-14 items-center justify-center gap-1.5 rounded-md bg-checkout px-3 text-sm font-semibold text-checkout-foreground shadow-xs hover:opacity-90"
         >
           <Check className="size-4" />
-          <span>Aplicar</span>
+          <span>{submitLabel}</span>
         </button>
       ) : null}
     </div>

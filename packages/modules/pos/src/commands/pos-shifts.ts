@@ -6,7 +6,7 @@ import {
   posCashClosings,
   type ShacD1Database,
 } from '@shac/db-d1';
-import { defineCommand } from '@shac/kernel';
+import { defineCommand, resolveEffectiveBranchCommerce } from '@shac/kernel';
 import type { z } from 'zod';
 import {
   callBranchDoJson,
@@ -21,17 +21,32 @@ import {
   posShiftsOpenOutputSchema,
 } from './pos-schemas.js';
 
+function filterReportBalances(
+  balances: Record<string, number>,
+  operatingCurrencies?: readonly string[],
+): Record<string, number> {
+  if (!operatingCurrencies || operatingCurrencies.length === 0) return balances;
+  const activeSet = new Set(operatingCurrencies.map((c) => c.toUpperCase()));
+  return Object.fromEntries(
+    Object.entries(balances).filter(([ccy, amount]) => activeSet.has(ccy.toUpperCase()) || amount !== 0),
+  );
+}
+
 function formatPlainTextClosingReport(
   result: ClosePosShiftResult,
   observations?: string,
+  operatingCurrencies?: readonly string[],
 ): string {
+  const expected = filterReportBalances(result.expectedBalancesMinor, operatingCurrencies);
+  const actual = filterReportBalances(result.actualCountedBalancesMinor, operatingCurrencies);
+  const discrepancy = filterReportBalances(result.discrepancyBalancesMinor, operatingCurrencies);
   const lines = [
     `SHIFT CLOSING ${result.shiftId} (REG ${result.registerId})`,
     `CASHIER: ${result.cashierName} (${result.cashierUserId})`,
     `TICKETS: ${result.totalTickets} | DURATION_SEC: ${result.shiftDurationSec}`,
-    `EXPECTED: ${JSON.stringify(result.expectedBalancesMinor)}`,
-    `ACTUAL: ${JSON.stringify(result.actualCountedBalancesMinor)}`,
-    `DISCREPANCY: ${JSON.stringify(result.discrepancyBalancesMinor)}`,
+    `EXPECTED: ${JSON.stringify(expected)}`,
+    `ACTUAL: ${JSON.stringify(actual)}`,
+    `DISCREPANCY: ${JSON.stringify(discrepancy)}`,
   ];
   if (observations) {
     lines.push(`OBSERVATIONS: ${observations}`);
@@ -185,9 +200,10 @@ export const posShiftsCloseCommand = defineCommand<
 
     const nowSec = Math.floor(Date.now() / 1000);
     const closingId = crypto.randomUUID();
+    const operatingCurrencies = resolveEffectiveBranchCommerce(ctx.profile, targetOrgId).currency.operatingCurrencies;
     const plainTextReport =
       input.plainTextReport ??
-      formatPlainTextClosingReport(doResult, input.observations);
+      formatPlainTextClosingReport(doResult, input.observations, operatingCurrencies);
 
     const output: z.infer<typeof posShiftsCloseOutputSchema> = {
       id: closingId,

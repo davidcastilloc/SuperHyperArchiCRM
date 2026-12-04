@@ -7,6 +7,7 @@ import {
   MarketProfileProvider,
   type ActiveMarketProfile,
 } from '../src/lib/marketProfile';
+import { updateDraftTipping } from '../src/lib/regionalCommerceDraft';
 import { AppStoreView, submitAppStoreToggle } from '../src/views/AppStoreView';
 import {
   applyRegionPresetToDraft,
@@ -15,7 +16,6 @@ import {
   RegionalCommerceSettingsPanel,
   switchDraftScope,
   toggleIgtfOnDraft,
-  updateDraftTipping,
 } from '../src/views/RegionalCommerceSettingsPanel';
 import { SetupOnboardingCard } from '../src/views/SetupOnboardingCard';
 
@@ -290,5 +290,8 @@ describe('Regional Commerce Settings Panel (Stitch 6A), Header ES|EN Switch & On
       ),
     );
     expect(hydratedHtml).toContain('Region: US');
+    expect(hydratedHtml).toContain('None (Single)');
+    expect(hydratedHtml).not.toContain('None (Single Currency)');
+    expect(hydratedHtml).not.toContain('text-[10px]');
   });
 });

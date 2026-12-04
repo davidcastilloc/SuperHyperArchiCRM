@@ -49,7 +49,7 @@ export function PaymentMethodsCard({
               </select>
             </div>
             <div className="flex items-center gap-2">
-              <button type="button" onClick={() => updateMethod(idx, { requiresReference: !m.requiresReference })} className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${m.requiresReference ? 'bg-status-info-bg text-status-info-text' : 'bg-muted text-muted-foreground'}`}>
+              <button type="button" onClick={() => updateMethod(idx, { requiresReference: !m.requiresReference })} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${m.requiresReference ? 'bg-status-info-bg text-status-info-text' : 'bg-muted text-muted-foreground'}`}>
                 Ref req.
               </button>
               <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">

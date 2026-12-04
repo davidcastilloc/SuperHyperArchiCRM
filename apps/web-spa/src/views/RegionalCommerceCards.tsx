@@ -4,7 +4,8 @@ import { parsePercentToBps } from './phase2-format';
 
 export const CARD_CLS = 'rounded-xl border border-border bg-card p-5 shadow-xs space-y-4';
 export const FIELD_CLS = 'h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground';
-export const LABEL_UPPER = 'text-[10px] font-semibold uppercase tracking-wider text-muted-foreground';
+export const LABEL_UPPER = 'text-[11px] font-semibold uppercase tracking-wider text-muted-foreground';
+const TAX_GRID_CLS = 'grid grid-cols-[minmax(0,1.25fr)_minmax(0,1.4fr)_56px_54px_auto] items-center gap-1.5';
 
 const BASE_CURRENCIES = [
   { code: 'USD', label: 'USD - US Dollar ($)' },
@@ -15,7 +16,7 @@ const BASE_CURRENCIES = [
 ];
 
 const SECONDARY_CURRENCIES = [
-  { code: '', label: 'None (Single Currency)' },
+  { code: '', label: 'None (Single)' },
   { code: 'VES', label: 'VES - Bolívar Digital (Bs)' },
   { code: 'USD', label: 'USD - US Dollar ($)' },
   { code: 'EUR', label: 'EUR - Euro (€)' },
@@ -85,13 +86,13 @@ export function CurrencyPricingCard({
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1">
           <span className={LABEL_UPPER}>Base Currency</span>
-          <select value={currency.baseCurrency} onChange={(e) => updateCurrencies(e.target.value, secondary)} className={FIELD_CLS}>
+          <select value={currency.baseCurrency} onChange={(e) => updateCurrencies(e.target.value, secondary)} className={`${FIELD_CLS} pr-6`}>
             {BASE_CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
           </select>
         </label>
         <label className="space-y-1">
           <span className={LABEL_UPPER}>Secondary Currency</span>
-          <select value={secondary} onChange={(e) => updateCurrencies(currency.baseCurrency, e.target.value)} className={FIELD_CLS}>
+          <select value={secondary} onChange={(e) => updateCurrencies(currency.baseCurrency, e.target.value)} className={`${FIELD_CLS} pr-6`}>
             {SECONDARY_CURRENCIES.map((c) => <option key={c.code || 'none'} value={c.code}>{c.label}</option>)}
           </select>
         </label>
@@ -153,23 +154,23 @@ export function TaxRatesCard({
         </button>
       </div>
       <div className="space-y-1.5">
-        <div className={`grid grid-cols-12 gap-2 px-1 ${LABEL_UPPER}`}>
-          <span className="col-span-3">Code</span><span className="col-span-3">Label</span><span className="col-span-2">Rate %</span><span className="col-span-2">Role</span><span className="col-span-2 text-right">Status</span>
+        <div className={`${TAX_GRID_CLS} px-2 ${LABEL_UPPER}`}>
+          <span>Code</span><span>Label</span><span>Rate %</span><span className="text-center">Role</span><span className="text-right">Status</span>
         </div>
         {taxRates.map((rate, idx) => (
-          <div key={`${rate.code}-${idx}`} className="grid grid-cols-12 items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5">
-            <input aria-label={`Tax code ${idx + 1}`} value={rate.code} onChange={(e) => updateRow(idx, { code: e.target.value || `TAX_${idx + 1}` })} className="col-span-3 h-7 rounded border border-input bg-background px-1.5 font-mono text-[11px]" />
-            <input aria-label={`Tax label ${idx + 1}`} value={rate.label} onChange={(e) => updateRow(idx, { label: e.target.value || 'Tax' })} className="col-span-3 h-7 rounded border border-input bg-background px-1.5 text-xs" />
-            <input aria-label={`Tax rate ${idx + 1}`} defaultValue={formatBpsPercent(rate.rateBps)} key={`${idx}-${rate.rateBps}`} onBlur={(e) => updateRow(idx, { rateBps: parsePercentToBps(e.target.value) })} className="col-span-2 h-7 rounded border border-input bg-background px-1.5 font-mono text-xs tabular-nums" />
-            <button type="button" onClick={() => setDefaultRow(idx)} className={`col-span-2 rounded px-1.5 py-0.5 text-[11px] font-medium ${rate.isDefault ? 'bg-status-info-bg text-status-info-text' : 'text-muted-foreground hover:bg-muted'}`}>
+          <div key={`${rate.code}-${idx}`} className={`${TAX_GRID_CLS} rounded-lg border border-border bg-background px-2 py-1.5`}>
+            <input aria-label={`Tax code ${idx + 1}`} value={rate.code} onChange={(e) => updateRow(idx, { code: e.target.value || `TAX_${idx + 1}` })} className="h-7 min-w-0 w-full rounded border border-input bg-background px-1.5 font-mono text-[11px]" />
+            <input aria-label={`Tax label ${idx + 1}`} value={rate.label} onChange={(e) => updateRow(idx, { label: e.target.value || 'Tax' })} className="h-7 min-w-0 w-full rounded border border-input bg-background px-1.5 text-xs" />
+            <input aria-label={`Tax rate ${idx + 1}`} defaultValue={formatBpsPercent(rate.rateBps)} key={`${idx}-${rate.rateBps}`} onBlur={(e) => updateRow(idx, { rateBps: parsePercentToBps(e.target.value) })} className="h-7 min-w-0 w-full rounded border border-input bg-background px-1.5 font-mono text-xs tabular-nums" />
+            <button type="button" onClick={() => setDefaultRow(idx)} className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${rate.isDefault ? 'bg-status-info-bg text-status-info-text' : 'text-muted-foreground hover:bg-muted'}`}>
               {rate.isDefault ? 'Default' : 'Set'}
             </button>
-            <div className="col-span-2 flex items-center justify-end gap-1">
-              <button type="button" onClick={() => updateRow(idx, { enabled: !rate.enabled })} className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${rate.enabled ? 'border-status-success-border bg-status-success-bg text-status-success-text' : 'border-border bg-muted text-muted-foreground'}`}>
+            <div className="flex shrink-0 items-center justify-end gap-1">
+              <button type="button" onClick={() => updateRow(idx, { enabled: !rate.enabled })} className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[11px] font-medium ${rate.enabled ? 'border-status-success-border bg-status-success-bg text-status-success-text' : 'border-border bg-muted text-muted-foreground'}`}>
                 {rate.enabled ? 'Active' : 'Off'}
               </button>
               {taxRates.length > 1 ? (
-                <button type="button" aria-label={`Remove tax ${rate.code}`} onClick={() => onChangeRates(taxRates.filter((_, i) => i !== idx))} className="text-muted-foreground hover:text-destructive">
+                <button type="button" aria-label={`Remove tax ${rate.code}`} onClick={() => onChangeRates(taxRates.filter((_, i) => i !== idx))} className="shrink-0 text-muted-foreground hover:text-destructive">
                   <Trash2 className="size-3.5" />
                 </button>
               ) : null}

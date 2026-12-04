@@ -189,12 +189,12 @@ export function PosTenderModal({
                       <button type="button" onClick={() => setActiveKey(m.key)} className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-left text-xs font-bold text-foreground">
                         <span className="truncate">{m.label}</span>
                         {(m.tenderTaxBps ?? 0) > 0 ? (
-                          <span className="rounded border border-status-warning-border bg-status-warning-bg px-1.5 py-0.5 font-mono text-[10px] font-bold text-status-warning-text tabular-nums">
+                          <span className="rounded border border-status-warning-border bg-status-warning-bg px-1.5 py-0.5 font-mono text-[11px] font-bold text-status-warning-text tabular-nums">
                             {m.tenderTaxLabel ?? `+${formatBpsLabel(m.tenderTaxBps!)}%`}
                           </span>
                         ) : null}
                         {showDual && secondaryCurrency && m.currency === baseCurrency && minorVal > 0 ? (
-                          <span className="font-mono text-[10px] font-semibold text-primary tabular-nums">(≈ {formatMinorUnits(secEquiv, secondaryCurrency)})</span>
+                          <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">(≈ {formatMinorUnits(secEquiv, secondaryCurrency)})</span>
                         ) : null}
                       </button>
                       {(m.reference !== undefined || m.requiresReference) && m.enabled ? (
@@ -219,19 +219,19 @@ export function PosTenderModal({
 
             <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-xs tabular-nums">
               <div>
-                <span className="block text-[10px] text-muted-foreground">{t.paidLabel}</span>
+                <span className="block text-[11px] text-muted-foreground">{t.paidLabel}</span>
                 <span className="font-bold text-foreground">{fmtBase(summary.totalPaidUsdEquivMinor)}</span>
-                {showDual && secondaryCurrency ? <span className="block text-[10px] text-muted-foreground">{formatMinorUnits(summary.totalPaidVesEquivMinor, secondaryCurrency)}</span> : null}
+                {showDual && secondaryCurrency ? <span className="block text-[11px] text-muted-foreground">{formatMinorUnits(summary.totalPaidVesEquivMinor, secondaryCurrency)}</span> : null}
               </div>
               <div>
-                <span className="block text-[10px] text-muted-foreground">{t.remainingLabel}</span>
+                <span className="block text-[11px] text-muted-foreground">{t.remainingLabel}</span>
                 <span className={`font-bold ${summary.remainingUsdMinor > 0 ? 'text-status-warning-text' : 'text-status-success-text'}`}>{fmtBase(summary.remainingUsdMinor)}</span>
-                {showDual && secondaryCurrency ? <span className="block text-[10px] text-muted-foreground">{formatMinorUnits(summary.remainingVesMinor, secondaryCurrency)}</span> : null}
+                {showDual && secondaryCurrency ? <span className="block text-[11px] text-muted-foreground">{formatMinorUnits(summary.remainingVesMinor, secondaryCurrency)}</span> : null}
               </div>
               <div>
-                <span className="block text-[10px] text-muted-foreground">{t.changeLabel}</span>
+                <span className="block text-[11px] text-muted-foreground">{t.changeLabel}</span>
                 <span className="font-bold text-status-success-text">{fmtBase(summary.changeUsdMinor)}</span>
-                {showDual && secondaryCurrency ? <span className="block text-[10px] text-status-success-text">{formatMinorUnits(summary.changeVesMinor, secondaryCurrency)}</span> : null}
+                {showDual && secondaryCurrency ? <span className="block text-[11px] text-status-success-text">{formatMinorUnits(summary.changeVesMinor, secondaryCurrency)}</span> : null}
               </div>
             </div>
           </div>
@@ -251,6 +251,7 @@ export function PosTenderModal({
             <PosVirtualKeypad
               value={activeMethod.amountInput}
               replaceOnFirstInput={true}
+              submitLabel={locale === 'en' ? 'Apply' : 'Aplicar'}
               onChange={(next) => updateMethodAmount(activeMethod.key, next)}
               onSubmit={() => {
                 if (canConfirmTender && !submitting) {

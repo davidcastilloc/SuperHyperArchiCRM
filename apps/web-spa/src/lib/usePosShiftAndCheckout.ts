@@ -11,8 +11,6 @@ import {
   savePersistedPosState,
   type CheckoutCustomerOverride,
   type CompletedPosReceiptSnapshot,
-  type PersistedPosState,
-  type PosCheckoutPayloadInput,
   type PosSelectedCustomer,
   type ZReportSummary,
 } from './posCheckoutHelpers';
@@ -30,8 +28,6 @@ export {
   savePersistedPosState,
   type CheckoutCustomerOverride,
   type CompletedPosReceiptSnapshot,
-  type PersistedPosState,
-  type PosCheckoutPayloadInput,
   type PosSelectedCustomer,
   type ZReportSummary,
 };

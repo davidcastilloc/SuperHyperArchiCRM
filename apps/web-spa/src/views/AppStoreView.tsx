@@ -9,6 +9,8 @@ import { RegionalCommerceSettingsPanel, type AppStoreTogglePayload } from './Reg
 
 export type AppStoreTabId = 'modules' | 'regional';
 
+const EMPTY_BRANCHES: ActiveBranchOption[] = [];
+
 interface AppStoreViewProps {
   fallbackProfile: ActiveMarketProfile;
   rpc: ReturnType<typeof createRpcClient>;
@@ -83,7 +85,7 @@ export function AppStoreView({
     activeOrgId: marketProfile.activeOrgId,
     branches: propBranches ?? marketProfile.branches ?? fallbackProfile.branches,
   };
-  const resolvedBranches = activeProfile.branches ?? [];
+  const resolvedBranches = activeProfile.branches ?? EMPTY_BRANCHES;
   const presets = profileQuery.data?.catalog.presets ?? [];
   const protectedSet = new Set(profileQuery.data?.catalog.protectedModules ?? ['core', 'iam']);
   const allModuleIds = Array.from(
@@ -202,7 +204,7 @@ export function AppStoreView({
                       }`}
                     >
                       <span className="font-mono">{modId}</span>
-                      <span className="text-[10px] opacity-80">{isProtected ? 'fijo' : enabled ? 'ON' : 'OFF'}</span>
+                      <span className="text-[11px] opacity-80">{isProtected ? 'fijo' : enabled ? 'ON' : 'OFF'}</span>
                     </button>
                   );
                 })}

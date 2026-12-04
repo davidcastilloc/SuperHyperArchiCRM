@@ -8,7 +8,7 @@ import migration0003Sql from '../../../db-d1/migrations/0003_phase3_pos_wms_regi
 import { preparePaymentsAndSettleTender } from '../src/commands/pos-checkout-payments.js';
 import { prepareCheckoutLines, type CheckoutProductRow } from '../src/commands/pos-checkout-pricing.js';
 import { posSalesCheckoutInputSchema } from '../src/commands/pos-schemas.js';
-import { posSalesCheckoutCommand, posShiftsOpenCommand } from '../src/index.js';
+import { posSalesCheckoutCommand, posShiftsCloseCommand, posShiftsOpenCommand } from '../src/index.js';
 import type { ScopedAccountRow } from '../src/lib/pos-helpers.js';
 import {
   applySqlScript,
@@ -266,5 +266,46 @@ describe('@shac/mod-pos regional checkout (tip, surcharge, tax-exempt)', () => {
       isTaxExempt: true,
       taxExemptCertificateRef: 'EXEMPT-501C3-99',
     });
+  });
+
+  it('omits zero-balance VES from US single-currency Z-Report plainTextReport', async () => {
+    const baseCtx = makePosCtx(env.DB, env.BRANCH_DO, {
+      orgId: 'org_a_other',
+      orgPath: '/org_a_other',
+    });
+    const usCtx = {
+      ...baseCtx,
+      profile: {
+        ...baseCtx.profile,
+        regionPack: 'us' as const,
+        currency: {
+          baseCurrency: 'USD',
+          operatingCurrencies: ['USD'],
+          rateSource: 'manual' as const,
+          enforceAccountCurrencyMatch: true,
+        },
+      },
+    };
+    const opened = await posShiftsOpenCommand.handler(
+      usCtx,
+      posShiftsOpenCommand.inputSchema.parse({
+        clientMutationId: 'us-zreport-open-1',
+        orgId: 'org_a_other',
+        registerId: 'REG-US-1',
+        cashierName: 'Alice US',
+        initialBalancesMinor: { USD: 5000, VES: 0 },
+      }),
+    );
+    const closed = await posShiftsCloseCommand.handler(
+      usCtx,
+      posShiftsCloseCommand.inputSchema.parse({
+        clientMutationId: 'us-zreport-close-1',
+        orgId: 'org_a_other',
+        shiftId: opened.shiftId,
+        actualCountedBalancesMinor: { USD: 5000, VES: 0 },
+      }),
+    );
+    expect(closed.plainTextReport).toContain('"USD":5000');
+    expect(closed.plainTextReport).not.toContain('VES');
   });
 });
