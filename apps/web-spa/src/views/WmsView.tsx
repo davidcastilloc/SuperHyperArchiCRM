@@ -1,39 +1,50 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, PackageCheck, Send } from 'lucide-react';
-import { DataTable, PageHeader, SegmentedTabs, StatusBadge, type DataTableColumn } from '@shac/ui';
+import { AlertTriangle, MapPin, PackageCheck, ScanBarcode, Snowflake, Truck } from 'lucide-react';
+import { DataTable, KpiCard, PageHeader, SegmentedTabs, StatusBadge, type DataTableColumn } from '@shac/ui';
+import { useLocale } from '../lib/marketProfile';
 import { findProductByScanCode, useGlobalBarcodeHid } from '../lib/usePosScanner';
+import { computeWmsFefoKpis, parseWmsGs1Scan, rankFefoLots, type RankedFefoLot } from '../lib/wmsHelpers';
+import { getWmsStrings } from '../lib/wmsLocale';
 import { INPUT_CLS, parseMajorToMinor, parseNonNegInt, readApiError, type Phase2ViewProps } from './phase2-format';
+import { WmsFefoInspectorCard, type WmsLotItem } from './WmsFefoInspectorCard';
+import { WmsPickingWorkbench, type PickingDraftLine } from './WmsPickingWorkbench';
+
+export { classifyFefoLotStatus } from '../lib/wmsHelpers';
 
 type WmsTab = 'receive' | 'balances' | 'picking';
+type LotFilter = 'all' | 'fefoSoon' | 'valid' | 'blocked' | 'coldChain';
 
-export function classifyFefoLotStatus(
-  expiryEpochMs: number | null | undefined,
-  quarantineStatus: string | undefined,
-  nowMs = Date.now(),
-): { label: string; tone: 'success' | 'warning' | 'error'; selectable: boolean } {
-  const q = (quarantineStatus ?? '').toUpperCase();
-  if (q === 'QUARANTINE' || q === 'REJECTED' || q === 'RECALLED') {
-    return { label: 'BLOQUEADO · Cuarentena', tone: 'error', selectable: false };
-  }
-  if (expiryEpochMs != null && expiryEpochMs <= nowMs) {
-    return { label: 'BLOQUEADO · Vencido', tone: 'error', selectable: false };
-  }
-  if (expiryEpochMs != null) {
-    const daysLeft = Math.ceil((expiryEpochMs - nowMs) / 86_400_000);
-    if (daysLeft <= 30) {
-      return { label: `FEFO · Vence ${daysLeft}d`, tone: 'warning', selectable: true };
-    }
-  }
-  return { label: 'Vigente', tone: 'success', selectable: true };
+interface ProductRow {
+  id: string;
+  sku: string;
+  name: string;
+  gtin?: string | null;
+  barcode?: string | null;
 }
 
-/** 360px Colector WMS por pestañas: Recepción FEFO, Semáforo de Lotes y Picking Doble Partida. */
+interface LocationRow {
+  id: string;
+  code: string;
+  name: string;
+  locationKind: string;
+  isColdChain?: boolean;
+}
+
+function formatUtcDate(epochMs: number | null | undefined): string {
+  return epochMs != null && Number.isFinite(epochMs) ? new Date(epochMs).toISOString().slice(0, 10) : '—';
+}
+
+/** Stitch 5A Consola WMS & Semáforo FEFO + Recepción GS1-128 + Picking Doble Partida. */
 export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
+  const [locale] = useLocale();
+  const s = getWmsStrings(locale);
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<WmsTab>('receive');
-  const [sourceLocationId, setSourceLocationId] = useState('');
-  const [destLocationId, setDestLocationId] = useState('');
+  const [tab, setTab] = useState<WmsTab>('balances');
+  const [lotFilter, setLotFilter] = useState<LotFilter>('all');
+  const [scanText, setScanText] = useState('');
+  const [scanFilter, setScanFilter] = useState('');
+  const [selectedLotKey, setSelectedLotKey] = useState<string | null>(null);
   const [binCode, setBinCode] = useState('');
   const [productId, setProductId] = useState('');
   const [lotCode, setLotCode] = useState('LOT-MAIN-01');
@@ -41,9 +52,8 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
   const [unitCostMajor, setUnitCostMajor] = useState('7.00');
   const [expiryDate, setExpiryDate] = useState('');
   const [gs1Barcode, setGs1Barcode] = useState('');
-  const [demandedUnits, setDemandedUnits] = useState('10');
-  const [doneUnits, setDoneUnits] = useState('6');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [pickingLines, setPickingLines] = useState<PickingDraftLine[]>([]);
+  const [feedback, setFeedback] = useState<{ tone: 'info' | 'warning'; text: string } | null>(null);
 
   const productsQuery = useQuery({
     queryKey: ['catalog', 'products', 'wms-select'],
@@ -58,25 +68,18 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
     queryKey: ['wms', 'locations', 'wms-select'],
     queryFn: async () => {
       const res = await rpc.api.wms.locations.$get();
-      if (!res.ok) return { items: [] as Array<{ id: string; code: string; name: string; locationKind: string }> };
+      if (!res.ok) return { items: [] as LocationRow[] };
       return res.json();
     },
   });
 
-  const products = productsQuery.data?.items ?? [];
-  const locations = locationsQuery.data?.items ?? [];
-  const activeProductId = productId || products[0]?.id || '';
-
   const balancesQuery = useQuery({
-    queryKey: ['wms', 'balances', activeProductId],
+    queryKey: ['wms', 'balances'],
     queryFn: async () => {
-      const res = await rpc.api.branch.inventory.balances.$get({
-        query: activeProductId ? { productId: activeProductId } : {},
-      });
+      const res = await rpc.api.branch.inventory.balances.$get({ query: {} });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
-    enabled: tab === 'balances',
   });
 
   const pickingsQuery = useQuery({
@@ -88,16 +91,48 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
     },
   });
 
-  useGlobalBarcodeHid((code) => {
-    const match = findProductByScanCode(products, code);
-    if (match) {
-      setProductId(match.id);
-      setFeedback(`Escaneado SKU: ${match.sku} · ${match.name}`);
-    } else {
-      setGs1Barcode(code);
-      setFeedback(`Código GS1/Barra capturado: ${code}`);
+  const products = (productsQuery.data?.items ?? []) as ProductRow[];
+  const locations = (locationsQuery.data?.items ?? []) as LocationRow[];
+  const pickings = pickingsQuery.data?.items ?? [];
+  const activeProductId = productId || products[0]?.id || '';
+  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const coldBins = useMemo(() => new Set(locations.filter((l) => l.isColdChain).map((l) => l.code)), [locations]);
+
+  const rawLots = ((balancesQuery.data as { lots?: WmsLotItem[] } | undefined)?.lots ?? []);
+  const rankedLots = useMemo(() => rankFefoLots(rawLots, Date.now(), locale), [rawLots, locale]);
+  const kpis = useMemo(() => computeWmsFefoKpis(rawLots), [rawLots]);
+
+  function handleBarcodeScan(rawCode: string) {
+    const code = rawCode.trim();
+    if (!code) {
+      setScanFilter('');
+      return;
     }
-  });
+    const gs1 = parseWmsGs1Scan(code);
+    const matchedProd = (gs1.gtin ? findProductByScanCode(products.map((p) => ({ ...p, basePriceMinor: 0 })), gs1.gtin) : null)
+      ?? findProductByScanCode(products.map((p) => ({ ...p, basePriceMinor: 0 })), code);
+    if (matchedProd) setProductId(matchedProd.id);
+    if (gs1.isGs1) {
+      setGs1Barcode(code);
+      if (gs1.lotCode) setLotCode(gs1.lotCode);
+      if (gs1.expiryDate) setExpiryDate(gs1.expiryDate);
+      setScanFilter(gs1.lotCode ?? gs1.gtin ?? '');
+      setFeedback(
+        gs1.validCheckDigit
+          ? { tone: 'info', text: `${s.scanner.gs1ParsedBadge}: ${gs1.lotCode ?? gs1.gtin ?? code}` }
+          : { tone: 'warning', text: s.scanner.invalidCheckDigit },
+      );
+    } else {
+      setScanFilter(code);
+      setFeedback({ tone: 'info', text: matchedProd ? `${matchedProd.sku} · ${matchedProd.name}` : code });
+    }
+    const target = rankedLots.find(
+      (l) => l.lotCode.toLowerCase() === (gs1.lotCode ?? code).toLowerCase() || (l.binCode ?? '').toLowerCase() === code.toLowerCase(),
+    );
+    if (target) setSelectedLotKey(`${target.lotId ?? target.id ?? target.lotCode}:${target.binCode ?? 'MAIN'}`);
+  }
+
+  useGlobalBarcodeHid(handleBarcodeScan);
 
   const receiveLotMutation = useMutation({
     mutationFn: async () => {
@@ -117,169 +152,157 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
       return res.json();
     },
     onSuccess: () => {
-      setFeedback(`Lote ${lotCode} recibido (${receiveQty}u) en ${vocabulary.branchSingular}`);
+      setFeedback({ tone: 'info', text: `${lotCode} (${receiveQty}u) · ${vocabulary.branchSingular}` });
       void queryClient.invalidateQueries({ queryKey: ['wms', 'balances'] });
     },
-    onError: (err) => setFeedback(err.message),
+    onError: (err) => setFeedback({ tone: 'warning', text: err.message }),
   });
 
-  const dispatchMutation = useMutation({
-    mutationFn: async () => {
-      const demandedMicros = Math.max(1, parseNonNegInt(demandedUnits, 1)) * 1_000_000;
-      const doneMicros = parseNonNegInt(doneUnits, 0) * 1_000_000;
-      const src = sourceLocationId || locations[0]?.id || 'loc_bin_main';
-      const dst = destLocationId || locations[1]?.id || 'loc_customer';
-      const res = await rpc.api.wms.pickings.process.$post({
-        json: {
-          clientMutationId: crypto.randomUUID(),
-          operationKind: 'outgoing_ship',
-          sourceLocationId: src,
-          destLocationId: dst,
-          lines: [
-            {
-              productId: activeProductId.trim(),
-              ...(gs1Barcode.trim() ? { gs1RawBarcode: gs1Barcode.trim() } : {}),
-              demandedQtyMicros: demandedMicros,
-              doneQtyMicros: doneMicros,
-            },
-          ],
-        },
-      });
-      if (!res.ok) throw await readApiError(res);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      void queryClient.invalidateQueries({ queryKey: ['wms', 'pickings'] });
-      setFeedback(
-        data.backorderPicking
-          ? `Picking ${data.pickingNumber} procesado · Backorder: ${data.backorderPicking.pickingNumber}`
-          : `Picking ${data.pickingNumber} completado`,
+  const filteredLots = useMemo(() => {
+    const q = scanFilter.trim().toLowerCase();
+    return rankedLots.filter((lot) => {
+      if (lotFilter === 'fefoSoon' && !(lot.status.selectable && lot.status.tone === 'warning')) return false;
+      if (lotFilter === 'valid' && !(lot.status.selectable && lot.status.tone === 'success')) return false;
+      if (lotFilter === 'blocked' && lot.status.selectable) return false;
+      if (lotFilter === 'coldChain' && !coldBins.has(lot.binCode ?? '')) return false;
+      if (!q) return true;
+      const prod = productById.get(lot.productId);
+      return (
+        lot.lotCode.toLowerCase().includes(q) ||
+        (lot.binCode ?? '').toLowerCase().includes(q) ||
+        (prod?.sku ?? '').toLowerCase().includes(q) ||
+        (prod?.name ?? '').toLowerCase().includes(q)
       );
-    },
-    onError: (err) => setFeedback(err.message),
-  });
+    });
+  }, [rankedLots, lotFilter, scanFilter, coldBins, productById]);
 
-  const pickings = pickingsQuery.data?.items ?? [];
-  type PickingRow = (typeof pickings)[number];
-  const pickingCols: DataTableColumn<PickingRow>[] = [
-    { id: 'num', header: 'Picking', cell: (p) => <span className="font-mono text-xs font-medium">{p.pickingNumber}</span> },
-    { id: 'route', header: 'Origen / Destino', cell: (p) => <span className="inline-flex items-center gap-1 font-mono text-[11px]">{p.sourceLocationId} <ArrowRight className="size-3" /> {p.destLocationId}</span> },
-    { id: 'st', header: 'Estado', cell: (p) => <StatusBadge label={p.status} tone={p.status === 'done' ? 'success' : 'warning'} appearance="dot" /> },
-  ];
+  const getLotKey = (l: RankedFefoLot<WmsLotItem>) => `${l.lotId ?? l.id ?? l.lotCode}:${l.binCode ?? 'MAIN'}`;
+  const selectedLot = filteredLots.find((l) => getLotKey(l) === selectedLotKey) ?? filteredLots[0] ?? null;
 
-  const lots = ((balancesQuery.data as { lots?: Array<{ id?: string; lotCode: string; availableQty: number; expiryEpochMs?: number | null; quarantineStatus?: string }> } | undefined)?.lots ?? [])
-    .slice()
-    .sort((a, b) => (a.expiryEpochMs ?? Number.MAX_SAFE_INTEGER) - (b.expiryEpochMs ?? Number.MAX_SAFE_INTEGER));
+  function handleDispatchLot(lot: RankedFefoLot<WmsLotItem>) {
+    const prod = productById.get(lot.productId);
+    const label = prod ? `${prod.name} · ${prod.sku}` : lot.productId;
+    setPickingLines((prev) => {
+      const idx = prev.findIndex((x) => x.lotCode === lot.lotCode && x.productId === lot.productId);
+      if (idx >= 0) return prev;
+      return [...prev, { key: `${lot.productId}:${lot.lotCode}:${Date.now()}`, productId: lot.productId, productLabel: label, lotId: lot.lotId ?? lot.id ?? null, lotCode: lot.lotCode, fefoRank: lot.fefoRank, demandedUnits: 1, doneUnits: 1 }];
+    });
+    setTab('picking');
+  }
 
-  type LotRow = (typeof lots)[number];
-  const lotCols: DataTableColumn<LotRow>[] = [
-    { id: 'lot', header: 'Lote', cell: (l) => <span className="font-mono text-xs font-medium">{l.lotCode}</span> },
-    { id: 'qty', header: 'Disp.', align: 'right', cell: (l) => <span className="font-mono text-xs tabular-nums">{l.availableQty}</span> },
+  const lotCols: DataTableColumn<RankedFefoLot<WmsLotItem>>[] = [
+    { id: 'rank', header: s.table.rank, cell: (l) => <span className={`font-mono text-xs font-semibold tabular-nums ${l.fefoRank ? 'text-status-warning-text' : 'text-muted-foreground/60'}`}>{l.fefoRank ? `#${l.fefoRank}` : '—'}</span> },
     {
-      id: 'fefo',
-      header: 'Semáforo FEFO',
+      id: 'product',
+      header: s.table.product,
       cell: (l) => {
-        const st = classifyFefoLotStatus(l.expiryEpochMs ?? null, l.quarantineStatus);
-        return <StatusBadge label={st.label} tone={st.tone} appearance="dot" />;
+        const p = productById.get(l.productId);
+        return <div className="min-w-28"><p className="text-xs font-medium text-foreground">{p?.name ?? l.productId}</p><p className="font-mono text-[11px] text-muted-foreground">{p?.sku ?? l.productId}</p></div>;
       },
     },
+    { id: 'lot', header: s.table.lot, cell: (l) => <span className="font-mono text-xs font-semibold">{l.lotCode}</span> },
+    { id: 'bin', header: s.table.bin, cell: (l) => <span className="inline-flex items-center gap-1 font-mono text-xs">{coldBins.has(l.binCode ?? '') ? <Snowflake className="size-3 text-primary" /> : null}{l.binCode ?? 'MAIN'}</span> },
+    { id: 'qty', header: s.table.available, align: 'right', cell: (l) => <span className="font-mono text-xs font-semibold tabular-nums">{l.availableQty} u</span> },
+    { id: 'exp', header: s.table.expiry, cell: (l) => <span className="font-mono text-xs tabular-nums">{formatUtcDate(l.expiryEpochMs)}</span> },
+    { id: 'fefo', header: s.table.status, cell: (l) => <StatusBadge label={l.status.label} tone={l.status.tone} /> },
+  ];
+
+  const pendingPickings = pickings.filter((p) => p.status !== 'done' && p.status !== 'cancelled').length;
+  const topologyLabel = locale === 'en' ? 'Topology & Bins' : 'Topología & Bins';
+  const filterOptions: Array<{ id: LotFilter; label: string }> = [
+    { id: 'all', label: s.filters.all },
+    { id: 'fefoSoon', label: s.filters.fefoSoon },
+    { id: 'valid', label: s.filters.valid },
+    { id: 'blocked', label: s.filters.blocked },
+    { id: 'coldChain', label: s.filters.coldChain },
   ];
 
   return (
     <section className="space-y-4" data-slot="wms-view">
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-1 sm:hidden" data-slot="wms-handheld-switcher">
+        <span className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-2 text-xs font-semibold text-primary-foreground">
+          <ScanBarcode className="size-3.5" /><span>{s.fleet.scannerTab}</span>
+        </span>
+        <a href="/labels-fleet" className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+          <Truck className="size-3.5" /><span>{s.fleet.epodTab}</span>
+        </a>
+      </div>
+
       <PageHeader
-        title="WMS Colector FEFO"
-        description={`Recepción, semáforo de vencimientos y picking en ${vocabulary.branchSingular}.`}
-        onRefresh={() => void pickingsQuery.refetch()}
+        title={s.header.title}
+        description={`${s.header.subtitle} · ${vocabulary.branchSingular}`}
+        onRefresh={() => { void balancesQuery.refetch(); void pickingsQuery.refetch(); }}
         actions={
-          <SegmentedTabs
-            activeId={tab}
-            onSelect={(v) => setTab(v as WmsTab)}
-            tabs={[
-              { id: 'receive', label: '1. Recibir Lote' },
-              { id: 'balances', label: '2. Semáforo FEFO' },
-              { id: 'picking', label: '3. Picking' },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedTabs
+              activeId={tab}
+              onSelect={(v) => setTab(v as WmsTab)}
+              tabs={[
+                { id: 'receive', label: s.tabs.receive },
+                { id: 'balances', label: s.tabs.balances },
+                { id: 'picking', label: s.tabs.picking },
+              ]}
+            />
+            <a href="/wms-locations" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground shadow-xs hover:bg-muted">
+              <MapPin className="size-3.5 text-primary" /><span>{topologyLabel}</span>
+            </a>
+          </div>
         }
       />
 
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard title={s.kpis.activeLots} value={kpis.activeLots} comparisonLabel={`${products.length} SKUs · ${kpis.totalAvailableUnits} u`} />
+        <KpiCard title={s.kpis.expiringSoon} value={kpis.expiringSoonCount} comparisonLabel={s.filters.fefoSoon} />
+        <KpiCard title={s.kpis.blockedLots} value={kpis.blockedCount} comparisonLabel={s.filters.blocked} />
+        <KpiCard title="Pickings" value={pendingPickings} comparisonLabel={`${pickings.length} total`} />
+      </div>
+
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); handleBarcodeScan(scanText); }} className="flex flex-1 items-center gap-2 rounded-xl border-2 border-primary/40 bg-card px-3 py-1.5 shadow-xs">
+          <ScanBarcode className="size-4 shrink-0 text-primary" />
+          <input value={scanText} onChange={(e) => { setScanText(e.target.value); if (!e.target.value.trim()) setScanFilter(''); }} placeholder={s.scanner.placeholder} className="h-9 flex-1 bg-transparent font-mono text-xs text-foreground outline-none" />
+          <span className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground sm:inline">HID READY</span>
+          <button type="submit" className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground">{s.scanner.scanBtn}</button>
+        </form>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filterOptions.map((opt) => (
+            <button key={opt.id} type="button" onClick={() => setLotFilter(opt.id)} className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition-colors ${lotFilter === opt.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-muted-foreground hover:text-foreground'}`}>
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {feedback ? (
-        <p className="rounded-md border border-status-info-border bg-status-info-bg px-3 py-2 text-xs font-medium text-status-info-text">
-          {feedback}
+        <p role={feedback.tone === 'warning' ? 'alert' : 'status'} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium ${feedback.tone === 'warning' ? 'border-status-warning-border bg-status-warning-bg text-status-warning-text' : 'border-status-info-border bg-status-info-bg text-status-info-text'}`}>
+          {feedback.tone === 'warning' ? <AlertTriangle className="size-3.5 shrink-0" /> : null}<span>{feedback.text}</span>
         </p>
       ) : null}
 
+      {tab === 'balances' ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.85fr_1fr]">
+          <DataTable columns={lotCols} data={filteredLots} getRowId={getLotKey} selectedRowId={selectedLot ? getLotKey(selectedLot) : null} onRowClick={(l) => setSelectedLotKey(getLotKey(l))} loading={balancesQuery.isLoading} emptyTitle={s.table.emptyTitle} />
+          <WmsFefoInspectorCard lot={selectedLot} productName={selectedLot ? productById.get(selectedLot.productId)?.name : undefined} productSku={selectedLot ? productById.get(selectedLot.productId)?.sku : undefined} locations={locations} rpc={rpc} onDispatchLot={handleDispatchLot} onStatus={(msg) => setFeedback({ tone: 'info', text: msg })} />
+        </div>
+      ) : null}
+
       {tab === 'receive' ? (
-        <form
-          onSubmit={(e: FormEvent) => { e.preventDefault(); receiveLotMutation.mutate(); }}
-          className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs"
-        >
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); receiveLotMutation.mutate(); }} className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Producto (o escanea SKU)</span>
-              <select value={activeProductId} onChange={(e) => setProductId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>
-                {products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
-              </select>
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Ubicación / Bin</span>
-              <select value={binCode} onChange={(e) => setBinCode(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>
-                <option value="">Bin Principal</option>
-                {locations.map((loc) => <option key={loc.id} value={loc.code}>{loc.code} · {loc.name}</option>)}
-              </select>
-            </label>
-            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Código de Lote</span><input value={lotCode} onChange={(e) => setLotCode(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono`} /></label>
-            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Cantidad</span><input type="number" min={1} value={receiveQty} onChange={(e) => setReceiveQty(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
-            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Costo Unitario (USD)</span><input value={unitCostMajor} onChange={(e) => setUnitCostMajor(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
-            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Fecha de Vencimiento (FEFO)</span><input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono`} /></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.product}</span><select value={activeProductId} onChange={(e) => setProductId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>{products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}</select></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.bin}</span><select value={binCode} onChange={(e) => setBinCode(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}><option value="">{s.receive.defaultBin}</option>{locations.map((loc) => <option key={loc.id} value={loc.code}>{loc.code} · {loc.name}</option>)}</select></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.lotCode}</span><input value={lotCode} onChange={(e) => setLotCode(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono`} /></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.qty}</span><input type="number" min={1} value={receiveQty} onChange={(e) => setReceiveQty(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.unitCost}</span><input value={unitCostMajor} onChange={(e) => setUnitCostMajor(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.expiryDate}</span><input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono`} /></label>
           </div>
-          <button type="submit" disabled={receiveLotMutation.isPending || !activeProductId} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground">
-            <PackageCheck className="size-4" /><span>{receiveLotMutation.isPending ? 'Registrando...' : 'Recibir Lote en Almacén'}</span>
-          </button>
+          {gs1Barcode ? <p className="rounded border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">GS1: {gs1Barcode}</p> : null}
+          <button type="submit" disabled={receiveLotMutation.isPending || !activeProductId} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"><PackageCheck className="size-4" /><span>{receiveLotMutation.isPending ? s.receive.submittingBtn : s.receive.submitBtn}</span></button>
         </form>
       ) : null}
 
-      {tab === 'balances' ? (
-        <div className="space-y-3">
-          <label className="block space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">Filtrar Producto</span>
-            <select value={activeProductId} onChange={(e) => setProductId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
-            </select>
-          </label>
-          <DataTable columns={lotCols} data={lots} getRowId={(l) => l.id ?? l.lotCode} loading={balancesQuery.isLoading} emptyTitle="Sin lotes disponibles" />
-        </div>
-      ) : null}
-
       {tab === 'picking' ? (
-        <div className="space-y-4">
-          <form onSubmit={(e: FormEvent) => { e.preventDefault(); dispatchMutation.mutate(); }} className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">Origen</span>
-                <select value={sourceLocationId} onChange={(e) => setSourceLocationId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>
-                  <option value="loc_bin_main">Almacén Principal (loc_bin_main)</option>
-                  {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.code} · {loc.name}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">Destino</span>
-                <select value={destLocationId} onChange={(e) => setDestLocationId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>
-                  <option value="loc_customer">Despacho Cliente (loc_customer)</option>
-                  {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.code} · {loc.name}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Solicitado</span><input type="number" min={1} value={demandedUnits} onChange={(e) => setDemandedUnits(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
-              <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Despachado (menor = Backorder)</span><input type="number" min={0} value={doneUnits} onChange={(e) => setDoneUnits(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
-            </div>
-            <label className="block space-y-1 text-xs"><span className="font-medium text-muted-foreground">GS1-128 / Barcode (opcional)</span><input value={gs1Barcode} onChange={(e) => setGs1Barcode(e.target.value)} placeholder="(01)0759123...(10)LOT..." className={`${INPUT_CLS} h-11 w-full font-mono`} /></label>
-            <button type="submit" disabled={dispatchMutation.isPending || !activeProductId} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground">
-              <Send className="size-4" /><span>{dispatchMutation.isPending ? 'Procesando...' : 'Procesar Picking Doble Partida'}</span>
-            </button>
-          </form>
-          <DataTable columns={pickingCols} data={pickings} getRowId={(p) => p.id} loading={pickingsQuery.isLoading} emptyTitle="Sin pickings registrados" />
-        </div>
+        <WmsPickingWorkbench rpc={rpc} products={products} locations={locations} pickings={pickings} pickingsLoading={pickingsQuery.isLoading} lines={pickingLines} onLinesChange={setPickingLines} onStatus={(msg) => setFeedback({ tone: 'info', text: msg })} />
       ) : null}
     </section>
   );
