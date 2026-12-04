@@ -175,7 +175,7 @@ function sanitizeCommerce(commerce: RegionalCommerceConfig): RegionalCommerceCon
       return {
         blindMode: Boolean(cc.blindMode),
         enableRecountGate: Boolean(cc.enableRecountGate),
-        varianceToleranceMinor: Number.isFinite(rawTol) ? Math.max(0, Math.trunc(rawTol)) : 0,
+        varianceToleranceMinor: Number.isFinite(rawTol) ? Math.min(10_000_000, Math.max(0, Math.trunc(rawTol))) : 0,
         requireReasonOnVariance: Boolean(cc.requireReasonOnVariance),
         requireSupervisorPinOnVariance: Boolean(cc.requireSupervisorPinOnVariance),
       };

@@ -174,6 +174,12 @@ export function formatDenominationSummary(
     .join(' · ');
 }
 
+const CHALLENGE_ERROR_STATUS: Record<string, number> = {
+  VARIANCE_CONFIRMATION_REQUIRED: 409,
+  SUPERVISOR_PIN_REQUIRED: 401,
+  VARIANCE_REASON_REQUIRED: 400,
+};
+
 export function parseVarianceChallengeError(err: unknown): VarianceChallengeInfo | null {
   if (!err || typeof err !== 'object') return null;
   const record = err as {
@@ -183,8 +189,9 @@ export function parseVarianceChallengeError(err: unknown): VarianceChallengeInfo
     error?: { code?: unknown; details?: unknown };
   };
   const code = typeof record.code === 'string' ? record.code : record.error?.code;
-  if (code !== 'VARIANCE_CONFIRMATION_REQUIRED') return null;
-  if (record.status !== undefined && record.status !== 409) return null;
+  const expectedStatus = typeof code === 'string' ? CHALLENGE_ERROR_STATUS[code] : undefined;
+  if (expectedStatus === undefined) return null;
+  if (record.status !== undefined && record.status !== expectedStatus) return null;
 
   const rawDetails = (record.details ?? record.error?.details ?? {}) as Record<string, unknown>;
   const rawCurrencies = Array.isArray(rawDetails.exceededCurrencies) ? rawDetails.exceededCurrencies : [];
@@ -192,8 +199,8 @@ export function parseVarianceChallengeError(err: unknown): VarianceChallengeInfo
     exceededCurrencies: rawCurrencies
       .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
       .map((c) => c.trim().toUpperCase()),
-    requiresReason: Boolean(rawDetails.requiresReason),
-    requiresSupervisorPin: Boolean(rawDetails.requiresSupervisorPin),
+    requiresReason: Boolean(rawDetails.requiresReason) || code === 'VARIANCE_REASON_REQUIRED',
+    requiresSupervisorPin: Boolean(rawDetails.requiresSupervisorPin) || code === 'SUPERVISOR_PIN_REQUIRED',
   };
 }
 

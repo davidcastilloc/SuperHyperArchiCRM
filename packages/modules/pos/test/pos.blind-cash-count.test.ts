@@ -241,9 +241,52 @@ describe('@shac/mod-pos blind cash count, supervisor PIN & rich Z-report', () =>
     expect(row?.plainTextReport).toContain('DENOMINACIONES');
     expect(row?.plainTextReport).toContain('Elena Supervisora');
 
-    const custom = JSON.parse(row?.customFields ?? '{}') as Record<string, unknown>;
-    expect(custom.denominationCounts).toEqual(denominations);
-    expect(custom.recountAttempts).toBe(1);
-    expect(custom.auditedByName).toBe('Elena Supervisora');
+    const rowCustom = JSON.parse(row?.customFields ?? '{}') as Record<string, unknown>;
+    expect(rowCustom.denominationCounts).toEqual(denominations);
+    expect(rowCustom.recountAttempts).toBe(1);
+    expect(rowCustom.auditedByName).toBe('Elena Supervisora');
+  });
+
+  it('supports enableRecountGate=false direct 401 PIN challenge and 6-digit SESSION_KV delegation PINs', async () => {
+    const baseCtx = makePosCtx(env.DB, env.BRANCH_DO);
+    const kvStore = new Map<string, string>();
+    const activeHash = await sha256Hex('654321');
+    const expiredHash = await sha256Hex('111222');
+    kvStore.set(`delegation:${expiredHash}`, JSON.stringify({
+      userId: 'usr_cashier_1', tenantId: 'ten_a', orgId: 'org_a', orgPath: '/org_a',
+      perms: ['pos.shifts.audit'], delegatedById: 'usr_supervisor_audit', expiresAt: nowSec - 60,
+    }));
+    kvStore.set(`delegation:${activeHash}`, JSON.stringify({
+      userId: 'usr_cashier_1', tenantId: 'ten_a', orgId: 'org_a', orgPath: '/org_a',
+      perms: ['pos.shifts.audit'], delegatedById: 'usr_supervisor_audit', expiresAt: nowSec + 3600,
+    }));
+    const ctx = {
+      ...baseCtx,
+      sessionKv: { get: async (k: string) => kvStore.get(k) ?? null } as unknown as NonNullable<typeof baseCtx.sessionKv>,
+      profile: {
+        ...baseCtx.profile,
+        commerce: {
+          ...(baseCtx.profile.commerce ?? getDefaultRegionalCommerceConfig('ve')),
+          cashClosing: { blindMode: true, enableRecountGate: false, varianceToleranceMinor: 0, requireReasonOnVariance: false, requireSupervisorPinOnVariance: true },
+        },
+      },
+    };
+    const opened = await posShiftsOpenCommand.handler(ctx, posShiftsOpenCommand.inputSchema.parse({
+      clientMutationId: 'blind-deleg-open', registerId: 'REG-DELEG-6', cashierName: 'Cajero Delegado', initialBalancesMinor: { USD: 5_000, VES: 0 },
+    }));
+    await expect(posShiftsCloseCommand.handler(ctx, posShiftsCloseCommand.inputSchema.parse({
+      clientMutationId: 'blind-deleg-try1', shiftId: opened.shiftId, actualCountedBalancesMinor: { USD: 4_500, VES: 0 }, confirmVariance: false,
+    }))).rejects.toMatchObject({ code: 'SUPERVISOR_PIN_REQUIRED', status: 401, details: { exceededCurrencies: ['USD'], requiresReason: false, requiresSupervisorPin: true } });
+
+    await expect(posShiftsCloseCommand.handler(ctx, posShiftsCloseCommand.inputSchema.parse({
+      clientMutationId: 'blind-deleg-exp', shiftId: opened.shiftId, actualCountedBalancesMinor: { USD: 4_500, VES: 0 }, confirmVariance: true, supervisorPin: '111222',
+    }))).rejects.toMatchObject({ code: 'INVALID_SUPERVISOR_PIN', status: 401 });
+
+    const closed = await posShiftsCloseCommand.handler(ctx, posShiftsCloseCommand.inputSchema.parse({
+      clientMutationId: 'blind-deleg-ok', shiftId: opened.shiftId, actualCountedBalancesMinor: { USD: 4_500, VES: 0 }, confirmVariance: true, supervisorPin: '654321',
+    }));
+    expect(closed.auditStatus).toBe('approved_variance');
+    expect(closed.auditedByUserId).toBe('usr_supervisor_audit');
+    expect(closed.auditedByName).toBe('Elena Supervisora');
   });
 });

@@ -205,7 +205,7 @@ export function PosCashClosingModal({
           <PosZReportView report={lastClosedReport} activeCurrencies={activeCurrencies} locale={locale} isDualCurrency={activeDual} onClose={() => { onClearReport?.(); onClose(); }} />
         ) : (
           <div className="space-y-4">
-            <SegmentedTabs tabs={tabs} activeId={effectiveTab} onSelect={setActiveTab} />
+            <SegmentedTabs tabs={tabs} activeId={effectiveTab} onSelect={(tab) => { if (!varianceChallenge) setActiveTab(tab); }} />
             {isLumpSum ? (
               <div className="mx-auto max-w-md space-y-3">
                 {varianceChallenge ? (
@@ -257,7 +257,7 @@ export function PosCashClosingModal({
 
                 <div className="space-y-3">
                   <div className="rounded-xl border border-border bg-muted/30 p-3">
-                    <span className="block text-[11px] font-semibold tracking-wide text-muted-foreground">{c.screen4a.declaredTotalLabel.toUpperCase()}:</span>
+                    <span className="block text-[11px] font-semibold tracking-wide text-muted-foreground">{(policy.blindMode ? c.screen4a.declaredTotalLabel : (locale === 'en' ? 'Declared Total' : 'Total Declarado')).toUpperCase()}:</span>
                     <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2 font-mono text-lg font-bold text-foreground tabular-nums">
                       {activeCurrencies.map((cur) => <span key={cur}>{fmtAmt(declaredTotals[cur] ?? 0, cur)}</span>)}
                     </div>

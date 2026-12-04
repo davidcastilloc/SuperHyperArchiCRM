@@ -95,8 +95,19 @@ describe('POS Blind Cash Count Engine & Settings Policy (Task 3)', () => {
       requiresSupervisorPin: true,
     });
 
-    const err400 = new ShacApiError(400, 'VARIANCE_REASON_REQUIRED', 'Missing reason');
-    expect(parseVarianceChallengeError(err400)).toBeNull();
+    const err401Challenge = new ShacApiError(401, 'SUPERVISOR_PIN_REQUIRED', 'PIN required', { exceededCurrencies: ['USD'] });
+    expect(parseVarianceChallengeError(err401Challenge)).toEqual({
+      exceededCurrencies: ['USD'],
+      requiresReason: false,
+      requiresSupervisorPin: true,
+    });
+    const err400Reason = new ShacApiError(400, 'VARIANCE_REASON_REQUIRED', 'Missing reason', { exceededCurrencies: ['VES'] });
+    expect(parseVarianceChallengeError(err400Reason)).toEqual({
+      exceededCurrencies: ['VES'],
+      requiresReason: true,
+      requiresSupervisorPin: false,
+    });
+    expect(parseVarianceChallengeError(new ShacApiError(401, 'INVALID_SUPERVISOR_PIN', 'Bad PIN'))).toBeNull();
     expect(parseVarianceChallengeError(new Error('network'))).toBeNull();
   });
 
@@ -236,7 +247,7 @@ describe('POS Blind Cash Counter & Variance Gate (Task 4)', () => {
     expect(html).toContain('required');
     expect(html).toContain('type="password"');
     expect(html).toContain('inputMode="numeric"');
-    expect(html).toContain('maxLength="4"');
+    expect(html).toContain('maxLength="6"');
     expect(html).toContain('Recount Drawer');
     expect(html).toContain('Confirm &amp; Lock Z-Report');
     expect(html).toContain('role="alert"');
@@ -249,6 +260,12 @@ describe('POS Blind Cash Counter & Variance Gate (Task 4)', () => {
     (buttons[1]?.props.onClick as (() => void) | undefined)?.();
     expect(recounted).toBe(1);
     expect(confirmed).toBe(1);
+    const tree6 = PosVarianceGateCard({ ...baseProps, supervisorPin: '654321' });
+    const btn6 = collectElements(tree6, (el) => el.type === 'button')[1];
+    expect(btn6?.props.disabled).toBe(false);
+    const tree5 = PosVarianceGateCard({ ...baseProps, supervisorPin: '12345' });
+    const btn5 = collectElements(tree5, (el) => el.type === 'button')[1];
+    expect(btn5?.props.disabled).toBe(true);
   });
 
   it('builds CloseShiftPayload cleanly, maps 409 challenge without leaks, and maps Z-report response', () => {

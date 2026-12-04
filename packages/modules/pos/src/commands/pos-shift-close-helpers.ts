@@ -127,7 +127,7 @@ export function resolveClosingAuditStatus(
 ): ClosingAuditStatus {
   const activeSet = new Set(operatingCurrencies.map((c) => c.trim().toUpperCase()));
   const hasVariance = Object.entries(discrepancyByCurrency).some(
-    ([ccy, diff]) => diff !== 0 && (activeSet.size === 0 || activeSet.has(ccy.toUpperCase()) || diff !== 0),
+    ([ccy, diff]) => diff !== 0 && (activeSet.size === 0 || activeSet.has(ccy.toUpperCase())),
   );
   if (!hasVariance) return 'balanced';
   return supervisorUserId ? 'approved_variance' : 'pending_review';

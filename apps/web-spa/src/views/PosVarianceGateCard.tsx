@@ -31,8 +31,9 @@ export function PosVarianceGateCard({
   locale = 'en',
 }: PosVarianceGateCardProps) {
   const missingReason = challenge.requiresReason && reason.trim().length === 0;
-  const missingPin = challenge.requiresSupervisorPin && !/^\d{4}$/.test(supervisorPin.trim());
-  const partialPin = supervisorPin.trim().length > 0 && !/^\d{4}$/.test(supervisorPin.trim());
+  const isValidPin = /^\d{4}(\d{2})?$/.test(supervisorPin.trim());
+  const missingPin = challenge.requiresSupervisorPin && !isValidPin;
+  const partialPin = supervisorPin.trim().length > 0 && !isValidPin;
   const confirmDisabled = submitting || missingReason || missingPin || partialPin;
 
   const blindHelper = locale === 'es'
@@ -45,8 +46,8 @@ export function PosVarianceGateCard({
     ? (locale === 'es' ? ' (obligatorio)' : ' (required)')
     : (locale === 'es' ? ' (opcional)' : ' (optional)');
   const pinPlaceholder = challenge.requiresSupervisorPin
-    ? '••••'
-    : (locale === 'es' ? 'PIN de 4 dígitos (opcional)' : '4-digit PIN (optional)');
+    ? '••••••'
+    : (locale === 'es' ? 'PIN 4–6 dígitos (opcional)' : '4–6 digit PIN (optional)');
 
   return (
     <section
@@ -100,10 +101,10 @@ export function PosVarianceGateCard({
         <input
           type="password"
           inputMode="numeric"
-          maxLength={4}
+          maxLength={6}
           required={challenge.requiresSupervisorPin}
           value={supervisorPin}
-          onChange={(e) => onChangeSupervisorPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+          onChange={(e) => onChangeSupervisorPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
           placeholder={pinPlaceholder}
           className="h-10 w-full rounded-lg border border-status-warning-border bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground tabular-nums"
         />

@@ -171,7 +171,12 @@ export const posShiftsCloseCommand = defineCommand<
         hasSupervisorApproval: Boolean(supervisorApproval),
       });
     } catch (err) {
-      if (err instanceof AppError && err.code === 'VARIANCE_CONFIRMATION_REQUIRED') {
+      if (
+        err instanceof AppError &&
+        (err.code === 'VARIANCE_CONFIRMATION_REQUIRED' ||
+          err.code === 'SUPERVISOR_PIN_REQUIRED' ||
+          err.code === 'VARIANCE_REASON_REQUIRED')
+      ) {
         const raw = err.details && typeof err.details === 'object' ? (err.details as { exceededCurrencies?: string[] }) : {};
         throw new AppError(err.code, err.status, err.message, {
           exceededCurrencies: raw.exceededCurrencies ?? [],
