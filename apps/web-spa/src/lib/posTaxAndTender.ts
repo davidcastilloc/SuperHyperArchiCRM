@@ -1,13 +1,9 @@
-import { applyLineDiscountMinor } from './usePosScanner';
+import type { CommercePaymentMethodConfig, CommerceTaxRateConfig } from '@shac/kernel';
 import { formatMinorToInput, parseMajorToMinor, usdToVesMinor } from '../views/phase2-format';
 
 export type PosPaymentMethodKey =
-  | 'USD_CASH'
-  | 'ZELLE'
-  | 'PAGO_MOVIL'
-  | 'PUNTO_VES'
-  | 'EFECTIVO_VES'
-  | 'BIOPAGO_VES';
+  | 'USD_CASH' | 'ZELLE' | 'PAGO_MOVIL' | 'PUNTO_VES' | 'EFECTIVO_VES' | 'BIOPAGO_VES'
+  | 'CARD_EMV' | 'TAP_PAY' | 'CHECK_ACH' | 'CASH' | 'CARD' | (string & {});
 
 export const DEMO_POS_SKUS = [
   { sku: 'SKU-CAF-500', name: 'Café Gourmet Molido 500g', basePriceMinor: 750, costPriceMinor: 500, taxClass: 'GENERAL' as const, taxRateBps: 1600 },
@@ -21,10 +17,14 @@ export const DEMO_POS_SKUS = [
 export interface PosPaymentMethodDraft {
   key: PosPaymentMethodKey;
   label: string;
-  currency: 'USD' | 'VES';
+  currency: 'USD' | 'VES' | (string & {});
   enabled: boolean;
   amountInput: string;
   reference?: string;
+  accountId?: string;
+  requiresReference?: boolean;
+  tenderTaxBps?: number;
+  tenderTaxLabel?: string;
 }
 
 export interface SeniatTaxBreakdownMinor {
@@ -36,6 +36,22 @@ export interface SeniatTaxBreakdownMinor {
   subtotalExclTaxMinor: number;
   totalTaxMinor: number;
   grandTotalMinor: number;
+}
+
+export interface DynamicTaxBucketMinor {
+  code: string;
+  label: string;
+  rateBps: number;
+  baseMinor: number;
+  taxMinor: number;
+}
+
+export interface DynamicTaxBreakdownMinor {
+  buckets: DynamicTaxBucketMinor[];
+  subtotalExclTaxMinor: number;
+  totalTaxMinor: number;
+  grandTotalMinor: number;
+  seniatCompat: SeniatTaxBreakdownMinor;
 }
 
 export interface MultiMethodTenderSummaryMinor {
@@ -52,6 +68,23 @@ export interface MultiMethodTenderSummaryMinor {
   isSettled: boolean;
 }
 
+function bpsOfMinor(amountMinor: number, bps: number): number {
+  const safeMinor = BigInt(Math.max(0, Math.trunc(amountMinor)));
+  const safeBps = BigInt(Math.max(0, Math.trunc(bps)));
+  return Number((safeMinor * safeBps + 5000n) / 10_000n);
+}
+
+function applyDiscountBpsMinor(amountMinor: number, discountBps = 0): number {
+  const safeMinor = BigInt(Math.max(0, Math.trunc(amountMinor)));
+  const clampedBps = Math.max(0, Math.min(10_000, Math.trunc(discountBps)));
+  return Number((safeMinor * BigInt(10_000 - clampedBps) + 5000n) / 10_000n);
+}
+
+function secondaryToBaseMinor(secondaryMinor: number, rateMicros: number): number {
+  const safeRate = rateMicros > 0 ? BigInt(Math.trunc(rateMicros)) : 1_000_000n;
+  return Number((BigInt(Math.max(0, Math.trunc(secondaryMinor))) * 1_000_000n + safeRate / 2n) / safeRate);
+}
+
 export function createDefaultPaymentMethods(): PosPaymentMethodDraft[] {
   return [
     { key: 'USD_CASH', label: 'Dólares Efectivo ($)', currency: 'USD', enabled: true, amountInput: '0.00' },
@@ -63,147 +96,189 @@ export function createDefaultPaymentMethods(): PosPaymentMethodDraft[] {
   ];
 }
 
-/**
- * Computes Venezuelan SENIAT multi-rate IVA breakdown (16% General, 8% Reduced, 0% Exempt)
- * using integer minor-unit math after line and cart-level coupon basis-point discounts.
- */
+/** Hydrates POS payment method drafts from resolved regional commerce configuration. */
+export function createPaymentMethodDraftsFromConfig(
+  methods: readonly CommercePaymentMethodConfig[],
+): PosPaymentMethodDraft[] {
+  return methods
+    .filter((m) => m.enabled)
+    .map((m, idx) => ({
+      key: m.key, label: m.label, currency: m.currency, enabled: idx === 0, amountInput: '0.00',
+      ...(m.requiresReference ? { reference: '', requiresReference: true } : {}),
+      ...(m.accountId ? { accountId: m.accountId } : {}),
+      ...(m.tenderTaxBps !== undefined ? { tenderTaxBps: m.tenderTaxBps } : {}),
+      ...(m.tenderTaxLabel ? { tenderTaxLabel: m.tenderTaxLabel } : {}),
+    }));
+}
+
+/** Computes Venezuelan SENIAT multi-rate IVA breakdown (16% General, 8% Reduced, 0% Exempt) with BigInt math. */
 export function computeSeniatTaxBreakdownMinor(
   cart: readonly { unitPriceMinor: number; qty: number; discountBps?: number; taxRateBps?: number }[],
   couponDiscountBps = 0,
 ): SeniatTaxBreakdownMinor {
-  let rawGeneralMinor = 0;
-  let rawReducedMinor = 0;
-  let rawExemptMinor = 0;
-
+  let rawGeneral = 0;
+  let rawReduced = 0;
+  let rawExempt = 0;
   for (const line of cart) {
-    const netLineMinor = applyLineDiscountMinor(line.unitPriceMinor * line.qty, line.discountBps ?? 0);
+    const net = applyDiscountBpsMinor(line.unitPriceMinor * line.qty, line.discountBps ?? 0);
     const rateBps = line.taxRateBps ?? 0;
-    if (rateBps >= 1200) {
-      rawGeneralMinor += netLineMinor;
-    } else if (rateBps > 0) {
-      rawReducedMinor += netLineMinor;
-    } else {
-      rawExemptMinor += netLineMinor;
-    }
+    if (rateBps >= 1200) rawGeneral += net;
+    else if (rateBps > 0) rawReduced += net;
+    else rawExempt += net;
   }
-
-  const generalBaseMinor = applyLineDiscountMinor(rawGeneralMinor, couponDiscountBps);
-  const reducedBaseMinor = applyLineDiscountMinor(rawReducedMinor, couponDiscountBps);
-  const exemptBaseMinor = applyLineDiscountMinor(rawExemptMinor, couponDiscountBps);
-
-  const generalTaxMinor = Math.round((generalBaseMinor * 1600) / 10_000);
-  const reducedTaxMinor = Math.round((reducedBaseMinor * 800) / 10_000);
+  const generalBaseMinor = applyDiscountBpsMinor(rawGeneral, couponDiscountBps);
+  const reducedBaseMinor = applyDiscountBpsMinor(rawReduced, couponDiscountBps);
+  const exemptBaseMinor = applyDiscountBpsMinor(rawExempt, couponDiscountBps);
+  const generalTaxMinor = bpsOfMinor(generalBaseMinor, 1600);
+  const reducedTaxMinor = bpsOfMinor(reducedBaseMinor, 800);
   const subtotalExclTaxMinor = generalBaseMinor + reducedBaseMinor + exemptBaseMinor;
   const totalTaxMinor = generalTaxMinor + reducedTaxMinor;
-  const grandTotalMinor = subtotalExclTaxMinor + totalTaxMinor;
-
   return {
-    generalBaseMinor,
-    generalTaxMinor,
-    reducedBaseMinor,
-    reducedTaxMinor,
-    exemptBaseMinor,
-    subtotalExclTaxMinor,
-    totalTaxMinor,
-    grandTotalMinor,
+    generalBaseMinor, generalTaxMinor, reducedBaseMinor, reducedTaxMinor, exemptBaseMinor,
+    subtotalExclTaxMinor, totalTaxMinor, grandTotalMinor: subtotalExclTaxMinor + totalTaxMinor,
   };
 }
 
-function vesToUsdMinor(vesMinor: number, rateMicros: number): number {
-  const safeRate = rateMicros > 0 ? BigInt(rateMicros) : 1_000_000n;
-  return Number((BigInt(Math.max(0, Math.trunc(vesMinor))) * 1_000_000n + safeRate / 2n) / safeRate);
+/** Computes dynamic multi-rate regional tax breakdown with exact BigInt rounding and tax-exempt override. */
+export function computeDynamicTaxBreakdownMinor(
+  cart: readonly { unitPriceMinor: number; qty: number; discountBps?: number; taxRateBps?: number }[],
+  taxRates: readonly CommerceTaxRateConfig[],
+  couponDiscountBps = 0,
+  isTaxExempt = false,
+): DynamicTaxBreakdownMinor {
+  const rawBuckets = taxRates
+    .filter((r) => r.enabled)
+    .map((r) => ({ code: r.code, label: r.label, rateBps: r.rateBps, rawMinor: 0 }));
+
+  for (const line of cart) {
+    const netLineMinor = applyDiscountBpsMinor(line.unitPriceMinor * line.qty, line.discountBps ?? 0);
+    const rateBps = isTaxExempt ? 0 : Math.max(0, Math.trunc(line.taxRateBps ?? 0));
+    let bucket = rawBuckets.find((b) => b.rateBps === rateBps);
+    if (!bucket) {
+      bucket = {
+        code: rateBps === 0 ? 'EXEMPT' : `TAX_${rateBps}`,
+        label: rateBps === 0 ? 'Exempt (0%)' : `Tax (${Math.trunc(rateBps / 100)}.${String(rateBps % 100).padStart(2, '0')}%)`,
+        rateBps, rawMinor: 0,
+      };
+      rawBuckets.push(bucket);
+    }
+    bucket.rawMinor += netLineMinor;
+  }
+
+  let subtotalExclTaxMinor = 0;
+  let totalTaxMinor = 0;
+  let generalBaseMinor = 0;
+  let generalTaxMinor = 0;
+  let reducedBaseMinor = 0;
+  let reducedTaxMinor = 0;
+  let exemptBaseMinor = 0;
+
+  const buckets: DynamicTaxBucketMinor[] = rawBuckets.map((b) => {
+    const baseMinor = applyDiscountBpsMinor(b.rawMinor, couponDiscountBps);
+    const taxMinor = bpsOfMinor(baseMinor, b.rateBps);
+    subtotalExclTaxMinor += baseMinor;
+    totalTaxMinor += taxMinor;
+    if (b.rateBps >= 1200) { generalBaseMinor += baseMinor; generalTaxMinor += taxMinor; }
+    else if (b.rateBps > 0) { reducedBaseMinor += baseMinor; reducedTaxMinor += taxMinor; }
+    else { exemptBaseMinor += baseMinor; }
+    return { code: b.code, label: b.label, rateBps: b.rateBps, baseMinor, taxMinor };
+  });
+
+  const grandTotalMinor = subtotalExclTaxMinor + totalTaxMinor;
+  return {
+    buckets, subtotalExclTaxMinor, totalTaxMinor, grandTotalMinor,
+    seniatCompat: {
+      generalBaseMinor, generalTaxMinor, reducedBaseMinor, reducedTaxMinor, exemptBaseMinor,
+      subtotalExclTaxMinor, totalTaxMinor, grandTotalMinor,
+    },
+  };
 }
 
-/**
- * Evaluates all enabled multi-method payment rows in integer USD/VES minor units,
- * preventing 0.01 Bs floating-point drift when mixing USD + VES.
- */
+/** Computes tip strictly on pre-tax subtotal using BigInt rounding (tips are never taxed). */
+export function computePreTaxTipMinor(subtotalExclTaxMinor: number, tipBps: number, customTipMinor?: number): number {
+  if (customTipMinor !== undefined && customTipMinor > 0) return Math.trunc(customTipMinor);
+  return bpsOfMinor(subtotalExclTaxMinor, tipBps);
+}
+
+/** Computes per-method tender surcharge (e.g., VE IGTF 3% = 300 bps) on enabled methods. */
+export function computeTenderSurchargeMinor(
+  methods: readonly PosPaymentMethodDraft[],
+  rateMicros: number,
+  baseCurrency = 'USD',
+): { totalSurchargeBaseMinor: number; byMethod: Array<{ key: string; label: string; surchargeBaseMinor: number }> } {
+  let totalSurchargeBaseMinor = 0;
+  const byMethod: Array<{ key: string; label: string; surchargeBaseMinor: number }> = [];
+  for (const m of methods) {
+    if (!m.enabled) continue;
+    const taxBps = Math.max(0, Math.trunc(m.tenderTaxBps ?? 0));
+    const rawMinor = taxBps > 0 ? parseMajorToMinor(m.amountInput) : 0;
+    if (rawMinor <= 0) continue;
+    const baseAmountMinor = m.currency === baseCurrency ? rawMinor : secondaryToBaseMinor(rawMinor, rateMicros);
+    const surchargeBaseMinor = bpsOfMinor(baseAmountMinor, taxBps);
+    if (surchargeBaseMinor > 0) {
+      totalSurchargeBaseMinor += surchargeBaseMinor;
+      byMethod.push({ key: m.key, label: m.tenderTaxLabel ?? m.label, surchargeBaseMinor });
+    }
+  }
+  return { totalSurchargeBaseMinor, byMethod };
+}
+
+/** Evaluates enabled payment rows in base and secondary minor units without float drift. */
 export function computeMultiMethodSummaryMinor(
   methods: readonly PosPaymentMethodDraft[],
-  totalUsdMinor: number,
+  totalBaseMinor: number,
   rateMicros: number,
+  baseCurrency = 'USD',
 ): MultiMethodTenderSummaryMinor {
-  const targetUsdMinor = Math.max(0, Math.trunc(totalUsdMinor));
+  const targetUsdMinor = Math.max(0, Math.trunc(totalBaseMinor));
   const targetVesMinor = usdToVesMinor(targetUsdMinor, rateMicros);
-
   let paidUsdMinor = 0;
   let paidVesMinor = 0;
   for (const m of methods) {
     if (!m.enabled) continue;
     const minor = parseMajorToMinor(m.amountInput);
-    if (m.currency === 'USD') paidUsdMinor += minor;
+    if (m.currency === baseCurrency) paidUsdMinor += minor;
     else paidVesMinor += minor;
   }
 
-  const usdInVesMinor = usdToVesMinor(paidUsdMinor, rateMicros);
-  const vesInUsdMinor = vesToUsdMinor(paidVesMinor, rateMicros);
-  const totalPaidUsdEquivMinor = paidUsdMinor + vesInUsdMinor;
-  const totalPaidVesEquivMinor = usdInVesMinor + paidVesMinor;
-
+  const totalPaidUsdEquivMinor = paidUsdMinor + secondaryToBaseMinor(paidVesMinor, rateMicros);
+  const totalPaidVesEquivMinor = usdToVesMinor(paidUsdMinor, rateMicros) + paidVesMinor;
   const isSettled =
-    targetUsdMinor === 0 ||
-    totalPaidUsdEquivMinor >= targetUsdMinor ||
-    totalPaidVesEquivMinor >= targetVesMinor;
+    targetUsdMinor === 0 || totalPaidUsdEquivMinor >= targetUsdMinor || totalPaidVesEquivMinor >= targetVesMinor;
 
   if (!isSettled) {
-    const remUsd = Math.max(0, targetUsdMinor - totalPaidUsdEquivMinor);
-    const remVes = Math.max(0, targetVesMinor - totalPaidVesEquivMinor);
     return {
-      paidUsdMinor,
-      paidVesMinor,
-      totalPaidUsdEquivMinor,
-      totalPaidVesEquivMinor,
-      targetUsdMinor,
-      targetVesMinor,
-      remainingUsdMinor: remUsd,
-      remainingVesMinor: remVes,
-      changeUsdMinor: 0,
-      changeVesMinor: 0,
-      isSettled: false,
+      paidUsdMinor, paidVesMinor, totalPaidUsdEquivMinor, totalPaidVesEquivMinor, targetUsdMinor, targetVesMinor,
+      remainingUsdMinor: Math.max(0, targetUsdMinor - totalPaidUsdEquivMinor),
+      remainingVesMinor: Math.max(0, targetVesMinor - totalPaidVesEquivMinor),
+      changeUsdMinor: 0, changeVesMinor: 0, isSettled: false,
     };
   }
 
   const overVesMinor = Math.max(0, totalPaidVesEquivMinor - targetVesMinor);
   const overUsdMinor = Math.max(0, totalPaidUsdEquivMinor - targetUsdMinor);
-  const changeUsdMinor = overUsdMinor > 0 ? overUsdMinor : vesToUsdMinor(overVesMinor, rateMicros);
-  const changeVesMinor = overVesMinor > 0 ? overVesMinor : usdToVesMinor(overUsdMinor, rateMicros);
-
   return {
-    paidUsdMinor,
-    paidVesMinor,
-    totalPaidUsdEquivMinor,
-    totalPaidVesEquivMinor,
-    targetUsdMinor,
-    targetVesMinor,
-    remainingUsdMinor: 0,
-    remainingVesMinor: 0,
-    changeUsdMinor,
-    changeVesMinor,
+    paidUsdMinor, paidVesMinor, totalPaidUsdEquivMinor, totalPaidVesEquivMinor, targetUsdMinor, targetVesMinor,
+    remainingUsdMinor: 0, remainingVesMinor: 0,
+    changeUsdMinor: overUsdMinor > 0 ? overUsdMinor : secondaryToBaseMinor(overVesMinor, rateMicros),
+    changeVesMinor: overVesMinor > 0 ? overVesMinor : usdToVesMinor(overUsdMinor, rateMicros),
     isSettled: true,
   };
 }
 
-/**
- * Computes the exact remaining balance to auto-fill for `targetKey` ("Restante" button),
- * excluding `targetKey`'s own previous amount so re-clicking Restante replaces rather than compounds.
- */
+/** Computes exact remaining balance for `targetKey` excluding its own previous amount. */
 export function computeMethodRemainingMinor(
   methods: readonly PosPaymentMethodDraft[],
   targetKey: PosPaymentMethodKey,
-  totalUsdMinor: number,
+  totalBaseMinor: number,
   rateMicros: number,
-): { currency: 'USD' | 'VES'; amountMinor: number; formattedInput: string } {
+  baseCurrency = 'USD',
+): { currency: string; amountMinor: number; formattedInput: string } {
   const target = methods.find((m) => m.key === targetKey);
-  const currency: 'USD' | 'VES' = target?.currency ?? 'VES';
+  const currency = target?.currency ?? 'VES';
   const others = methods.map((m) => (m.key === targetKey ? { ...m, enabled: false, amountInput: '0.00' } : m));
-  const summaryWithoutTarget = computeMultiMethodSummaryMinor(others, totalUsdMinor, rateMicros);
-
+  const summaryWithoutTarget = computeMultiMethodSummaryMinor(others, totalBaseMinor, rateMicros, baseCurrency);
   const amountMinor =
-    currency === 'USD' ? summaryWithoutTarget.remainingUsdMinor : summaryWithoutTarget.remainingVesMinor;
-
-  return {
-    currency,
-    amountMinor,
-    formattedInput: formatMinorToInput(amountMinor),
-  };
+    currency === baseCurrency ? summaryWithoutTarget.remainingUsdMinor : summaryWithoutTarget.remainingVesMinor;
+  return { currency, amountMinor, formattedInput: formatMinorToInput(amountMinor) };
 }

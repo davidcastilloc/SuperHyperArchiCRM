@@ -20,7 +20,7 @@ function visibleItemsForPreset(presetId: EditionPresetId) {
 }
 
 describe('@shac/web-spa MarketProfile, 5 Workstations & Route Density', () => {
-  it('filters every specialized vertical preset down to 6–12 relevant items', () => {
+  it('filters every specialized vertical preset down to 6–13 relevant items including App Store & Región', () => {
     const specialized: EditionPresetId[] = [
       'retail-pos',
       'distro-wms',
@@ -34,8 +34,10 @@ describe('@shac/web-spa MarketProfile, 5 Workstations & Route Density', () => {
     for (const presetId of specialized) {
       const visible = visibleItemsForPreset(presetId);
       expect(visible.length, `${presetId} count=${visible.length}`).toBeGreaterThanOrEqual(6);
-      expect(visible.length, `${presetId} count=${visible.length}`).toBeLessThanOrEqual(12);
+      expect(visible.length, `${presetId} count=${visible.length}`).toBeLessThanOrEqual(13);
     }
+    const retail = visibleItemsForPreset('retail-pos');
+    expect(retail.some((i) => i.href === '/app-store')).toBe(true);
   });
 
   it('isolates clinic-practice, legal-psa, property-condo, and distro-wms routes and chameleon labels', () => {

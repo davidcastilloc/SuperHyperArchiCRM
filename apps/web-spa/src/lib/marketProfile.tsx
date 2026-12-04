@@ -1,13 +1,52 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { MarketVocabulary, TenantMarketProfile } from '@shac/kernel';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  resolveEffectiveBranchCommerce,
+  type BranchCommerceOverride,
+  type CurrencyProfile,
+  type MarketVocabulary,
+  type RegionalCommerceConfig,
+  type RegionPackId,
+  type ResolvedBranchCommerce,
+  type TenantMarketProfile,
+} from '@shac/kernel';
 import { DEFAULT_PROFILE } from '../nav';
+import { useAuthSession } from './authSession';
+import type { UiLocale } from './posLocale';
+
+export interface ActiveBranchOption {
+  id: string;
+  name: string;
+  orgPath: string;
+}
 
 export type ActiveMarketProfile = Pick<
   TenantMarketProfile,
   'tenantId' | 'editionPreset' | 'activeModules' | 'vocabulary'
->;
+> & {
+  regionPack?: RegionPackId;
+  currency?: CurrencyProfile;
+  commerce?: RegionalCommerceConfig;
+  branchCommerceOverrides?: Record<string, BranchCommerceOverride>;
+  orgId?: string;
+  activeOrgId?: string;
+  branches?: ActiveBranchOption[];
+};
 
 const MarketProfileContext = createContext<ActiveMarketProfile>(DEFAULT_PROFILE);
+export const LocaleContext = createContext<[UiLocale, (next: UiLocale) => void]>(['es', () => {}]);
+
+const LOCALE_KEY = 'shac.ui.locale.v1';
+const THEME_KEY = 'shac.ui.theme.v1';
+
+function readPersistedLocale(): UiLocale | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage?.getItem(LOCALE_KEY);
+    return val === 'es' || val === 'en' ? val : null;
+  } catch {
+    return null;
+  }
+}
 
 export function MarketProfileProvider({
   profile,
@@ -16,7 +55,36 @@ export function MarketProfileProvider({
   profile: ActiveMarketProfile;
   children: ReactNode;
 }) {
-  return <MarketProfileContext.Provider value={profile}>{children}</MarketProfileContext.Provider>;
+  const session = useAuthSession();
+  const effectiveOrgId = profile.orgId ?? profile.activeOrgId ?? session?.actor.orgId;
+  const resolved = useMemo(
+    () => resolveEffectiveBranchCommerce(profile, effectiveOrgId),
+    [profile, effectiveOrgId],
+  );
+
+  const [userLocale, setUserLocale] = useState<UiLocale | null>(() => readPersistedLocale());
+  const locale: UiLocale = userLocale ?? resolved.commerce.localization.locale;
+
+  const setLocale = useCallback((next: UiLocale) => {
+    setUserLocale(next);
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage?.setItem(LOCALE_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const localeValue = useMemo<[UiLocale, (next: UiLocale) => void]>(
+    () => [locale, setLocale],
+    [locale, setLocale],
+  );
+
+  return (
+    <MarketProfileContext.Provider value={profile}>
+      <LocaleContext.Provider value={localeValue}>{children}</LocaleContext.Provider>
+    </MarketProfileContext.Provider>
+  );
 }
 
 /** Returns the active TenantMarketProfile from CONFIG_KV bootstrap. */
@@ -27,6 +95,22 @@ export function useMarketProfile(): ActiveMarketProfile {
 /** Returns live chameleon MarketVocabulary per DESIGN.md §6. */
 export function useMarketVocabulary(): MarketVocabulary {
   return useContext(MarketProfileContext).vocabulary;
+}
+
+/** Resolves effective regional commerce configuration for the active or requested branch. */
+export function useEffectiveCommerce(orgId?: string): ResolvedBranchCommerce {
+  const profile = useContext(MarketProfileContext);
+  const session = useAuthSession();
+  const effectiveOrgId = orgId ?? profile.orgId ?? profile.activeOrgId ?? session?.actor.orgId;
+  return useMemo(
+    () => resolveEffectiveBranchCommerce(profile, effectiveOrgId),
+    [profile, effectiveOrgId],
+  );
+}
+
+/** Returns current UI locale ('es' | 'en') and user-persisted setter. */
+export function useLocale(): [UiLocale, (next: UiLocale) => void] {
+  return useContext(LocaleContext);
 }
 
 /** Resolves bimodal UI density ('touch' 48-56px vs 'compact' 36px) per DESIGN.md §1. */
@@ -58,8 +142,6 @@ export function useNetworkOnline(): boolean {
   }, []);
   return online;
 }
-
-const THEME_KEY = 'shac.ui.theme.v1';
 
 export function usePersistedTheme(pathname: string): ['light' | 'dark', () => void] {
   const [stored, setStored] = useState<'light' | 'dark' | null>(() => {

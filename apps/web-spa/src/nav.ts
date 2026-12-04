@@ -1,6 +1,7 @@
 import { createElement, type ComponentType } from 'react';
 import type { EditionPresetId, TenantMarketProfile } from '@shac/kernel';
 import type { BranchOption, ShacNavItem } from '@shac/ui';
+import type { UiLocale } from './lib/posLocale';
 import {
   BedDouble, Blocks, BookOpenCheck, Building2, ClipboardCheck, ClipboardList,
   Columns3, Database, FileSignature, FileSpreadsheet, FileText, FolderKanban,
@@ -15,10 +16,11 @@ function navIcon(Icon: ComponentType<{ className?: string }>) {
 
 export const DEFAULT_PROFILE: Pick<
   TenantMarketProfile,
-  'tenantId' | 'editionPreset' | 'activeModules' | 'vocabulary'
+  'tenantId' | 'editionPreset' | 'activeModules' | 'vocabulary' | 'regionPack'
 > = {
   tenantId: 'tenant-demo',
   editionPreset: 'omni-enterprise',
+  regionPack: 've',
   activeModules: [
     'core', 'iam', 'customers', 'catalog', 'pos', 'wms', 'spaces',
     'leases', 'services', 'cases', 'finance', 'portal', 'automation', 'physical',
@@ -35,8 +37,8 @@ export const DEFAULT_BRANCHES: BranchOption[] = [
 
 type NavProfileInput = Pick<TenantMarketProfile, 'editionPreset' | 'activeModules' | 'vocabulary'>;
 
-/** Builds 5 collapsible role workstations filtered strictly by activeModules and allowedPresets (8–12 items/vertical). */
-export function buildNavItems(profile: NavProfileInput): ShacNavItem[] {
+/** Builds 5 collapsible role workstations filtered strictly by activeModules and allowedPresets (6–13 items/vertical). */
+export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es'): ShacNavItem[] {
   const voc = profile.vocabulary;
   return [
     { id: 'home', label: 'Dashboard', href: '/', group: 'GENERAL', icon: navIcon(LayoutDashboard) },
@@ -144,7 +146,7 @@ export function buildNavItems(profile: NavProfileInput): ShacNavItem[] {
 
     { id: 'iam-admin', label: 'Usuarios, Sucursales & PIN', href: '/iam-admin', group: 'PLATAFORMA', moduleId: 'iam', allowedPresets: ['retail-pos', 'industrial-gate', 'omni-enterprise'], icon: navIcon(Users) },
     { id: 'automation', label: 'Reglas & InboxOps', href: '/automation', group: 'PLATAFORMA', moduleId: 'automation', allowedPresets: ['industrial-gate', 'omni-enterprise'], icon: navIcon(Sparkles) },
-    { id: 'app-store', label: 'App Store (Módulos)', href: '/app-store', group: 'PLATAFORMA', moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(Blocks) },
+    { id: 'app-store', label: locale === 'en' ? 'App Store & Region' : 'App Store & Región', href: '/app-store', group: 'PLATAFORMA', moduleId: 'core', icon: navIcon(Blocks) },
     { id: 'audit-logs', label: 'Audit Logs', href: '/audit-logs', group: 'PLATAFORMA', moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(History) },
     { id: 'custom-fields', label: 'Campos Custom (v_cf)', href: '/custom-fields', group: 'PLATAFORMA', moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(Database) },
     { id: 'workflows', label: 'Workflows Visuales', href: '/workflows', group: 'PLATAFORMA', moduleId: 'automation', allowedPresets: ['omni-enterprise'], icon: navIcon(GitBranch) },
