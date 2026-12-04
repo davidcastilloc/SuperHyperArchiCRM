@@ -1,11 +1,20 @@
 import type {
+  BranchCommerceOverride,
   CurrencyProfile,
   EditionPresetId,
   MarketVocabulary,
+  RegionalCommerceConfig,
   RegionPackId,
   TenantMarketProfile,
 } from '@shac/kernel';
 import { z } from 'zod';
+import {
+  BranchCommerceOverrideSchema,
+  CurrencyOverrideSchema,
+  getDefaultRegionalCommerceConfig,
+  mergeRegionalCommerceConfig,
+  RegionalCommerceConfigSchema,
+} from './commerce-presets.js';
 import {
   FAMILY_PACKS,
   type FamilyPackDefinition,
@@ -16,6 +25,7 @@ import {
   EditionPresetIdSchema,
   getDefaultCurrencyProfile,
   getEditionPreset,
+  RegionPackIdSchema,
   type EditionEntitlements,
   type EditionPresetDefinition,
 } from './presets-catalog.js';
@@ -30,6 +40,7 @@ export interface BuildMarketProfileInput {
   extraModules?: readonly string[];
   vocabularyOverride?: Partial<MarketVocabulary>;
   currencyOverride?: Partial<CurrencyProfile>;
+  commerceOverride?: Partial<RegionalCommerceConfig>;
   entitlementsOverride?: Partial<EditionEntitlements>;
   federationOverride?: Partial<TenantMarketProfile['federation']>;
   updatedAt?: string;
@@ -52,6 +63,16 @@ export const AppStoreToggleSchema = z.object({
   switchPreset: EditionPresetIdSchema.optional(),
   presetMode: z.enum(['merge', 'replace']).optional(),
   vocabularyOverride: MarketVocabularyOverrideSchema.optional(),
+  regionPack: RegionPackIdSchema.optional(),
+  resetCommerceToRegionPreset: z.boolean().optional(),
+  currencyOverride: CurrencyOverrideSchema.optional(),
+  commerceOverride: RegionalCommerceConfigSchema.partial().optional(),
+  branchOverride: z
+    .object({
+      orgId: z.string().min(1),
+      override: BranchCommerceOverrideSchema.nullable(),
+    })
+    .optional(),
   updatedAt: z.string().min(1).optional(),
 });
 
@@ -83,25 +104,53 @@ function normalizeActiveModules(modules: readonly string[]): string[] {
   return result;
 }
 
+function mergeCurrencyProfile(
+  base: CurrencyProfile,
+  override?: Partial<CurrencyProfile>,
+): CurrencyProfile {
+  const baseCurrency = override?.baseCurrency ?? base.baseCurrency;
+  const rawOperating = override?.operatingCurrencies ?? base.operatingCurrencies;
+  const operatingCurrencies = rawOperating.includes(baseCurrency)
+    ? [...rawOperating]
+    : [baseCurrency, ...rawOperating];
+  return {
+    ...base,
+    ...override,
+    baseCurrency,
+    operatingCurrencies,
+  };
+}
+
+function mergeBranchOverrides(
+  existing: Record<string, BranchCommerceOverride> | undefined,
+  branchOverride?: AppStoreToggleInput['branchOverride'],
+): Record<string, BranchCommerceOverride> | undefined {
+  const nextMap: Record<string, BranchCommerceOverride> = existing ? { ...existing } : {};
+  if (branchOverride) {
+    if (branchOverride.override === null) {
+      delete nextMap[branchOverride.orgId];
+    } else {
+      nextMap[branchOverride.orgId] = branchOverride.override;
+    }
+  }
+  return Object.keys(nextMap).length > 0 ? nextMap : undefined;
+}
+
 export function buildMarketProfileFromPreset(
   input: BuildMarketProfileInput,
 ): TenantMarketProfile {
   const preset = getEditionPreset(input.editionPreset);
   const regionPack: RegionPackId = input.regionPack ?? 've';
   const defaultCurrency = getDefaultCurrencyProfile(regionPack);
+  const defaultCommerce = getDefaultRegionalCommerceConfig(regionPack);
 
   const activeModules = normalizeActiveModules([
     ...preset.activeModules,
     ...(input.extraModules ?? []),
   ]);
 
-  const currency: CurrencyProfile = {
-    ...defaultCurrency,
-    ...input.currencyOverride,
-    operatingCurrencies: input.currencyOverride?.operatingCurrencies
-      ? [...input.currencyOverride.operatingCurrencies]
-      : [...defaultCurrency.operatingCurrencies],
-  };
+  const currency = mergeCurrencyProfile(defaultCurrency, input.currencyOverride);
+  const commerce = mergeRegionalCommerceConfig(defaultCommerce, input.commerceOverride);
 
   const federationDefaults: TenantMarketProfile['federation'] = {
     enabled: false,
@@ -131,6 +180,7 @@ export function buildMarketProfileFromPreset(
       ...input.vocabularyOverride,
     },
     currency,
+    commerce,
     entitlements: {
       ...preset.entitlements,
       ...input.entitlementsOverride,
@@ -164,25 +214,42 @@ export function applyAppStoreToggle(
   ]).filter((mod) => protectedSet.has(mod) || !disabledSet.has(mod));
 
   const nextPreset: EditionPresetId = toggle.switchPreset ?? currentProfile.editionPreset;
+  const nextRegion: RegionPackId = toggle.regionPack ?? currentProfile.regionPack;
+  const resetCommerce = Boolean(toggle.resetCommerceToRegionPreset);
   const baseVocabulary =
     isReplace && targetPreset ? targetPreset.vocabulary : currentProfile.vocabulary;
   const nextEntitlements =
     isReplace && targetPreset ? { ...targetPreset.entitlements } : { ...currentProfile.entitlements };
 
+  const baseCurrency = resetCommerce
+    ? getDefaultCurrencyProfile(nextRegion)
+    : currentProfile.currency;
+  const nextCurrency = mergeCurrencyProfile(baseCurrency, toggle.currencyOverride);
+
+  const baseCommerce =
+    resetCommerce || !currentProfile.commerce
+      ? getDefaultRegionalCommerceConfig(nextRegion)
+      : currentProfile.commerce;
+  const nextCommerce = mergeRegionalCommerceConfig(baseCommerce, toggle.commerceOverride);
+
+  const nextBranchOverrides = mergeBranchOverrides(
+    currentProfile.branchCommerceOverrides,
+    toggle.branchOverride,
+  );
+
   return {
     deploymentId: currentProfile.deploymentId,
     tenantId: currentProfile.tenantId,
     editionPreset: nextPreset,
-    regionPack: currentProfile.regionPack,
+    regionPack: nextRegion,
     activeModules: mergedModules,
     vocabulary: {
       ...baseVocabulary,
       ...toggle.vocabularyOverride,
     },
-    currency: {
-      ...currentProfile.currency,
-      operatingCurrencies: [...currentProfile.currency.operatingCurrencies],
-    },
+    currency: nextCurrency,
+    commerce: nextCommerce,
+    ...(nextBranchOverrides ? { branchCommerceOverrides: nextBranchOverrides } : {}),
     entitlements: nextEntitlements,
     federation: {
       ...currentProfile.federation,

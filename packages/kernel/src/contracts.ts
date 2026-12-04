@@ -29,6 +29,58 @@ export interface CurrencyProfile {
   enforceAccountCurrencyMatch: boolean;
 }
 
+export interface CommerceTaxRateConfig {
+  code: string;
+  label: string;
+  rateBps: number;
+  taxClass: 'GENERAL' | 'REDUCED' | 'EXEMPT' | 'CUSTOM';
+  isDefault?: boolean;
+  enabled: boolean;
+}
+
+export interface CommercePaymentMethodConfig {
+  key: string;
+  label: string;
+  currency: string;
+  enabled: boolean;
+  requiresReference?: boolean;
+  accountId?: string;
+  tenderTaxBps?: number;
+  tenderTaxLabel?: string;
+}
+
+export interface CommerceTippingConfig {
+  enabled: boolean;
+  presetsBps: number[];
+  allowCustom: boolean;
+  basis: 'pre_tax_subtotal';
+}
+
+export interface CommerceLocalizationConfig {
+  locale: 'es' | 'en';
+  taxInclusivePrices: boolean;
+  allowTaxExemptToggle: boolean;
+  taxIdLabel: string;
+  taxIdPrefixes: string[];
+  taxIdTypeDefault: 'RIF' | 'CEDULA' | 'EIN' | 'NIT' | 'RFC' | 'VAT' | 'PASSPORT';
+  anonymousCustomerLabel: string;
+  anonymousTaxId: string;
+  fiscalAdapter: 've_seniat_hka' | 'us_sales_tax' | 'co_dian' | 'mx_sat' | 'none';
+}
+
+export interface RegionalCommerceConfig {
+  taxRates: CommerceTaxRateConfig[];
+  paymentMethods: CommercePaymentMethodConfig[];
+  tipping: CommerceTippingConfig;
+  localization: CommerceLocalizationConfig;
+}
+
+export interface BranchCommerceOverride {
+  regionPack?: RegionPackId;
+  currency?: Partial<CurrencyProfile>;
+  commerce?: Partial<RegionalCommerceConfig>;
+}
+
 export interface TenantMarketProfile {
   deploymentId: string;
   tenantId: string;
@@ -37,6 +89,8 @@ export interface TenantMarketProfile {
   activeModules: string[];
   vocabulary: MarketVocabulary;
   currency: CurrencyProfile;
+  commerce?: RegionalCommerceConfig;
+  branchCommerceOverrides?: Record<string, BranchCommerceOverride>;
   entitlements: {
     maxBranches: number;
     maxPosRegisters: number;
