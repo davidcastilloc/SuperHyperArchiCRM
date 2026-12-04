@@ -18,6 +18,10 @@ import {
   createPaymentMethodDraftsFromConfig,
 } from '../src/lib/posTaxAndTender';
 import { buildNavItems } from '../src/nav';
+import { PosCashClosingModal } from '../src/views/PosCashClosingModal';
+import { PosQuickProductModal } from '../src/views/PosLineQtyAndQuickProductModals';
+import { PosReceiptPanel } from '../src/views/PosReceiptPanel';
+import { PosTipSelectorStrip, PosToolbar } from '../src/views/PosTipAndHeaderStrip';
 
 describe('Regional Commerce Dynamic Tax, Tip, IGTF Surcharge, Locale & Branch Resolution', () => {
   it('computes dynamic tax breakdown for US 7% taxable, US tax-exempt 0%, and VE 16%/8%/0% with coupon discount', () => {
@@ -153,35 +157,14 @@ describe('Regional Commerce Dynamic Tax, Tip, IGTF Surcharge, Locale & Branch Re
     });
 
     const binationalProfile: ActiveMarketProfile = {
-      tenantId: 'ten-binational',
-      editionPreset: 'retail-pos',
-      activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms', 'services'],
-      vocabulary: {
-        partySingular: 'Cliente',
-        partyPlural: 'Clientes',
-        orderSingular: 'Ticket',
-        branchSingular: 'Tienda',
-        spaceSingular: 'Caja',
-        caseSingular: 'Reclamo',
-      },
+      tenantId: 'ten-binational', editionPreset: 'retail-pos', activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms', 'services'],
+      vocabulary: { partySingular: 'Cliente', partyPlural: 'Clientes', orderSingular: 'Ticket', branchSingular: 'Tienda', spaceSingular: 'Caja', caseSingular: 'Reclamo' },
       regionPack: 've',
       branchCommerceOverrides: {
         'org-miami': {
           regionPack: 'us',
-          currency: {
-            baseCurrency: 'USD',
-            operatingCurrencies: ['USD'],
-            rateSource: 'manual',
-            enforceAccountCurrencyMatch: false,
-          },
-          commerce: {
-            tipping: {
-              enabled: true,
-              presetsBps: [1500, 1800, 2000],
-              allowCustom: true,
-              basis: 'pre_tax_subtotal',
-            },
-          },
+          currency: { baseCurrency: 'USD', operatingCurrencies: ['USD'], rateSource: 'manual', enforceAccountCurrencyMatch: false },
+          commerce: { tipping: { enabled: true, presetsBps: [1500, 1800, 2000], allowCustom: true, basis: 'pre_tax_subtotal' } },
         },
       },
       activeOrgId: 'org-miami',
@@ -191,43 +174,139 @@ describe('Regional Commerce Dynamic Tax, Tip, IGTF Surcharge, Locale & Branch Re
       const commerce = useEffectiveCommerce();
       const [locale] = useLocale();
       const strings = getPosStrings(locale);
-      return createElement(
-        'div',
-        null,
-        `${commerce.regionPack}|${commerce.isDualCurrency}|${locale}|${strings.tender.tipSectionTitle}|${commerce.commerce.tipping.enabled}`,
-      );
+      return createElement('div', null, `${commerce.regionPack}|${commerce.isDualCurrency}|${locale}|${strings.tender.tipSectionTitle}|${commerce.commerce.tipping.enabled}`);
     }
 
-    const miamiHtml = renderToStaticMarkup(
-      createElement(MarketProfileProvider, { profile: binationalProfile, children: createElement(Probe) }),
-    );
+    const miamiHtml = renderToStaticMarkup(createElement(MarketProfileProvider, { profile: binationalProfile, children: createElement(Probe) }));
     expect(miamiHtml).toContain('us|false|en|Tip|true');
-
-    const caracasHtml = renderToStaticMarkup(
-      createElement(MarketProfileProvider, {
-        profile: { ...binationalProfile, activeOrgId: 'org-caracas' },
-        children: createElement(Probe),
-      }),
-    );
+    const caracasHtml = renderToStaticMarkup(createElement(MarketProfileProvider, { profile: { ...binationalProfile, activeOrgId: 'org-caracas' }, children: createElement(Probe) }));
     expect(caracasHtml).toContain('ve|true|es|Propina|false');
   });
 
   it('exposes /app-store in buildNavItems for retail-pos preset', () => {
     const items = buildNavItems({
-      editionPreset: 'retail-pos',
-      activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms', 'services'],
-      vocabulary: {
-        partySingular: 'Cliente',
-        partyPlural: 'Clientes',
-        orderSingular: 'Ticket de Venta',
-        branchSingular: 'Tienda',
-        spaceSingular: 'Caja',
-        caseSingular: 'Reclamo',
-      },
+      editionPreset: 'retail-pos', activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms', 'services'],
+      vocabulary: { partySingular: 'Cliente', partyPlural: 'Clientes', orderSingular: 'Ticket de Venta', branchSingular: 'Tienda', spaceSingular: 'Caja', caseSingular: 'Reclamo' },
     });
     const appStore = items.find((i) => i.href === '/app-store');
     expect(appStore).toBeDefined();
     expect(appStore?.allowedPresets).toBeUndefined();
     expect(appStore?.label).toBe('App Store & Región');
+  });
+
+  it('renders US single-currency PosToolbar, PosReceiptPanel, PosQuickProductModal, and PosCashClosingModal with ZERO VE/BCV/SENIAT leakage', () => {
+    const usProfile: ActiveMarketProfile = {
+      tenantId: 'ten-us', editionPreset: 'retail-pos', activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms'],
+      vocabulary: { partySingular: 'Customer', partyPlural: 'Customers', orderSingular: 'Sales Ticket', branchSingular: 'Store', spaceSingular: 'Register', caseSingular: 'Claim' },
+      regionPack: 'us',
+      currency: { baseCurrency: 'USD', operatingCurrencies: ['USD'], rateSource: 'manual', enforceAccountCurrencyMatch: false },
+      commerce: getDefaultRegionalCommerceConfig('us'),
+    };
+    const noop = () => {};
+    const mockRpc = { api: { catalog: { products: { $post: async () => ({ ok: true, json: async () => ({}) }) } } } };
+
+    const toolbarHtml = renderToStaticMarkup(createElement(MarketProfileProvider, {
+      profile: usProfile,
+      children: createElement(PosToolbar, {
+        orderLabel: 'Sales Ticket', shiftId: 'sh_us_1', registerId: 'REG-MIA-01', onChangeRegisterId: noop,
+        openingUsdInput: '50.00', onChangeOpeningUsd: noop, openingVesInput: '0.00', onChangeOpeningVes: noop,
+        onOpenShift: noop, openShiftPending: false, onOpenClosing: noop, closeShiftPending: false,
+        baseCurrency: 'USD', secondaryCurrency: null, isDualCurrency: false, rateInput: '1.00', onChangeRateInput: noop,
+        rateUnlocked: false, onToggleRateLock: noop, heldCount: 1, onOpenHeld: noop, onOpenPin: noop,
+        onOpenReturn: noop, queueCount: 0, onSyncQueue: noop, syncPending: false,
+      }),
+    }));
+    expect(toolbarHtml).toContain('POS · Sales Ticket');
+    expect(toolbarHtml).toContain('REG-MIA-01');
+    expect(toolbarHtml).not.toMatch(/BCV|VES|Bs\.|SENIAT|Pago Móvil/i);
+
+    const receiptHtml = renderToStaticMarkup(createElement(MarketProfileProvider, {
+      profile: usProfile,
+      children: createElement(PosReceiptPanel, {
+        cart: [{ productId: 'p1', sku: 'SKU-1042', name: 'USB-C Braided Cable 2m', unitPriceMinor: 1295, qty: 2, taxRateBps: 700 }],
+        cartTotalMinor: 2771, cartTotalVesMinor: 0, usdInput: '0.00', vesInput: '0.00', onUsdChange: noop, onVesChange: noop,
+        onUpdateQty: noop, onClearCart: noop, onFillRestante: noop, onSubmit: noop, submitting: false, isTaxExempt: false, onToggleTaxExempt: noop,
+      }),
+    }));
+    expect(receiptHtml).toContain('Tax-Exempt: OFF');
+    expect(receiptHtml).toContain('Sales Tax (7.00%)');
+    expect(receiptHtml).toContain('$25.90');
+    expect(receiptHtml).toContain('$1.81');
+    expect(receiptHtml).toContain('$27.71');
+    expect(receiptHtml).not.toMatch(/BCV|VES|Bs\.|SENIAT|Pago Móvil/i);
+
+    const quickHtml = renderToStaticMarkup(createElement(MarketProfileProvider, {
+      profile: usProfile,
+      children: createElement(PosQuickProductModal, { open: true, initialCode: '88012345', rpc: mockRpc as never, onClose: noop, onProductCreated: noop }),
+    }));
+    expect(quickHtml).toContain('Sale Price ($ USD)');
+    expect(quickHtml).toContain('Sales Tax (7.00%)');
+    expect(quickHtml).not.toMatch(/BCV|VES|Bs\.|SENIAT|Pago Móvil/i);
+
+    const zHtml = renderToStaticMarkup(createElement(MarketProfileProvider, {
+      profile: usProfile,
+      children: createElement(PosCashClosingModal, {
+        open: true, onClose: noop, registerId: 'REG-MIA-01', cashierName: 'Alex Morgan', onConfirmClose: noop, submitting: false,
+        lastClosedReport: { expectedBalancesMinor: { USD: 15000 }, actualCountedBalancesMinor: { USD: 15000 }, discrepancyBalancesMinor: { USD: 0 }, plainTextReport: 'Z-Report REG-MIA-01 USD 150.00' },
+      }),
+    }));
+    expect(zHtml).toContain('Z-Report');
+    expect(zHtml).toContain('USD');
+    expect(zHtml).toContain('$150.00');
+    expect(zHtml).not.toMatch(/BCV|VES|Bs\.|SENIAT|Pago Móvil/i);
+  });
+
+  it('renders PosTipSelectorStrip in US mode with $25.90 pre-tax subtotal and 18% selected showing 18% ($4.66)', () => {
+    const noop = () => {};
+    const tipHtml = renderToStaticMarkup(createElement(PosTipSelectorStrip, {
+      tipping: { enabled: true, presetsBps: [1500, 1800, 2000], allowCustom: true, basis: 'pre_tax_subtotal' },
+      subtotalExclTaxMinor: 2590, baseCurrency: 'USD', selectedTipBps: 1800, customTipInput: '',
+      onSelectTipBps: noop, onChangeCustomTip: noop, strings: getPosStrings('en').tender,
+    }));
+    expect(tipHtml).toContain('No Tip');
+    expect(tipHtml).toContain('15% ($3.89)');
+    expect(tipHtml).toContain('18% ($4.66)');
+    expect(tipHtml).toContain('20% ($5.18)');
+    expect(tipHtml).toContain('Custom');
+  });
+
+  it('preserves VE dual-currency USD + VES and 16%/8%/0% breakdown on PosReceiptPanel and PosCashClosingModal', () => {
+    const noop = () => {};
+    const veProfile: ActiveMarketProfile = {
+      tenantId: 'ten-ve', editionPreset: 'retail-pos', activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms'],
+      vocabulary: { partySingular: 'Cliente', partyPlural: 'Clientes', orderSingular: 'Ticket', branchSingular: 'Tienda', spaceSingular: 'Caja', caseSingular: 'Reclamo' },
+      regionPack: 've',
+      currency: { baseCurrency: 'USD', operatingCurrencies: ['USD', 'VES'], rateSource: 'bcv', enforceAccountCurrencyMatch: true },
+      commerce: getDefaultRegionalCommerceConfig('ve'),
+    };
+    const veReceiptHtml = renderToStaticMarkup(createElement(MarketProfileProvider, {
+      profile: veProfile,
+      children: createElement(PosReceiptPanel, {
+        cart: [
+          { productId: 'p1', sku: 'CAF-500', name: 'Café Gourmet', unitPriceMinor: 1500, qty: 2, taxRateBps: 1600 },
+          { productId: 'p2', sku: 'QSO-1K', name: 'Queso Blanco', unitPriceMinor: 500, qty: 1, taxRateBps: 800 },
+          { productId: 'p3', sku: 'HAR-1K', name: 'Harina Maíz', unitPriceMinor: 300, qty: 1, taxRateBps: 0 },
+        ],
+        cartTotalMinor: 4320, cartTotalVesMinor: 236520, rateMicros: 54_750_000, usdInput: '0.00', vesInput: '0.00',
+        onUsdChange: noop, onVesChange: noop, onUpdateQty: noop, onClearCart: noop, onFillRestante: noop, onSubmit: noop, submitting: false,
+      }),
+    }));
+    expect(veReceiptHtml).toContain('Subtotal General (16%)');
+    expect(veReceiptHtml).toContain('IVA General (16%)');
+    expect(veReceiptHtml).toContain('Subtotal Reducido (8%)');
+    expect(veReceiptHtml).toContain('Subtotal Exento (0%)');
+    expect(veReceiptHtml).toContain('Total IVA SENIAT');
+    expect(veReceiptHtml).toContain('VES');
+
+    const veZHtml = renderToStaticMarkup(createElement(MarketProfileProvider, {
+      profile: veProfile,
+      children: createElement(PosCashClosingModal, {
+        open: true, onClose: noop, registerId: 'CAJA-01', cashierName: 'María', onConfirmClose: noop, submitting: false,
+        lastClosedReport: { expectedBalancesMinor: { USD: 5000, VES: 150000 }, actualCountedBalancesMinor: { USD: 5000, VES: 150000 }, discrepancyBalancesMinor: { USD: 0, VES: 0 }, plainTextReport: 'Reporte Z CAJA-01' },
+      }),
+    }));
+    expect(veZHtml).toContain('Reporte Z');
+    expect(veZHtml).toContain('USD');
+    expect(veZHtml).toContain('VES');
   });
 });

@@ -1,41 +1,47 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Camera, Clock, KeyRound, Lock, PackagePlus, Play, RefreshCw, RotateCcw, ScanBarcode, Unlock, X } from 'lucide-react';
+import { Camera, PackagePlus, ScanBarcode, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { StatusBadge, ThermalReceiptModal } from '@shac/ui';
+import { ThermalReceiptModal } from '@shac/ui';
 import { useAuthSession } from '../lib/authSession';
-import { useMarketProfile } from '../lib/marketProfile';
+import { useEffectiveCommerce, useLocale, useMarketProfile } from '../lib/marketProfile';
 import { listOfflineQueue } from '../lib/offlineQueue';
 import { PosAudio } from '../lib/posAudio';
-import { computeSeniatTaxBreakdownMinor, createDefaultPaymentMethods, DEMO_POS_SKUS, type PosPaymentMethodDraft } from '../lib/posTaxAndTender';
+import { getPosStrings } from '../lib/posLocale';
+import { computeDynamicTaxBreakdownMinor, createPaymentMethodDraftsFromConfig, DEMO_POS_SKUS, type PosPaymentMethodDraft } from '../lib/posTaxAndTender';
 import { findProductByScanCode, useDebouncedValue, useGlobalBarcodeHid } from '../lib/usePosScanner';
 import { loadPersistedPosState, savePersistedPosState, usePosShiftAndCheckout } from '../lib/usePosShiftAndCheckout';
-import { formatMinorToInput, formatMinorUnits, INPUT_CLS, parseMajorToMinor, parseRateToMicros, readApiError, usdToVesMinor, type Phase2ViewProps } from './phase2-format';
+import { formatMinorToInput, parseMajorToMinor, parseRateToMicros, readApiError, usdToVesMinor, type Phase2ViewProps } from './phase2-format';
 import { PosCameraScannerModal } from './PosCameraScannerModal';
 import { PosCashClosingModal } from './PosCashClosingModal';
 import { ANONYMOUS_POS_CUSTOMER, PosConfirmReceiptModal, type PosSelectedCustomer } from './PosConfirmReceiptModal';
 import { parkOrderToList, PosHoldOrdersModal, PosHoldPromptModal, recallOrderFromList, type HeldPosOrder } from './PosHoldOrdersModal';
 import { PosLineQtyModal, PosQuickProductModal } from './PosLineQtyAndQuickProductModals';
-import { computeCartTotalWithCouponMinor, PosReceiptPanel, type PosCartLine } from './PosReceiptPanel';
+import { PosReceiptPanel, type PosCartLine } from './PosReceiptPanel';
 import { PosProModals } from './PosProModals';
 import { PosTenderModal } from './PosTenderModal';
+import { PosCatalogGrid, PosToolbar } from './PosTipAndHeaderStrip';
 
-type TaxFilter = 'all' | 'exempt' | 'general16' | 'reduced8';
-
-/** Dual-currency 62/38 tactile POS (1024x768 zero-scroll, GeorginaPOS 2-Step UX + Stitch Industrial Tactile Precision v2.3). */
+/** Adaptive single-/dual-currency 62/38 tactile POS (1024x768 zero-scroll, Stitch 3E). */
 export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const profile = useMarketProfile();
+  const effective = useEffectiveCommerce();
+  const [locale] = useLocale();
+  const strings = getPosStrings(locale);
   const session = useAuthSession();
   const scopeKey = `${profile.tenantId}:${session?.actor.orgId ?? 'org_1'}`;
   const initialPersisted = useMemo(() => loadPersistedPosState(scopeKey), [scopeKey]);
+  const isSeniat = effective.commerce.localization.fiscalAdapter === 've_seniat_hka';
 
   const [shiftId, setShiftId] = useState(() => initialPersisted?.shiftId ?? '');
-  const [registerId, setRegisterId] = useState(() => initialPersisted?.registerId ?? 'CAJA-01');
-  const [cashierName, setCashierName] = useState(() => session?.actor.fullName ?? 'Cajero Principal');
+  const [registerId, setRegisterId] = useState(() => initialPersisted?.registerId ?? (effective.regionPack === 'us' ? 'REG-01' : 'CAJA-01'));
+  const [cashierName, setCashierName] = useState(() => session?.actor.fullName ?? (locale === 'en' ? 'Lead Cashier' : 'Cajero Principal'));
   const [openingUsdInput, setOpeningUsdInput] = useState('50.00');
   const [openingVesInput, setOpeningVesInput] = useState('1500.00');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
-  const [taxFilter, setTaxFilter] = useState<TaxFilter>('all');
+  const [taxFilterRateBps, setTaxFilterRateBps] = useState<number | 'all'>('all');
+  const [isTaxExempt, setIsTaxExempt] = useState(false);
+  const [taxExemptCertRef, setTaxExemptCertRef] = useState('');
   const [rateInput, setRateInput] = useState('54.75');
   const [rateUnlocked, setRateUnlocked] = useState(false);
   const [cart, setCart] = useState<PosCartLine[]>(() => initialPersisted?.cart ?? []);
@@ -50,7 +56,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const [confirmReceiptOpen, setConfirmReceiptOpen] = useState(false);
   const [lastReceiptOpen, setLastReceiptOpen] = useState(false);
   const [paymentProcessed, setPaymentProcessed] = useState(false);
-  const [paymentMethods, setPaymentMethods] = useState<PosPaymentMethodDraft[]>(() => createDefaultPaymentMethods());
+  const [paymentMethods, setPaymentMethods] = useState<PosPaymentMethodDraft[]>(() => createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods));
   const [selectedCustomer, setSelectedCustomer] = useState<PosSelectedCustomer>(ANONYMOUS_POS_CUSTOMER);
   const [editingQtyLine, setEditingQtyLine] = useState<PosCartLine | null>(null);
   const [quickProductCode, setQuickProductCode] = useState<string | null>(null);
@@ -65,6 +71,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const focusScannerInput = useCallback(() => { setTimeout(() => searchInputRef.current?.focus(), 0); }, []);
 
   useEffect(() => { savePersistedPosState(scopeKey, { shiftId, registerId, cart }); }, [scopeKey, shiftId, registerId, cart]);
+  useEffect(() => { setPaymentMethods(createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods)); }, [effective.commerce.paymentMethods]);
 
   const productsQuery = useQuery({
     queryKey: ['catalog', 'products', 'pos'],
@@ -78,11 +85,11 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const seedCatalogMutation = useMutation({
     mutationFn: async () => {
       for (const item of DEMO_POS_SKUS) {
-        const res = await rpc.api.catalog.products.$post({ json: { clientMutationId: crypto.randomUUID(), itemKind: 'physical', ...item, primaryCurrency: 'USD' } });
+        const res = await rpc.api.catalog.products.$post({ json: { clientMutationId: crypto.randomUUID(), itemKind: 'physical', ...item, primaryCurrency: effective.currency.baseCurrency } });
         if (!res.ok) throw await readApiError(res);
       }
     },
-    onSuccess: () => { setStatusMsg('Catálogo demo POS con alícuotas SENIAT (16%/8%/0%) cargado.'); void productsQuery.refetch(); },
+    onSuccess: () => { setStatusMsg(locale === 'en' ? 'Demo POS catalog loaded.' : 'Catálogo demo POS cargado.'); void productsQuery.refetch(); },
     onError: (err: Error) => setStatusMsg(err.message),
   });
 
@@ -101,10 +108,10 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   }, [balancesQuery.data]);
 
   const queueQuery = useQuery({ queryKey: ['pos', 'offlineQueue'], queryFn: () => listOfflineQueue(), refetchInterval: 3000 });
-  const rateMicros = parseRateToMicros(rateInput);
-  const taxBreakdown = useMemo(() => computeSeniatTaxBreakdownMinor(cart, couponDiscountBps), [cart, couponDiscountBps]);
-  const cartTotalMinor = taxBreakdown.totalTaxMinor > 0 ? taxBreakdown.grandTotalMinor : computeCartTotalWithCouponMinor(cart, couponDiscountBps);
-  const cartTotalVesMinor = usdToVesMinor(cartTotalMinor, rateMicros);
+  const rateMicros = effective.isDualCurrency ? parseRateToMicros(rateInput) : 1_000_000;
+  const taxBreakdown = useMemo(() => computeDynamicTaxBreakdownMinor(cart, effective.commerce.taxRates, couponDiscountBps, isTaxExempt), [cart, effective.commerce.taxRates, couponDiscountBps, isTaxExempt]);
+  const cartTotalMinor = taxBreakdown.grandTotalMinor;
+  const cartTotalVesMinor = effective.isDualCurrency ? usdToVesMinor(cartTotalMinor, rateMicros) : 0;
   const checkoutCart = useMemo(() => cart.map((l) => ({ ...l, trackInventory: (stockByProduct.get(l.productId) ?? 0) >= l.qty })), [cart, stockByProduct]);
 
   const addToCart = useCallback((p: { id: string; sku: string; name: string; basePriceMinor: number; taxRateBps?: number }) => {
@@ -121,9 +128,9 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
     const clean = code.trim();
     if (!clean) return;
     const matched = findProductByScanCode(productsQuery.data?.items ?? [], clean);
-    if (matched) { addToCart(matched); setSearch(''); setStatusMsg(`Escaneado: ${matched.sku} · ${matched.name}`); }
-    else { PosAudio.playErrorTone(); setQuickProductCode(clean); setStatusMsg(`Código no encontrado: ${clean} — Regístralo al vuelo`); }
-  }, [productsQuery.data?.items, addToCart]);
+    if (matched) { addToCart(matched); setSearch(''); setStatusMsg(`${matched.sku} · ${matched.name}`); }
+    else { PosAudio.playErrorTone(); setQuickProductCode(clean); setStatusMsg(locale === 'en' ? `Barcode not found: ${clean}` : `Código no encontrado: ${clean}`); }
+  }, [productsQuery.data?.items, addToCart, locale]);
 
   useGlobalBarcodeHid(handleScanCode, !scannerOpen && !tenderOpen && !confirmReceiptOpen && !closingOpen && !pinOpen && !returnOpen && !quickProductCode);
 
@@ -132,14 +139,18 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
       rpc, registerId, cashierName, shiftId, setShiftId, setCart, setUsdInput, setVesInput, setStatusMsg,
       cart: checkoutCart, usdInput, vesInput, rateMicros, usdMethod,
       openingUsdMinor: parseMajorToMinor(openingUsdInput),
-      openingVesMinor: parseMajorToMinor(openingVesInput),
+      openingVesMinor: effective.isDualCurrency ? parseMajorToMinor(openingVesInput) : 0,
       ...(selectedCustomer.partyId ? { partyId: selectedCustomer.partyId } : {}),
-      customerSnapshot: { taxId: `${selectedCustomer.taxIdType}-${selectedCustomer.taxIdNumber}`, displayName: selectedCustomer.displayName },
-      methodDrafts: paymentMethods,
-      financeEnabled: profile.activeModules.includes('finance'),
+      customerSnapshot: {
+        taxId: selectedCustomer.partyId ? `${selectedCustomer.taxIdType}-${selectedCustomer.taxIdNumber}` : effective.commerce.localization.anonymousTaxId,
+        displayName: selectedCustomer.partyId ? selectedCustomer.displayName : effective.commerce.localization.anonymousCustomerLabel,
+        ...(isTaxExempt && taxExemptCertRef ? { taxExemptCertRef } : {}),
+      },
+      methodDrafts: paymentMethods, financeEnabled: profile.activeModules.includes('finance'),
       onCheckoutSuccess: () => {
-        setPaymentProcessed(false); setPaymentMethods(createDefaultPaymentMethods()); setSelectedCustomer(ANONYMOUS_POS_CUSTOMER);
-        setConfirmReceiptOpen(false); setTenderOpen(false); focusScannerInput();
+        setPaymentProcessed(false); setIsTaxExempt(false); setTaxExemptCertRef('');
+        setPaymentMethods(createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods));
+        setSelectedCustomer(ANONYMOUS_POS_CUSTOMER); setConfirmReceiptOpen(false); setTenderOpen(false); focusScannerInput();
       },
     });
 
@@ -174,45 +185,27 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   }
 
   const allItems = productsQuery.data?.items ?? [];
+  const enabledTaxRates = useMemo(() => effective.commerce.taxRates.filter((r) => r.enabled), [effective.commerce.taxRates]);
   const filteredProducts = allItems.filter((p) => {
     const q = debouncedSearch.trim().toLowerCase();
     if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false;
-    const rate = p.taxRateBps ?? 0;
-    return taxFilter === 'exempt' ? rate === 0 : taxFilter === 'general16' ? rate >= 1200 : taxFilter === 'reduced8' ? rate > 0 && rate < 1200 : true;
+    return taxFilterRateBps === 'all' ? true : (p.taxRateBps ?? 0) === taxFilterRateBps;
   });
   const queueItems = queueQuery.data ?? [];
+  const customerLabel = selectedCustomer.partyId ? `${selectedCustomer.taxIdType}-${selectedCustomer.taxIdNumber} · ${selectedCustomer.displayName}` : effective.commerce.localization.anonymousCustomerLabel;
+  const activeCurrencies = effective.isDualCurrency && effective.secondaryCurrency ? [effective.currency.baseCurrency, effective.secondaryCurrency] : [effective.currency.baseCurrency];
 
   return (
     <div className="flex h-[calc(100vh-3.75rem)] flex-col gap-2 overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-bold tracking-tight text-foreground">POS · {vocabulary.orderSingular}</span>
-          <StatusBadge tone={shiftId ? 'success' : 'warning'} label={shiftId ? `SESIÓN ACTIVA · ${registerId}` : 'SESIÓN CERRADA'} />
-          <input aria-label="Caja" value={registerId} onChange={(e) => setRegisterId(e.target.value)} className={`${INPUT_CLS} h-8 w-24 font-mono text-xs font-semibold`} />
-          {!shiftId ? (
-            <div className="flex items-center gap-1">
-              <input aria-label="Fondo Inicial USD ($)" value={openingUsdInput} onChange={(e) => setOpeningUsdInput(e.target.value)} placeholder="USD 0.00" title="Fondo Inicial USD" className={`${INPUT_CLS} h-8 w-20 font-mono text-xs tabular-nums`} />
-              <input aria-label="Fondo Inicial Bs (VES)" value={openingVesInput} onChange={(e) => setOpeningVesInput(e.target.value)} placeholder="Bs 0.00" title="Fondo Inicial Bs" className={`${INPUT_CLS} h-8 w-24 font-mono text-xs tabular-nums`} />
-              <button type="button" disabled={openShiftMutation.isPending} onClick={() => openShiftMutation.mutate()} className="inline-flex h-8 items-center gap-1 rounded-md bg-checkout px-2.5 text-xs font-bold text-checkout-foreground hover:opacity-90 disabled:opacity-50"><Play className="size-3.5" /><span>Abrir Caja</span></button>
-            </div>
-          ) : (
-            <button type="button" disabled={closeShiftMutation.isPending} onClick={() => setClosingOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-md border border-status-error-border bg-status-error-bg px-2.5 text-xs font-semibold text-status-error-text hover:opacity-90"><Lock className="size-3.5" /><span>Cerrar Caja</span></button>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-muted/45 px-2 text-xs">
-            <span className="font-mono text-[11px] font-semibold text-muted-foreground">BCV:</span>
-            <input aria-label="Tasa USD a VES" value={rateInput} readOnly={!rateUnlocked} onChange={(e) => setRateInput(e.target.value)} className="w-14 bg-transparent font-mono text-xs font-bold text-primary tabular-nums focus:outline-none" />
-            <button type="button" onClick={() => setRateUnlocked((v) => !v)} title={rateUnlocked ? 'Bloquear tasa' : 'Editar tasa manual'} className="rounded p-0.5 text-muted-foreground hover:text-foreground">{rateUnlocked ? <Unlock className="size-3.5 text-amber-500" /> : <Lock className="size-3.5" />}</button>
-          </div>
-          <button type="button" onClick={() => setHeldOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted"><Clock className="size-3.5 text-amber-500" /><span className="font-mono tabular-nums">Espera ({heldOrders.length})</span></button>
-          <button type="button" onClick={() => setPinOpen(true)} title="Relevo de Cajero" className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted"><KeyRound className="size-3.5 text-primary" /><span>PIN</span></button>
-          <button type="button" onClick={() => setReturnOpen(true)} title="Devolución Rápida" className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted"><RotateCcw className="size-3.5 text-amber-500" /><span>Devolución</span></button>
-          {queueItems.length > 0 ? (
-            <button type="button" disabled={syncMutation.isPending} onClick={() => syncMutation.mutate()} className="inline-flex h-8 items-center gap-1 rounded-md border border-status-warning-border bg-status-warning-bg px-2 text-xs font-semibold text-status-warning-text"><RefreshCw className={`size-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} /><span>Cola ({queueItems.length})</span></button>
-          ) : null}
-        </div>
-      </div>
+      <PosToolbar
+        orderLabel={vocabulary.orderSingular} shiftId={shiftId} registerId={registerId} onChangeRegisterId={setRegisterId}
+        openingUsdInput={openingUsdInput} onChangeOpeningUsd={setOpeningUsdInput} openingVesInput={openingVesInput} onChangeOpeningVes={setOpeningVesInput}
+        onOpenShift={() => openShiftMutation.mutate()} openShiftPending={openShiftMutation.isPending} onOpenClosing={() => setClosingOpen(true)} closeShiftPending={closeShiftMutation.isPending}
+        baseCurrency={effective.currency.baseCurrency} secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency} rateSource={effective.currency.rateSource}
+        rateInput={rateInput} onChangeRateInput={setRateInput} rateUnlocked={rateUnlocked} onToggleRateLock={() => setRateUnlocked((v) => !v)}
+        heldCount={heldOrders.length} onOpenHeld={() => setHeldOpen(true)} onOpenPin={() => setPinOpen(true)} onOpenReturn={() => setReturnOpen(true)}
+        queueCount={queueItems.length} onSyncQueue={() => syncMutation.mutate()} syncPending={syncMutation.isPending}
+      />
 
       {statusMsg ? (
         <div role="status" className="flex shrink-0 items-center justify-between rounded-lg border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-foreground">
@@ -225,93 +218,65 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
           <div className="flex shrink-0 items-center gap-2">
             <div className="relative flex-1">
               <ScanBarcode className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-primary" />
-              <input id="pos-sku-input" aria-label="Buscar por SKU o código de barras" ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) { e.preventDefault(); handleScanCode(search); } }} placeholder="SKU o código [F2] + Enter..." className="h-11 w-full rounded-lg border-2 border-primary/40 bg-background pl-9 pr-8 text-sm font-medium focus:border-primary focus:outline-none" />
-              {search ? <button type="button" aria-label="Limpiar búsqueda" onClick={() => { setSearch(''); focusScannerInput(); }} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted"><X className="size-3.5" /></button> : null}
+              <input id="pos-sku-input" aria-label={strings.toolbar.searchPlaceholder} ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) { e.preventDefault(); handleScanCode(search); } }} placeholder={strings.toolbar.searchPlaceholder} className="h-11 w-full rounded-lg border-2 border-primary/40 bg-background pl-9 pr-8 text-sm font-medium focus:border-primary focus:outline-none" />
+              {search ? <button type="button" aria-label={strings.receipt.clearBtn} onClick={() => { setSearch(''); focusScannerInput(); }} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted"><X className="size-3.5" /></button> : null}
             </div>
-            <button type="button" onClick={() => setQuickProductCode(search.trim() || '')} title="Registrar producto no existente" className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold hover:bg-muted"><PackagePlus className="size-4 text-primary" /><span>+ SKU</span></button>
-            <button type="button" onClick={() => setScannerOpen(true)} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold hover:bg-muted"><Camera className="size-4 text-primary" /><span>Cámara</span></button>
+            <button type="button" onClick={() => setQuickProductCode(search.trim() || '')} title={strings.toolbar.quickProductBtn} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold hover:bg-muted"><PackagePlus className="size-4 text-primary" /><span>+ SKU</span></button>
+            <button type="button" onClick={() => setScannerOpen(true)} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold hover:bg-muted"><Camera className="size-4 text-primary" /><span>{strings.toolbar.cameraBtn}</span></button>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border pb-2">
             <div className="flex flex-wrap items-center gap-1">
-              {([{ id: 'all', label: `Todos (${allItems.length})` }, { id: 'exempt', label: 'Exentos 0%' }, { id: 'general16', label: 'General 16%' }, { id: 'reduced8', label: 'Reducido 8%' }] as const).map((tab) => (
-                <button key={tab.id} type="button" onClick={() => setTaxFilter(tab.id)} className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold transition-colors ${taxFilter === tab.id ? 'bg-primary text-primary-foreground shadow-2xs' : 'border border-border bg-muted/40 text-muted-foreground hover:text-foreground'}`}>{tab.label}</button>
+              <button type="button" onClick={() => setTaxFilterRateBps('all')} className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold transition-colors ${taxFilterRateBps === 'all' ? 'bg-primary text-primary-foreground shadow-2xs' : 'border border-border bg-muted/40 text-muted-foreground hover:text-foreground'}`}>{strings.filters.all} ({allItems.length})</button>
+              {enabledTaxRates.map((rate) => (
+                <button key={rate.code} type="button" onClick={() => setTaxFilterRateBps(rate.rateBps)} className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold transition-colors ${taxFilterRateBps === rate.rateBps ? 'bg-primary text-primary-foreground shadow-2xs' : 'border border-border bg-muted/40 text-muted-foreground hover:text-foreground'}`}>{rate.label}</button>
               ))}
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">Tasa oficial BCV: {rateInput} Bs/USD</span>
+            {effective.isDualCurrency && effective.secondaryCurrency ? (
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{effective.currency.rateSource === 'bcv' ? 'Tasa oficial BCV' : strings.toolbar.rateLabel}: {rateInput} {effective.secondaryCurrency}/{effective.currency.baseCurrency}</span>
+            ) : null}
           </div>
 
-          {filteredProducts.length === 0 ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-muted/20 p-6 text-center">
-              <PackagePlus className="size-6 text-primary" />
-              <div className="max-w-sm space-y-1">
-                <h3 className="text-sm font-bold text-foreground">{allItems.length === 0 ? 'Catálogo POS sin artículos' : 'Sin coincidencias para este filtro'}</h3>
-                <p className="text-xs text-muted-foreground">Carga el lote demo con alícuotas SENIAT (16%/8%/0%) o registra el código escaneado al vuelo.</p>
-              </div>
-              {allItems.length === 0 ? (
-                <button type="button" disabled={seedCatalogMutation.isPending} onClick={() => seedCatalogMutation.mutate()} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-bold text-primary-foreground"><PackagePlus className="size-4" /><span>{seedCatalogMutation.isPending ? 'Cargando...' : 'Cargar 6 SKUs Demo SENIAT'}</span></button>
-              ) : (
-                <button type="button" onClick={() => setQuickProductCode(search.trim())} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-bold text-primary-foreground"><PackagePlus className="size-3.5" /><span>Registrar "{search.trim()}" como Nuevo Producto</span></button>
-              )}
-            </div>
-          ) : (
-            <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3">
-              {filteredProducts.map((p) => {
-                const vesPrice = usdToVesMinor(p.basePriceMinor, rateMicros);
-                const avail = stockByProduct.get(p.id);
-                const rateBps = p.taxRateBps ?? 0;
-                return (
-                  <button key={p.id} type="button" onClick={() => addToCart(p)} className="group flex min-h-24 flex-col justify-between rounded-xl border border-border bg-background p-2.5 text-left transition-all hover:border-primary hover:bg-primary/5 active:scale-[0.99]">
-                    <div className="w-full">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">{p.sku}</span>
-                        <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary tabular-nums">{rateBps > 0 ? `IVA ${Math.round(rateBps / 100)}%` : 'EXENTO 0%'}</span>
-                      </div>
-                      <div className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-foreground">{p.name}</div>
-                    </div>
-                    <div className="mt-2 flex w-full items-baseline justify-between border-t border-border/60 pt-1.5">
-                      <span className="font-mono text-sm font-extrabold text-foreground tabular-nums">{formatMinorUnits(p.basePriceMinor, 'USD')}</span>
-                      <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">{avail !== undefined ? `Disp:${avail} · ` : ''}{formatMinorUnits(vesPrice, 'VES')}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <PosCatalogGrid
+            products={filteredProducts} totalCount={allItems.length} searchQuery={search.trim()}
+            stockByProduct={stockByProduct} baseCurrency={effective.currency.baseCurrency}
+            secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency}
+            isSeniat={isSeniat} rateMicros={rateMicros} seedPending={seedCatalogMutation.isPending}
+            onAddToCart={addToCart} onSeedDemo={() => seedCatalogMutation.mutate()}
+            onQuickCreate={() => setQuickProductCode(search.trim())} seedLabel={strings.filters.seedDemoBtn}
+          />
         </div>
 
         <PosReceiptPanel
           cart={cart} cartTotalMinor={cartTotalMinor} cartTotalVesMinor={cartTotalVesMinor} rateMicros={rateMicros}
-          usdInput={usdInput} vesInput={vesInput} onUsdChange={setUsdInput} onVesChange={setVesInput}
-          onUpdateQty={updateQty} onOpenLineQty={(line) => setEditingQtyLine(line)}
-          onRemoveLine={(productId) => { setPaymentProcessed(false); setCart((prev) => prev.filter((l) => l.productId !== productId)); }}
-          onToggleDiscount={(productId) => { setPaymentProcessed(false); setCart((prev) => prev.map((l) => (l.productId === productId ? { ...l, discountBps: l.discountBps ? 0 : 1000 } : l))); }}
-          onHoldOrder={() => setHoldPromptOpen(true)} onOpenTender={() => setTenderOpen(true)}
-          onOpenConfirmReceipt={() => setConfirmReceiptOpen(true)} onPrintLastReceipt={() => setLastReceiptOpen(true)}
-          hasLastReceipt={Boolean(lastCompletedReceipt)} paymentProcessed={paymentProcessed}
-          customerLabel={`${selectedCustomer.taxIdType}-${selectedCustomer.taxIdNumber} · ${selectedCustomer.displayName}`}
-          onClearCart={() => { setPaymentProcessed(false); setCart([]); focusScannerInput(); }}
-          onFillRestante={fillRestanteVes} onSubmit={handleCheckout} submitting={checkoutMutation.isPending}
-          couponCode={couponCode} couponDiscountBps={couponDiscountBps}
+          usdInput={usdInput} vesInput={vesInput} onUsdChange={setUsdInput} onVesChange={setVesInput} onUpdateQty={updateQty}
+          onOpenLineQty={(line) => setEditingQtyLine(line)} onRemoveLine={(id) => { setPaymentProcessed(false); setCart((prev) => prev.filter((l) => l.productId !== id)); }}
+          onToggleDiscount={(id) => { setPaymentProcessed(false); setCart((prev) => prev.map((l) => (l.productId === id ? { ...l, discountBps: l.discountBps ? 0 : 1000 } : l))); }}
+          onHoldOrder={() => setHoldPromptOpen(true)} onOpenTender={() => setTenderOpen(true)} onOpenConfirmReceipt={() => setConfirmReceiptOpen(true)}
+          onPrintLastReceipt={() => setLastReceiptOpen(true)} hasLastReceipt={Boolean(lastCompletedReceipt)} paymentProcessed={paymentProcessed} customerLabel={customerLabel}
+          onClearCart={() => { setPaymentProcessed(false); setCart([]); focusScannerInput(); }} onFillRestante={fillRestanteVes} onSubmit={handleCheckout} submitting={checkoutMutation.isPending}
+          couponCode={couponCode} couponDiscountBps={couponDiscountBps} taxRates={effective.commerce.taxRates} isTaxExempt={isTaxExempt}
+          onToggleTaxExempt={() => { setPaymentProcessed(false); setIsTaxExempt((v) => !v); }} baseCurrency={effective.currency.baseCurrency}
+          secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency}
           onApplyCoupon={(code) => {
             const upper = code.toUpperCase();
             if (!upper) { setCouponCode(''); setCouponDiscountBps(0); return; }
             setCouponCode(upper); setCouponDiscountBps(upper.includes('20') ? 2000 : upper.includes('15') ? 1500 : 1000);
-            setStatusMsg(`Cupón ${upper} aplicado al ticket`);
+            setStatusMsg(locale === 'en' ? `Promo ${upper} applied` : `Cupón ${upper} aplicado al ticket`);
           }}
         />
       </div>
 
       <PosCameraScannerModal open={scannerOpen} onClose={() => setScannerOpen(false)} onDetected={handleScanCode} />
-      <PosHoldPromptModal open={holdPromptOpen} label={holdLabelDraft} onLabelChange={setHoldLabelDraft} onClose={() => setHoldPromptOpen(false)} onConfirm={() => { setHeldOrders((prev) => parkOrderToList(prev, { customerName: holdLabelDraft.trim() || `Cliente #${prev.length + 1}`, items: cart, totalMinor: cartTotalMinor })); setCart([]); setPaymentProcessed(false); setHoldLabelDraft(''); setHoldPromptOpen(false); setStatusMsg('Orden aparcada en Espera'); }} />
+      <PosHoldPromptModal open={holdPromptOpen} label={holdLabelDraft} onLabelChange={setHoldLabelDraft} onClose={() => setHoldPromptOpen(false)} onConfirm={() => { setHeldOrders((prev) => parkOrderToList(prev, { customerName: holdLabelDraft.trim() || `#${prev.length + 1}`, items: cart, totalMinor: cartTotalMinor })); setCart([]); setPaymentProcessed(false); setHoldLabelDraft(''); setHoldPromptOpen(false); setStatusMsg(locale === 'en' ? 'Order placed on hold' : 'Orden aparcada en Espera'); }} />
       <PosHoldOrdersModal open={heldOpen} onClose={() => setHeldOpen(false)} heldOrders={heldOrders} onRecall={(id) => { const { recalled, remaining } = recallOrderFromList(heldOrders, id); if (recalled) { setCart(recalled.items); setPaymentProcessed(false); setHeldOrders(remaining); setHeldOpen(false); } }} onDelete={(id: string) => setHeldOrders((prev) => prev.filter((o) => o.id !== id))} />
       <PosLineQtyModal open={Boolean(editingQtyLine)} lineName={editingQtyLine?.name ?? ''} initialQty={editingQtyLine?.qty ?? 1} onClose={() => { setEditingQtyLine(null); focusScannerInput(); }} onConfirmQty={(newQty) => { if (!editingQtyLine) return; setPaymentProcessed(false); setCart((prev) => prev.map((l) => (l.productId === editingQtyLine.productId ? { ...l, qty: newQty } : l))); }} />
-      <PosQuickProductModal open={quickProductCode !== null} initialCode={quickProductCode ?? ''} rateMicros={rateMicros} rpc={rpc} onClose={() => { setQuickProductCode(null); focusScannerInput(); }} onProductCreated={(prod) => { addToCart(prod); setSearch(''); void productsQuery.refetch(); }} />
+      <PosQuickProductModal open={quickProductCode !== null} initialCode={quickProductCode ?? ''} rateMicros={rateMicros} rpc={rpc} taxRates={effective.commerce.taxRates} baseCurrency={effective.currency.baseCurrency} secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency} fiscalAdapter={effective.commerce.localization.fiscalAdapter} onClose={() => { setQuickProductCode(null); focusScannerInput(); }} onProductCreated={(prod) => { addToCart(prod); setSearch(''); void productsQuery.refetch(); }} />
       <PosTenderModal open={tenderOpen} onClose={() => setTenderOpen(false)} totalUsdMinor={cartTotalMinor} rateMicros={rateMicros} usdInput={usdInput} vesInput={vesInput} onUsdChange={setUsdInput} onVesChange={setVesInput} onFillRestante={fillRestanteVes} usdMethod={usdMethod} onChangeUsdMethod={setUsdMethod} submitting={checkoutMutation.isPending} methods={paymentMethods} onChangeMethods={setPaymentMethods} onConfirmPaymentStep={() => { setPaymentProcessed(true); setTenderOpen(false); setConfirmReceiptOpen(true); }} onConfirmCheckout={() => { setSelectedCustomer(ANONYMOUS_POS_CUSTOMER); setTenderOpen(false); checkoutMutation.mutate(); }} />
-      <PosConfirmReceiptModal open={confirmReceiptOpen} onClose={() => setConfirmReceiptOpen(false)} rpc={rpc} cart={cart} taxBreakdown={taxBreakdown} rateMicros={rateMicros} methods={paymentMethods} selectedCustomer={selectedCustomer} onSelectCustomer={setSelectedCustomer} submitting={checkoutMutation.isPending} checkoutError={checkoutMutation.error?.message ?? null} onConfirmAndPrint={() => checkoutMutation.mutate()} />
-      <PosCashClosingModal open={closingOpen || Boolean(lastClosedReport)} onClose={() => setClosingOpen(false)} registerId={registerId} cashierName={cashierName} submitting={closeShiftMutation.isPending} lastClosedReport={lastClosedReport} onClearReport={clearLastClosedReport} onConfirmClose={(counted) => closeShiftMutation.mutate(counted)} />
-      <PosProModals rpc={rpc} branchId={session?.actor.orgId ?? 'org_1'} pinOpen={pinOpen} onClosePin={() => setPinOpen(false)} onSwitchCashier={(name) => { setCashierName(name); setStatusMsg(`Cajero activo: ${name}`); }} returnOpen={returnOpen} onCloseReturn={() => setReturnOpen(false)} onReturnSuccess={(msg) => setStatusMsg(msg)} />
-      {lastCompletedReceipt ? <ThermalReceiptModal open={lastReceiptOpen} onClose={() => setLastReceiptOpen(false)} receipt={{ storeName: 'SuperHyperArchiCRM · Sucursal', orderNumber: lastCompletedReceipt.orderNumber, cashierName: `${lastCompletedReceipt.cashierName} · ${lastCompletedReceipt.customerLabel}`, currencyCode: 'USD', lines: lastCompletedReceipt.lines, grandTotalMinor: lastCompletedReceipt.grandTotalMinor, kickCashDrawer: false }} /> : null}
+      <PosConfirmReceiptModal open={confirmReceiptOpen} onClose={() => setConfirmReceiptOpen(false)} rpc={rpc} cart={cart} taxBreakdown={taxBreakdown.seniatCompat} rateMicros={rateMicros} methods={paymentMethods} selectedCustomer={selectedCustomer} onSelectCustomer={setSelectedCustomer} submitting={checkoutMutation.isPending} checkoutError={checkoutMutation.error?.message ?? null} onConfirmAndPrint={() => checkoutMutation.mutate()} />
+      <PosCashClosingModal open={closingOpen || Boolean(lastClosedReport)} onClose={() => setClosingOpen(false)} registerId={registerId} cashierName={cashierName} submitting={closeShiftMutation.isPending} lastClosedReport={lastClosedReport} onClearReport={clearLastClosedReport} currencies={activeCurrencies} baseCurrency={effective.currency.baseCurrency} secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency} onConfirmClose={(counted) => closeShiftMutation.mutate(counted)} />
+      <PosProModals rpc={rpc} branchId={session?.actor.orgId ?? 'org_1'} pinOpen={pinOpen} onClosePin={() => setPinOpen(false)} onSwitchCashier={(name) => { setCashierName(name); setStatusMsg(`${strings.zReport.cashierLabel}: ${name}`); }} returnOpen={returnOpen} onCloseReturn={() => setReturnOpen(false)} onReturnSuccess={(msg) => setStatusMsg(msg)} />
+      {lastCompletedReceipt ? <ThermalReceiptModal open={lastReceiptOpen} onClose={() => setLastReceiptOpen(false)} receipt={{ storeName: locale === 'en' ? 'SuperHyperArchiCRM · Branch' : 'SuperHyperArchiCRM · Sucursal', orderNumber: lastCompletedReceipt.orderNumber, cashierName: `${lastCompletedReceipt.cashierName} · ${lastCompletedReceipt.customerLabel}`, currencyCode: effective.currency.baseCurrency, lines: lastCompletedReceipt.lines, grandTotalMinor: lastCompletedReceipt.grandTotalMinor, kickCashDrawer: false }} /> : null}
     </div>
   );
 }

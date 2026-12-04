@@ -1,7 +1,9 @@
 import { Lock, Printer, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useEffectiveCommerce, useLocale } from '../lib/marketProfile';
+import { getPosStrings } from '../lib/posLocale';
 import type { ZReportSummary } from '../lib/usePosShiftAndCheckout';
-import { formatMinorUnits, INPUT_CLS, parseMajorToMinor } from './phase2-format';
+import { formatCompactMoney, formatMinorUnits, INPUT_CLS, parseMajorToMinor } from './phase2-format';
 
 interface PosCashClosingModalProps {
   open: boolean;
@@ -12,21 +14,32 @@ interface PosCashClosingModalProps {
   submitting: boolean;
   lastClosedReport?: ZReportSummary | null;
   onClearReport?: () => void;
+  currencies?: readonly string[];
+  baseCurrency?: string;
+  secondaryCurrency?: string | null;
+  isDualCurrency?: boolean;
 }
 
-/** Detailed cash-closing denomination/count & Z-report modal. */
+/** Adaptive single-/dual-currency cash-closing denomination/count & Z-report modal. */
 export function PosCashClosingModal({
-  open,
-  onClose,
-  registerId,
-  cashierName,
-  onConfirmClose,
-  submitting,
-  lastClosedReport,
-  onClearReport,
+  open, onClose, registerId, cashierName, onConfirmClose, submitting,
+  lastClosedReport, onClearReport, currencies, baseCurrency, secondaryCurrency, isDualCurrency,
 }: PosCashClosingModalProps) {
-  const [usdCounted, setUsdCounted] = useState('0.00');
-  const [vesCounted, setVesCounted] = useState('0.00');
+  const effective = useEffectiveCommerce();
+  const [locale] = useLocale();
+  const z = getPosStrings(locale).zReport;
+
+  const activeBase = baseCurrency ?? effective.currency.baseCurrency;
+  const activeSec = secondaryCurrency !== undefined ? secondaryCurrency : effective.secondaryCurrency;
+  const activeDual = isDualCurrency ?? Boolean(effective.isDualCurrency && activeSec);
+  const activeCurrencies = currencies && currencies.length > 0
+    ? currencies
+    : activeDual && activeSec
+      ? [activeBase, activeSec]
+      : [activeBase];
+
+  const [baseCounted, setBaseCounted] = useState('0.00');
+  const [secCounted, setSecCounted] = useState('0.00');
 
   useEffect(() => {
     if (!open) return;
@@ -42,30 +55,29 @@ export function PosCashClosingModal({
 
   if (!open) return null;
 
-  const usdMinor = parseMajorToMinor(usdCounted);
-  const vesMinor = parseMajorToMinor(vesCounted);
+  const baseMinor = parseMajorToMinor(baseCounted);
+  const secMinor = activeDual ? parseMajorToMinor(secCounted) : 0;
+  const fmtAmt = (minor: number, cur: string) =>
+    activeDual ? formatMinorUnits(minor, cur) : formatCompactMoney(minor, cur);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Arqueo y Cierre de Caja" className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+    <div role="dialog" aria-modal="true" aria-label={z.closingTitle} className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
           <div className="flex items-center gap-2">
             <Lock className="size-4 text-primary" />
             <div>
               <h3 className="text-sm font-semibold">
-                {lastClosedReport ? `Reporte Z · ${registerId}` : `Arqueo de Cierre · ${registerId}`}
+                {lastClosedReport ? `${z.reportTitle} · ${registerId}` : `${z.closingTitle} · ${registerId}`}
               </h3>
-              <p className="text-[11px] text-muted-foreground">Cajero: {cashierName}</p>
+              <p className="text-[11px] text-muted-foreground">{z.cashierLabel}: {cashierName}</p>
             </div>
           </div>
           <button
             type="button"
             disabled={submitting}
-            onClick={() => {
-              onClearReport?.();
-              onClose();
-            }}
-            aria-label="Cerrar arqueo"
+            onClick={() => { onClearReport?.(); onClose(); }}
+            aria-label={z.closeBtn}
             className="rounded-md p-1 text-muted-foreground hover:bg-muted disabled:opacity-40"
           >
             <X className="size-4" />
@@ -77,24 +89,24 @@ export function PosCashClosingModal({
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-border text-left text-[11px] text-muted-foreground">
-                  <th className="py-1">Moneda</th>
-                  <th className="py-1 text-right">Esperado</th>
-                  <th className="py-1 text-right">Contado</th>
-                  <th className="py-1 text-right">Diferencia</th>
+                  <th className="py-1">{z.currencyCol}</th>
+                  <th className="py-1 text-right">{z.expectedCol}</th>
+                  <th className="py-1 text-right">{z.countedCol}</th>
+                  <th className="py-1 text-right">{z.diffCol}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60 font-mono tabular-nums">
-                {['USD', 'VES'].map((cur) => {
+                {activeCurrencies.map((cur) => {
                   const exp = lastClosedReport.expectedBalancesMinor[cur] ?? 0;
                   const act = lastClosedReport.actualCountedBalancesMinor?.[cur] ?? 0;
                   const diff = lastClosedReport.discrepancyBalancesMinor[cur] ?? act - exp;
                   return (
                     <tr key={cur}>
                       <td className="py-1.5 font-semibold">{cur}</td>
-                      <td className="py-1.5 text-right">{formatMinorUnits(exp, cur)}</td>
-                      <td className="py-1.5 text-right">{formatMinorUnits(act, cur)}</td>
+                      <td className="py-1.5 text-right">{fmtAmt(exp, cur)}</td>
+                      <td className="py-1.5 text-right">{fmtAmt(act, cur)}</td>
                       <td className={`py-1.5 text-right font-semibold ${diff === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                        {diff > 0 ? `+${formatMinorUnits(diff, cur)}` : formatMinorUnits(diff, cur)}
+                        {diff > 0 ? `+${fmtAmt(diff, cur)}` : fmtAmt(diff, cur)}
                       </td>
                     </tr>
                   );
@@ -113,17 +125,14 @@ export function PosCashClosingModal({
                 className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-background text-xs font-medium hover:bg-muted"
               >
                 <Printer className="size-3.5" />
-                <span>Imprimir Reporte Z</span>
+                <span>{z.printZReportBtn}</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onClearReport?.();
-                  onClose();
-                }}
+                onClick={() => { onClearReport?.(); onClose(); }}
                 className="inline-flex h-9 flex-1 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground"
               >
-                Finalizar
+                {z.closeBtn}
               </button>
             </div>
           </div>
@@ -132,29 +141,36 @@ export function PosCashClosingModal({
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              onConfirmClose({ USD: usdMinor, VES: vesMinor });
+              onConfirmClose({ USD: baseMinor, VES: activeDual ? secMinor : 0 });
             }}
           >
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Efectivo contado en USD</span>
+              <span className="font-medium text-muted-foreground">
+                {locale === 'en' ? `Cash Counted in ${activeBase}` : `Efectivo contado en ${activeBase}`}
+              </span>
               <input
                 type="text"
-                value={usdCounted}
-                onChange={(e) => setUsdCounted(e.target.value)}
+                value={baseCounted}
+                onChange={(e) => setBaseCounted(e.target.value)}
                 className={`${INPUT_CLS} w-full font-mono tabular-nums`}
               />
             </label>
-            <label className="block space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Efectivo / Caja contado en Bs (VES)</span>
-              <input
-                type="text"
-                value={vesCounted}
-                onChange={(e) => setVesCounted(e.target.value)}
-                className={`${INPUT_CLS} w-full font-mono tabular-nums`}
-              />
-            </label>
+            {activeDual && activeSec ? (
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium text-muted-foreground">
+                  {locale === 'en' ? `Cash Counted in ${activeSec}` : `Efectivo / Caja contado en ${activeSec}`}
+                </span>
+                <input
+                  type="text"
+                  value={secCounted}
+                  onChange={(e) => setSecCounted(e.target.value)}
+                  className={`${INPUT_CLS} w-full font-mono tabular-nums`}
+                />
+              </label>
+            ) : null}
             <div className="rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-              Declaración final: {formatMinorUnits(usdMinor, 'USD')} + {formatMinorUnits(vesMinor, 'VES')}
+              {locale === 'en' ? 'Declared closing total' : 'Declaración final'}: {fmtAmt(baseMinor, activeBase)}
+              {activeDual && activeSec ? ` + ${fmtAmt(secMinor, activeSec)}` : ''}
             </div>
             <div className="flex gap-2">
               <button
@@ -163,7 +179,7 @@ export function PosCashClosingModal({
                 onClick={onClose}
                 className="inline-flex h-9 flex-1 items-center justify-center rounded-md border border-border bg-background text-xs font-medium hover:bg-muted disabled:opacity-45"
               >
-                Cancelar
+                {locale === 'en' ? 'Cancel' : 'Cancelar'}
               </button>
               <button
                 type="submit"
@@ -171,7 +187,7 @@ export function PosCashClosingModal({
                 className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45"
               >
                 <Lock className="size-3.5" />
-                <span>{submitting ? 'Cerrando...' : 'Cerrar Turno'}</span>
+                <span>{submitting ? (locale === 'en' ? 'Closing...' : 'Cerrando...') : z.confirmCloseBtn}</span>
               </button>
             </div>
           </form>

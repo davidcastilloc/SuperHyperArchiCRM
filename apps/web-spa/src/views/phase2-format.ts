@@ -21,6 +21,27 @@ export function formatMinorUnits(amountMinor: number, currency: string): string 
   return `${currency} ${negative ? '-' : ''}${major.toString()}.${cents}`;
 }
 
+/** Formats integer minor units with currency symbol ($/€) for single-currency POS & tip chips. */
+export function formatCompactMoney(amountMinor: number, currency: string): string {
+  const value = BigInt(Math.trunc(amountMinor));
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const major = abs / 100n;
+  const cents = (abs % 100n).toString().padStart(2, '0');
+  const sign = negative ? '-' : '';
+  if (currency === 'USD') return `${sign}$${major.toString()}.${cents}`;
+  if (currency === 'EUR') return `${sign}€${major.toString()}.${cents}`;
+  return `${currency} ${sign}${major.toString()}.${cents}`;
+}
+
+/** Formats basis points as clean percent text without floats (700 -> "7", 825 -> "8.25"). */
+export function formatBpsLabel(bps: number): string {
+  const safe = Math.max(0, Math.trunc(bps));
+  const whole = Math.trunc(safe / 100);
+  const rem = safe % 100;
+  return rem === 0 ? String(whole) : `${whole}.${String(rem).padStart(2, '0')}`;
+}
+
 export function parseNonNegInt(raw: string, fallback = 0): number {
   const parsed = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(parsed) || parsed < 0) return fallback;
