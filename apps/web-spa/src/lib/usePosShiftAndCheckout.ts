@@ -109,6 +109,7 @@ export function usePosShiftAndCheckout({
   const vesAccountId = accountIdsByCurrency[secCurr] ?? 'acc_ves_pm';
 
   const openShiftMutation = useMutation({
+    retry: false,
     mutationFn: async () => {
       const res = await rpc.api.pos.shifts.open.$post({
         json: {
@@ -143,6 +144,7 @@ export function usePosShiftAndCheckout({
   });
 
   const closeShiftMutation = useMutation({
+    retry: false,
     mutationFn: async (input: CloseShiftPayload | Record<string, number>) => {
       setCloseError(null);
       const json = buildCloseShiftRequestBody(shiftId, input, recountAttempts);
