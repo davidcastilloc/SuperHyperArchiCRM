@@ -1,0 +1,77 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "mercato-jobs",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2
+    }
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "CRM_EDGE_DIRECTORY",
+      "database_name": "crm-edge-directory",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ATTACHMENTS_BUCKET",
+      "bucket_name": "crm-attachments"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "CRM_QUEUE",
+        "queue": "crm-main-queue"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "crm-main-queue",
+        "max_batch_size": 25,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "dead_letter_queue": "crm-dlq"
+      }
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TENANT_CACHE_TAGS",
+        "class_name": "TenantCacheTagDO"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "name": "marketing-campaign-workflow",
+      "binding": "MARKETING_WORKFLOW",
+      "class_name": "MarketingCampaignWorkflow"
+    }
+  ],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TenantCacheTagDO"]
+    }
+  ]
+}

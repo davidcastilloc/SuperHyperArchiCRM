@@ -1,0 +1,37 @@
+{
+  "name": "@open-mercato/jobs-worker",
+  "version": "0.11.0",
+  "private": true,
+  "description": "Cloudflare Worker for Open Mercato Queues consumers, Cron scheduler, Inbound Email Routing, Cache Tag DO, and Marketing Automation Workflows",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "jest --config jest.config.cjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@open-mercato/cache-provider-cloudflare-kv": "workspace:*",
+    "@open-mercato/cloudflare-runtime": "workspace:*",
+    "@open-mercato/queue": "workspace:*",
+    "@open-mercato/queue-provider-cloudflare": "workspace:*",
+    "@open-mercato/storage-r2": "workspace:*",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.4.0",
+    "jest": "^30.4.2",
+    "typescript": "7.0.2",
+    "wrangler": "^4.168.0"
+  }
+}

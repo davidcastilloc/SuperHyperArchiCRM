@@ -9560,6 +9560,7 @@ __metadata:
     "@napi-rs/canvas": "npm:^1.0.8"
     "@open-mercato/ai-assistant": "workspace:*"
     "@open-mercato/cache": "workspace:*"
+    "@open-mercato/cache-provider-cloudflare-kv": "workspace:*"
     "@open-mercato/carrier-inpost": "workspace:*"
     "@open-mercato/channel-apns": "workspace:*"
     "@open-mercato/channel-discord": "workspace:*"
@@ -9573,6 +9574,7 @@ __metadata:
     "@open-mercato/channel-smtp": "workspace:*"
     "@open-mercato/checkout": "workspace:*"
     "@open-mercato/cli": "workspace:*"
+    "@open-mercato/cloudflare-runtime": "workspace:*"
     "@open-mercato/content": "workspace:*"
     "@open-mercato/core": "workspace:*"
     "@open-mercato/documents": "workspace:*"
@@ -9582,15 +9584,18 @@ __metadata:
     "@open-mercato/gateway-stripe": "workspace:*"
     "@open-mercato/gateway-tpay": "workspace:*"
     "@open-mercato/gus-regon": "workspace:*"
+    "@open-mercato/kms-driver-cloudflare": "workspace:*"
     "@open-mercato/kms-driver-vault": "workspace:*"
     "@open-mercato/marketing-automation": "workspace:*"
     "@open-mercato/onboarding": "workspace:*"
     "@open-mercato/queue": "workspace:*"
     "@open-mercato/queue-provider-bullmq": "workspace:*"
+    "@open-mercato/queue-provider-cloudflare": "workspace:*"
     "@open-mercato/queue-provider-local": "workspace:*"
     "@open-mercato/scheduler": "workspace:*"
     "@open-mercato/search": "workspace:*"
     "@open-mercato/shared": "workspace:*"
+    "@open-mercato/storage-r2": "workspace:*"
     "@open-mercato/sync-akeneo": "workspace:*"
     "@open-mercato/sync-shopify": "workspace:*"
     "@open-mercato/telemetry": "workspace:*"
@@ -9649,6 +9654,7 @@ __metadata:
     tw-animate-css: "npm:^1.4.0"
     typescript: "npm:^6.0.3"
     typescript-native: "npm:typescript@7.0.2"
+    wrangler: "npm:^4.168.0"
     zod: "npm:^4.6.6"
   dependenciesMeta:
     better-sqlite3:
@@ -9707,7 +9713,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@open-mercato/cache-provider-cloudflare-kv@workspace:packages/cache-provider-cloudflare-kv":
+"@open-mercato/cache-provider-cloudflare-kv@workspace:*, @open-mercato/cache-provider-cloudflare-kv@workspace:packages/cache-provider-cloudflare-kv":
   version: 0.0.0-use.local
   resolution: "@open-mercato/cache-provider-cloudflare-kv@workspace:packages/cache-provider-cloudflare-kv"
   dependencies:
@@ -10820,7 +10826,25 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@open-mercato/kms-driver-cloudflare@workspace:packages/kms-driver-cloudflare":
+"@open-mercato/jobs-worker@workspace:apps/jobs-worker":
+  version: 0.0.0-use.local
+  resolution: "@open-mercato/jobs-worker@workspace:apps/jobs-worker"
+  dependencies:
+    "@open-mercato/cache-provider-cloudflare-kv": "workspace:*"
+    "@open-mercato/cloudflare-runtime": "workspace:*"
+    "@open-mercato/queue": "workspace:*"
+    "@open-mercato/queue-provider-cloudflare": "workspace:*"
+    "@open-mercato/storage-r2": "workspace:*"
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^26.4.0"
+    jest: "npm:^30.4.2"
+    typescript: "npm:7.0.2"
+    wrangler: "npm:^4.168.0"
+    zod: "npm:^4.6.6"
+  languageName: unknown
+  linkType: soft
+
+"@open-mercato/kms-driver-cloudflare@workspace:*, @open-mercato/kms-driver-cloudflare@workspace:packages/kms-driver-cloudflare":
   version: 0.0.0-use.local
   resolution: "@open-mercato/kms-driver-cloudflare@workspace:packages/kms-driver-cloudflare"
   dependencies:
@@ -10916,7 +10940,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@open-mercato/queue-provider-cloudflare@workspace:packages/queue-provider-cloudflare":
+"@open-mercato/queue-provider-cloudflare@workspace:*, @open-mercato/queue-provider-cloudflare@workspace:packages/queue-provider-cloudflare":
   version: 0.0.0-use.local
   resolution: "@open-mercato/queue-provider-cloudflare@workspace:packages/queue-provider-cloudflare"
   dependencies:
@@ -11067,7 +11091,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@open-mercato/storage-r2@workspace:packages/storage-r2":
+"@open-mercato/storage-r2@workspace:*, @open-mercato/storage-r2@workspace:packages/storage-r2":
   version: 0.0.0-use.local
   resolution: "@open-mercato/storage-r2@workspace:packages/storage-r2"
   dependencies:
