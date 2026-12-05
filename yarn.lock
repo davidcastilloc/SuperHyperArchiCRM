@@ -9707,6 +9707,22 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@open-mercato/cache-provider-cloudflare-kv@workspace:packages/cache-provider-cloudflare-kv":
+  version: 0.0.0-use.local
+  resolution: "@open-mercato/cache-provider-cloudflare-kv@workspace:packages/cache-provider-cloudflare-kv"
+  dependencies:
+    "@open-mercato/cache": "workspace:*"
+    "@open-mercato/cache-provider-kit": "workspace:*"
+    "@open-mercato/cloudflare-runtime": "workspace:*"
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^26.4.0"
+    jest: "npm:^30.4.2"
+    typescript: "npm:7.0.2"
+  peerDependencies:
+    "@open-mercato/cache": ^0.11.0
+  languageName: unknown
+  linkType: soft
+
 "@open-mercato/cache-provider-google-memorystore@workspace:packages/cache-provider-google-memorystore":
   version: 0.0.0-use.local
   resolution: "@open-mercato/cache-provider-google-memorystore@workspace:packages/cache-provider-google-memorystore"
@@ -10900,6 +10916,22 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@open-mercato/queue-provider-cloudflare@workspace:packages/queue-provider-cloudflare":
+  version: 0.0.0-use.local
+  resolution: "@open-mercato/queue-provider-cloudflare@workspace:packages/queue-provider-cloudflare"
+  dependencies:
+    "@open-mercato/cloudflare-runtime": "workspace:*"
+    "@open-mercato/queue": "workspace:*"
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^26.4.0"
+    jest: "npm:^30.4.2"
+    typescript: "npm:7.0.2"
+    zod: "npm:^4.6.6"
+  peerDependencies:
+    "@open-mercato/queue": ^0.11.0
+  languageName: unknown
+  linkType: soft
+
 "@open-mercato/queue-provider-kit@workspace:*, @open-mercato/queue-provider-kit@workspace:packages/queue-provider-kit":
   version: 0.0.0-use.local
   resolution: "@open-mercato/queue-provider-kit@workspace:packages/queue-provider-kit"
@@ -11032,6 +11064,24 @@ __metadata:
   resolution: "@open-mercato/starter@workspace:packages/starter"
   bin:
     om-start: ./bin/om-start.mjs
+  languageName: unknown
+  linkType: soft
+
+"@open-mercato/storage-r2@workspace:packages/storage-r2":
+  version: 0.0.0-use.local
+  resolution: "@open-mercato/storage-r2@workspace:packages/storage-r2"
+  dependencies:
+    "@aws-sdk/client-s3": "npm:^3.1085.0"
+    "@aws-sdk/s3-request-presigner": "npm:^3.1085.0"
+    "@open-mercato/cloudflare-runtime": "workspace:*"
+    "@open-mercato/core": "workspace:*"
+    "@open-mercato/shared": "workspace:*"
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^26.4.0"
+    jest: "npm:^30.4.2"
+    typescript: "npm:7.0.2"
+  peerDependencies:
+    "@open-mercato/core": ^0.11.0
   languageName: unknown
   linkType: soft
 

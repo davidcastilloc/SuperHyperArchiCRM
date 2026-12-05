@@ -82,6 +82,48 @@ export type PdfBrowserLauncher = (options: {
   protocolTimeout: number
 }) => Promise<PdfBrowser>
 
+export type CloudflareBrowserBinding = {
+  fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>
+}
+
+export type CloudflareBrowserSessionConnector = (params: {
+  sessionId: string
+  binding: CloudflareBrowserBinding
+  protocolTimeout: number
+}) => Promise<PdfBrowser>
+
+/**
+ * Adapts a Cloudflare Browser Rendering Worker binding (`env.BROWSER`) to the
+ * `PdfBrowserLauncher` contract without spawning a local Chromium child process.
+ */
+export function createCloudflareBrowserLauncher(
+  binding: CloudflareBrowserBinding,
+  connectSession?: CloudflareBrowserSessionConnector,
+): PdfBrowserLauncher {
+  return async ({ protocolTimeout }) => {
+    const acquireResponse = await binding.fetch('https://cloudflare-browser.internal/v1/acquire')
+    if (!acquireResponse.ok) {
+      throw new Error(
+        `[internal] Cloudflare Browser Rendering failed to acquire session (HTTP ${acquireResponse.status})`,
+      )
+    }
+    const body = (await acquireResponse.json()) as { sessionId?: string }
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
+    if (!sessionId) {
+      throw new Error('[internal] Cloudflare Browser Rendering returned an empty sessionId')
+    }
+
+    if (connectSession) {
+      return connectSession({ sessionId, binding, protocolTimeout })
+    }
+
+    return (await puppeteer.connect({
+      browserWSEndpoint: `wss://cloudflare-browser.internal/v1/devtools/browser/${encodeURIComponent(sessionId)}`,
+      protocolTimeout,
+    })) as unknown as PdfBrowser
+  }
+}
+
 type PdfRendererOptions = {
   maxConcurrency?: number
   maxQueue?: number
