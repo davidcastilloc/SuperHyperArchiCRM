@@ -128,14 +128,14 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
 | 4 | `POS Blind Cash Count` | `PosCashClosingModal.tsx`, `PosReceiptPanel.tsx` | `touch` | `FROZEN (v1)` |
 | 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` (`1280×800`) + móvil `360px` (`touch`) | `FROZEN (v1)` |
 | 6 | `Control Plane, Market App Store & Regional Commerce` | `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` o `light`) | **`6A` `FROZEN (v1)`** |
-| 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `QuotesView.tsx`, `SalesOrdersView.tsx` | `compact` | Pendiente |
+| 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `B2bReorderEvaluatorCard.tsx`, `QuotesView.tsx`, `QuoteInspectorCard.tsx`, `SalesOrdersView.tsx`, `OrderInspectorCard.tsx` | `compact` (`1280×800`) + móvil `360px` | `FROZEN (v1)` |
 | 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` | Pendiente |
 | 9 | `Case, EHR & RMA Workstation` | `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `LegalPracticeView.tsx`, `ClaimsAndServicesView.tsx` | `compact` | Pendiente |
 | 10 | `Tactile Gatehouse & Smart Locks Deck` | `HeliosSecurityView.tsx`, `HeliosPassAndLprModal.tsx`, `SmartCheckKioskView.tsx` | `touch` (`56px`) | Pendiente |
 
 ### 7.1 Registro de Pantallas Selladas (`FROZEN / IMMUTABLE`)
 
-Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real (`/browser` a `1280×800` y `360×780`), selladas en código por [`apps/web-spa/test/ui-freeze-guard.test.ts`](apps/web-spa/test/ui-freeze-guard.test.ts) y etiquetadas en los hitos Git **`ui-freeze-screens-1-3-4-5-6a`** y **`ui-freeze-screen-2-catalog-studio`**. Queda prohibido modificar su layout, densidad, contratos o copiar reglas CSS conflictivas sin petición explícita del usuario y re-verificación completa en `/browser`:
+Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real (`/browser` a `1280×800` y `360×780`), selladas en código por [`apps/web-spa/test/ui-freeze-guard.test.ts`](apps/web-spa/test/ui-freeze-guard.test.ts) y etiquetadas en los hitos Git **`ui-freeze-screens-1-3-4-5-6a`**, **`ui-freeze-screen-2-catalog-studio`** y **`ui-freeze-screen-7-b2b-mesh`**. Queda prohibido modificar su layout, densidad, contratos o copiar reglas CSS conflictivas sin petición explícita del usuario y re-verificación completa en `/browser`:
 
 - **Shell Común (`FROZEN (v1)`):** `ShacAppShell.tsx`, `RootShellFrame.tsx`, `DashboardView.tsx`, `nav.ts`, `globals.css`.
 - **#1 Auth & Gate:** `AuthPage.tsx`, `AuthBranchGate.tsx` (selector nativo único centrado sin parpadeo `/hq`).
@@ -144,6 +144,7 @@ Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real 
 - **#4 POS Blind Cash Count (`4A–4C`):** `PosBlindDenominationGrid.tsx`, `PosVarianceGateCard.tsx`, `PosZReportView.tsx`, `PosCashClosingModal.tsx`.
 - **#5 WMS FEFO, Bins Code128 & Flota e-POD (`5A–5C`):** `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx`, `wmsLocale.ts`.
 - **#6A App Store & Comercio Regional:** `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`.
+- **#7 B2B Mesh, Cotizaciones & Órdenes (`7A–7C`):** `IntegrationsHubView.tsx`, `B2bReorderEvaluatorCard.tsx`, `QuotesView.tsx`, `QuoteInspectorCard.tsx`, `SalesOrdersView.tsx`, `OrderInspectorCard.tsx`, `b2bMeshHelpers.ts`, `b2bMeshLocale.ts`.
 
 ---
 
@@ -169,7 +170,10 @@ Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real 
   - `2A` (*Catálogo Maestro, Motor de Precios 5-Capas & Estudio de Etiquetas Dual-Currency* — `CATÁLOGO & LOGÍSTICA → Productos y Tarifas`): `projects/14247334433776735639/screens/4721af86b636478aa7e0680fcab991ed`
   - `2B` (*Estructura de Catálogo, Variantes Multi-Empaque UOM & Promociones* — `CATÁLOGO & LOGÍSTICA → Categorías & Variantes`): `projects/14247334433776735639/screens/4d99d803be2b491aa910fe98ae52064d`
   - `2C` (*Estudio de Campos Personalizados `v_cf_*` & Esquema Expand-Only* — `PLATAFORMA → Campos Custom (v_cf)`): `projects/14247334433776735639/screens/60661d050cac491fafcc18f43e691d54`
-- **Documentación de Manual de Usuario:** [`docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`](docs/manual/configuracion-regional-impuestos-pagos-y-pos.md) (configuración regional global, propinas, `IGTF 3%` y `Tax-Exempt`), [`docs/manual/arqueo-ciego-y-reporte-z.md`](docs/manual/arqueo-ciego-y-reporte-z.md) (arqueo ciego por denominaciones, guardia de descuadre con PIN y Reporte Z 80mm), [`docs/manual/almacen-wms-fefo-y-flota-epod.md`](docs/manual/almacen-wms-fefo-y-flota-epod.md) (escáner GS1-128, semáforo FEFO, cuarentena/transferencia de lotes, bins Code128 y flota e-POD `360px`) y [`docs/manual/catalogo-etiquetas-y-campos-custom.md`](docs/manual/catalogo-etiquetas-y-campos-custom.md) (catálogo maestro 5-capas, habladores Dual-Currency Code128, variantes/cupones y estudio DDL `v_cf_*`).
+  - `7A` (*Malla B2B Federada, Buffer 24h & Conectores* — `OPERACIÓN B2B → Integraciones & Malla`): `projects/14247334433776735639/screens/141e7ac56de049e5b2fa049ee0dae5b0`
+  - `7B` (*Cotizaciones B2B, Enlace Público & Conversión 1-Clic* — `OPERACIÓN B2B → Cotizaciones`): `projects/14247334433776735639/screens/23060417a415445089a82447cd08ceec`
+  - `7C` (*Órdenes de Venta Multicanal & Despacho WMS* — `OPERACIÓN B2B → Órdenes de Venta`): `projects/14247334433776735639/screens/d0b03094b188428398af97ee1dd40ddd`
+- **Documentación de Manual de Usuario:** [`docs/manual/configuracion-regional-impuestos-pagos-y-pos.md`](docs/manual/configuracion-regional-impuestos-pagos-y-pos.md) (configuración regional global, propinas, `IGTF 3%` y `Tax-Exempt`), [`docs/manual/arqueo-ciego-y-reporte-z.md`](docs/manual/arqueo-ciego-y-reporte-z.md) (arqueo ciego por denominaciones, guardia de descuadre con PIN y Reporte Z 80mm), [`docs/manual/almacen-wms-fefo-y-flota-epod.md`](docs/manual/almacen-wms-fefo-y-flota-epod.md) (escáner GS1-128, semáforo FEFO, cuarentena/transferencia de lotes, bins Code128 y flota e-POD `360px`), [`docs/manual/catalogo-etiquetas-y-campos-custom.md`](docs/manual/catalogo-etiquetas-y-campos-custom.md) (catálogo maestro 5-capas, habladores Dual-Currency Code128, variantes/cupones y estudio DDL `v_cf_*`) y [`docs/manual/b2b-mesh-cotizaciones-y-ordenes.md`](docs/manual/b2b-mesh-cotizaciones-y-ordenes.md) (malla B2B `did:shac:*`, consolidación Buffer 24h / despacho urgente, cotizaciones con enlace `/quote/[no]` y órdenes multicanal hacia WMS).
 
 Para mantener sincronizado el diseño visual en **Google Stitch** con el código de `@shac/ui` y `apps/web-spa`:
 

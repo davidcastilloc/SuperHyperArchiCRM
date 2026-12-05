@@ -15,6 +15,7 @@ import {
 import { AppError, type ProfileLoader } from '@shac/kernel';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
+import { createB2bMeshRoutes } from './b2b-mesh-routes.js';
 import {
   authenticateWorkerActor,
   readJsonBodyWithMutationId,
@@ -290,5 +291,6 @@ export function createFederationRoutes(profileLoader: ProfileLoader) {
       ]);
 
       return c.json({ ...result, idempotentReplay: false }, 201);
-    });
+    })
+    .route('/', createB2bMeshRoutes(profileLoader));
 }

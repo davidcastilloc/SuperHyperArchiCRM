@@ -28,7 +28,7 @@ export function createConnectorsRoutes(profileLoader: ProfileLoader) {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'iam', 'iam.orgs.read');
       const res = await c.env.DB.prepare(
         `SELECT id, record_kind, provider_or_url, subscribed_events_json, processed_count, status, created_at
-         FROM int_webhooks_and_sync_jobs WHERE tenant_id = ?1 AND deleted_at IS NULL
+         FROM int_webhooks_and_sync_jobs WHERE tenant_id = ?1 AND record_kind != 'b2b_buffer_item' AND deleted_at IS NULL
          ORDER BY created_at DESC LIMIT 100`,
       ).bind(auth.actor.tenantId).all<{
         id: string; record_kind: string; provider_or_url: string;

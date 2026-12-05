@@ -29,6 +29,12 @@ const QuoteSchema = z.object({
   partyId: z.string().optional(),
   totalMinor: z.number().int().positive(),
   currency: z.string().default('USD'),
+  orderKind: z.enum(['quote', 'b2b_order']).default('quote'),
+  channelId: z.string().max(48).optional(),
+});
+
+const OrderTransitionSchema = z.object({
+  action: z.enum(['convert_to_b2b_order', 'mark_fulfilled', 'cancel']),
 });
 
 /** Mounts Categories, Variants, Promotions/Coupons, Quotes, and WMS Locations/Vehicles routes. */
@@ -107,12 +113,57 @@ export function createCatalogExtRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
-      const quoteNo = `QT-${String(nowSec).slice(-6)}`;
+      const isB2b = d.orderKind === 'b2b_order';
+      const orderNo = `${isB2b ? 'ORD-B2B' : 'QT'}-${String(nowSec).slice(-4)}${id.slice(0, 2).toUpperCase()}`;
+      const channelId = d.channelId ?? (isB2b ? 'wholesale_b2b' : null);
       await c.env.DB.prepare(
-        `INSERT INTO com_orders (id, tenant_id, org_id, order_number, order_kind, party_id, currency, grand_total_minor, status, fulfillment_status, payment_status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, 'quote', ?5, ?6, ?7, 'confirmed', 'unfulfilled', 'unpaid', ?8, ?8)`,
-      ).bind(id, auth.actor.tenantId, auth.actor.orgId, quoteNo, d.partyId ?? null, d.currency, d.totalMinor, nowSec).run();
-      return c.json({ id, orderNumber: quoteNo, grandTotalMinor: d.totalMinor, currency: d.currency }, 201);
+        `INSERT INTO com_orders (id, tenant_id, org_id, order_number, order_kind, channel_id, party_id, currency, subtotal_exempt_minor, grand_total_minor, status, fulfillment_status, payment_status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, 'confirmed', 'unfulfilled', 'unpaid', ?10, ?10)`,
+      ).bind(id, auth.actor.tenantId, auth.actor.orgId, orderNo, d.orderKind, channelId, d.partyId ?? null, d.currency, d.totalMinor, nowSec).run();
+      return c.json({ id, orderNumber: orderNo, orderKind: d.orderKind, grandTotalMinor: d.totalMinor, currency: d.currency }, 201);
+    })
+    .post('/pos/orders/:id/transition', async (c) => {
+      const auth = await authenticateAnyModule(
+        c.env, c.req.raw.headers, profileLoader, ['pos', 'wms', 'catalog'], 'pos.sales.write',
+      );
+      const orderId = c.req.param('id');
+      const parsed = OrderTransitionSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid order transition', parsed.error.flatten());
+      const existing = await c.env.DB.prepare(
+        `SELECT id, order_number, order_kind, channel_id, status, fulfillment_status FROM com_orders
+         WHERE tenant_id = ?1 AND id = ?2 AND deleted_at IS NULL LIMIT 1`,
+      ).bind(auth.actor.tenantId, orderId).first<{
+        id: string; order_number: string; order_kind: string; channel_id: string | null; status: string; fulfillment_status: string;
+      }>();
+      if (!existing) throw new AppError('ORDER_NOT_FOUND', 404, 'Order or quote not found');
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const act = parsed.data.action;
+      let nextOrderNumber = existing.order_number;
+      let nextKind = existing.order_kind;
+      let nextChannel = existing.channel_id;
+      let nextStatus = existing.status;
+      let nextFulfillment = existing.fulfillment_status;
+
+      if (act === 'convert_to_b2b_order') {
+        nextKind = 'b2b_order';
+        nextChannel = 'wholesale_b2b';
+        nextOrderNumber = `ORD-B2B-${existing.id.slice(0, 6).toUpperCase()}`;
+        nextStatus = 'confirmed';
+        nextFulfillment = 'unfulfilled';
+      } else if (act === 'mark_fulfilled') {
+        nextStatus = 'fulfilled';
+        nextFulfillment = 'fulfilled';
+      } else if (act === 'cancel') {
+        nextStatus = 'cancelled';
+      }
+
+      await c.env.DB.prepare(
+        `UPDATE com_orders SET order_number = ?1, order_kind = ?2, channel_id = ?3, status = ?4, fulfillment_status = ?5, updated_at = ?6
+         WHERE tenant_id = ?7 AND id = ?8`,
+      ).bind(nextOrderNumber, nextKind, nextChannel, nextStatus, nextFulfillment, nowSec, auth.actor.tenantId, orderId).run();
+
+      return c.json({ id: orderId, orderNumber: nextOrderNumber, orderKind: nextKind, channelId: nextChannel, status: nextStatus, fulfillmentStatus: nextFulfillment });
     })
     .get('/catalog/rates/latest', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'catalog', 'catalog.products.read');

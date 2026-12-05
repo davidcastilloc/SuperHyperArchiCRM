@@ -8,6 +8,7 @@ import { MarketProfileProvider, type ActiveMarketProfile } from '../src/lib/mark
 import { createRpcClient } from '../src/lib/rpc';
 import { getWmsStrings } from '../src/lib/wmsLocale';
 import { buildNavItems, getDefaultCollapsedGroups } from '../src/nav';
+import { classifyOrderChannel, computeQuotesKpis } from '../src/lib/b2bMeshHelpers';
 import { computeMarginBps, computeVariantSavingsBps } from '../src/lib/catalogHelpers';
 import { CatalogSkuInspectorCard } from '../src/views/CatalogSkuInspectorCard';
 import { CatalogStructureView } from '../src/views/CatalogStructureView';
@@ -15,7 +16,10 @@ import { CatalogView } from '../src/views/CatalogView';
 import { CustomFieldsView } from '../src/views/CustomFieldsView';
 import { DashboardView, getPresetPrimaryAction } from '../src/views/DashboardView';
 import { FleetDispatchPanel } from '../src/views/FleetDispatchPanel';
+import { IntegrationsHubView } from '../src/views/IntegrationsHubView';
 import { PosCatalogGrid } from '../src/views/PosTipAndHeaderStrip';
+import { QuotesView } from '../src/views/QuotesView';
+import { formatOrderStatusEs, SalesOrdersView } from '../src/views/SalesOrdersView';
 import { WmsPickingWorkbench } from '../src/views/WmsPickingWorkbench';
 import { classifyFefoLotStatus, WmsView } from '../src/views/WmsView';
 
@@ -244,5 +248,47 @@ describe('UI/UX Freeze Guard (Screens #1, #3, #4, #5, #6A)', () => {
     expect(cfHtml).toContain('Expand-Only DDL');
     expect(cfHtml).toContain("json_extract(custom_fields, &#x27;$.registro_sanitario&#x27;)");
     expect(cfHtml).toContain('whitespace-nowrap');
+  });
+
+  it('locks Screen #7 B2B Mesh, Quotes & Sales Orders (7A-7C) frozen contracts', () => {
+    expect(classifyOrderChannel('b2b_mesh', 'b2b_mesh')).toBe('b2b_mesh');
+    expect(classifyOrderChannel('b2b_order', 'wholesale_b2b')).toBe('wholesale_b2b');
+    expect(
+      computeQuotesKpis([
+        { status: 'confirmed', grandTotalMinor: 1000 },
+        { status: 'fulfilled', grandTotalMinor: 2000 },
+      ]),
+    ).toEqual({
+      activeCount: 2,
+      approvedCount: 1,
+      totalQuotedMinor: 3000,
+      conversionRateBps: 5000,
+    });
+    expect(formatOrderStatusEs('fulfilled')).toBe('Despachada');
+
+    const meshHtml = renderWithProfile(
+      veProfile,
+      createElement(IntegrationsHubView, { vocabulary: veProfile.vocabulary, rpc: mockRpc }),
+    );
+    expect(meshHtml).toContain('Malla B2B, Buffer 24h &amp; Conectores');
+    expect(meshHtml).toContain('Evaluador de Reorden B2B &amp; Buffer 24h');
+    expect(meshHtml).toContain('xl:grid-cols-[minmax(0,1fr)_320px]');
+
+    const quotesHtml = renderWithProfile(
+      veProfile,
+      createElement(QuotesView, { vocabulary: veProfile.vocabulary, rpc: mockRpc }),
+    );
+    expect(quotesHtml).toContain('Cotizaciones B2B &amp; Documentos Comerciales');
+    expect(quotesHtml).toContain('truncate whitespace-nowrap');
+    expect(quotesHtml).toContain('xl:grid-cols-[minmax(0,1fr)_320px]');
+
+    const ordersHtml = renderWithProfile(
+      veProfile,
+      createElement(SalesOrdersView, { vocabulary: veProfile.vocabulary, rpc: mockRpc, onNavigate: () => {} }),
+    );
+    expect(ordersHtml).toContain('Órdenes de Venta &amp; Despacho B2B');
+    expect(ordersHtml).toContain('Wholesale B2B');
+    expect(ordersHtml).toContain('B2B Mesh');
+    expect(ordersHtml).toContain('xl:grid-cols-[minmax(0,1fr)_320px]');
   });
 });
