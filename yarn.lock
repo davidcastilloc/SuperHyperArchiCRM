@@ -10364,6 +10364,17 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@open-mercato/cloudflare-runtime@workspace:packages/cloudflare-runtime":
+  version: 0.0.0-use.local
+  resolution: "@open-mercato/cloudflare-runtime@workspace:packages/cloudflare-runtime"
+  dependencies:
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^26.4.0"
+    jest: "npm:^30.4.2"
+    typescript: "npm:7.0.2"
+  languageName: unknown
+  linkType: soft
+
 "@open-mercato/content@workspace:*, @open-mercato/content@workspace:packages/content":
   version: 0.0.0-use.local
   resolution: "@open-mercato/content@workspace:packages/content"
