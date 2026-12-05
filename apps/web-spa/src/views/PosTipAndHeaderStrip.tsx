@@ -207,19 +207,22 @@ export function PosCatalogGrid({
         const rateBps = p.taxRateBps ?? 0;
         const badgeText = rateBps > 0 ? `${isSeniat ? 'IVA' : 'TAX'} ${formatBpsLabel(rateBps)}%` : (isSeniat ? 'EXENTO 0%' : 'EXEMPT');
         return (
-          <button key={p.id} type="button" onClick={() => onAddToCart(p)} className="group flex min-h-24 flex-col justify-between rounded-xl border border-border bg-background p-2.5 text-left transition-all hover:border-primary hover:bg-primary/5 active:scale-[0.99]">
+          <button key={p.id} type="button" onClick={() => onAddToCart(p)} className="group flex h-auto min-h-28 flex-col items-stretch justify-between overflow-hidden rounded-xl border border-border bg-background p-2.5 text-left transition-all hover:border-primary hover:bg-primary/5 active:scale-[0.99]">
             <div className="w-full">
-              <div className="flex items-center justify-between gap-1">
-                <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${rateBps > 0 ? 'bg-primary/10 text-primary' : 'bg-status-success-bg text-status-success-text'}`}>{badgeText}</span>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <div className="flex items-center gap-1">
+                  <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${rateBps > 0 ? 'bg-primary/10 text-primary' : 'bg-status-success-bg text-status-success-text'}`}>{badgeText}</span>
+                  {avail !== undefined ? <span className="shrink-0 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">Disp:{avail}</span> : null}
+                </div>
                 <span className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">{p.sku}</span>
               </div>
               <div className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-foreground">{p.name}</div>
             </div>
-            <div className="mt-2 flex w-full flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-border/60 pt-1.5">
+            <div className="mt-2 flex w-full items-baseline justify-between gap-2 border-t border-border/60 pt-1.5">
               <span className="whitespace-nowrap font-mono text-sm font-extrabold text-foreground tabular-nums">{isDualCurrency ? formatMinorUnits(p.basePriceMinor, baseCurrency) : formatCompactMoney(p.basePriceMinor, baseCurrency)}</span>
               {isDualCurrency && secondaryCurrency ? (
-                <span className="whitespace-nowrap font-mono text-[11px] font-semibold text-primary tabular-nums">{avail !== undefined ? `Disp:${avail} · ` : ''}{formatMinorUnits(usdToVesMinor(p.basePriceMinor, rateMicros), secondaryCurrency)}</span>
-              ) : avail !== undefined ? <span className="whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums">Stock: {avail}</span> : null}
+                <span className="whitespace-nowrap font-mono text-[11px] font-semibold text-primary tabular-nums">{formatMinorUnits(usdToVesMinor(p.basePriceMinor, rateMicros), secondaryCurrency)}</span>
+              ) : null}
             </div>
           </button>
         );

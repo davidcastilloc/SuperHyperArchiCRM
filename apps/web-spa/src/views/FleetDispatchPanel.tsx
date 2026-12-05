@@ -237,14 +237,14 @@ export function FleetDispatchPanel({
         <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2">
           <label className="min-w-0 space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">{s.fleet.vehicle}</span>
-            <select value={selectedVehicleId || vehicles[0]?.id || ''} onChange={(e) => setSelectedVehicleId(e.target.value)} className={`${INPUT_CLS} min-h-11 w-full`}>
+            <select value={selectedVehicleId || vehicles[0]?.id || ''} onChange={(e) => setSelectedVehicleId(e.target.value)} className="w-full rounded-md border border-input bg-background px-3 py-2.5 text-sm leading-5">
               {vehicles.length === 0 ? <option value="">—</option> : null}
               {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleCode} · {v.plateNumber}</option>)}
             </select>
           </label>
           <label className="min-w-0 space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">{s.fleet.order}</span>
-            <select value={selectedOrderId || orders[0]?.id || ''} onChange={(e) => setSelectedOrderId(e.target.value)} className={`${INPUT_CLS} min-h-11 w-full`}>
+            <select value={selectedOrderId || orders[0]?.id || ''} onChange={(e) => setSelectedOrderId(e.target.value)} className="w-full rounded-md border border-input bg-background px-3 py-2.5 text-sm leading-5">
               {orders.length === 0 ? <option value="">—</option> : null}
               {orders.map((o) => <option key={o.id} value={o.id}>{o.orderNumber}</option>)}
             </select>

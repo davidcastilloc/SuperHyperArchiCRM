@@ -191,20 +191,30 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
   }
 
   const lotCols: DataTableColumn<RankedFefoLot<WmsLotItem>>[] = [
-    { id: 'rank', header: s.table.rank, cell: (l) => <span className={`font-mono text-xs font-semibold tabular-nums ${l.fefoRank ? 'text-status-warning-text' : 'text-muted-foreground/60'}`}>{l.fefoRank ? `#${l.fefoRank}` : '—'}</span> },
+    { id: 'rank', header: s.table.rank, className: 'px-2.5', cell: (l) => <span className={`font-mono text-xs font-semibold tabular-nums ${l.fefoRank ? 'text-status-warning-text' : 'text-muted-foreground/60'}`}>{l.fefoRank ? `#${l.fefoRank}` : '—'}</span> },
     {
       id: 'product',
       header: s.table.product,
+      className: 'px-2.5',
       cell: (l) => {
         const p = productById.get(l.productId);
-        return <div className="min-w-0 max-w-36"><p className="truncate text-xs font-medium text-foreground">{p?.name ?? l.productId}</p><p className="truncate font-mono text-[11px] text-muted-foreground">{p?.sku ?? l.productId}</p></div>;
+        return <div className="min-w-0 max-w-32"><p className="truncate text-xs font-medium text-foreground">{p?.name ?? l.productId}</p><p className="truncate font-mono text-[11px] text-muted-foreground">{p?.sku ?? l.productId}</p></div>;
       },
     },
-    { id: 'lot', header: s.table.lot, cell: (l) => <span className="whitespace-nowrap font-mono text-xs font-semibold">{l.lotCode}</span> },
-    { id: 'bin', header: s.table.bin, cell: (l) => <span className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs">{coldBins.has(l.binCode ?? '') ? <Snowflake className="size-3 shrink-0 text-primary" /> : null}{l.binCode ?? 'MAIN'}</span> },
-    { id: 'qty', header: s.table.available, align: 'right', cell: (l) => <span className="whitespace-nowrap font-mono text-xs font-semibold tabular-nums">{l.availableQty} u</span> },
-    { id: 'exp', header: s.table.expiry, cell: (l) => <span className="whitespace-nowrap font-mono text-xs tabular-nums">{formatUtcDate(l.expiryEpochMs)}</span> },
-    { id: 'fefo', header: s.table.status, cell: (l) => <StatusBadge label={l.status.label} tone={l.status.tone} /> },
+    {
+      id: 'lot',
+      header: `${s.table.lot} / ${s.table.bin}`,
+      className: 'px-2.5',
+      cell: (l) => (
+        <div className="min-w-0">
+          <p className="whitespace-nowrap font-mono text-xs font-semibold text-foreground">{l.lotCode}</p>
+          <p className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-[11px] text-muted-foreground">{coldBins.has(l.binCode ?? '') ? <Snowflake className="size-3 shrink-0 text-primary" /> : null}{l.binCode ?? 'MAIN'}</p>
+        </div>
+      ),
+    },
+    { id: 'qty', header: s.table.available, align: 'right', className: 'px-2.5', cell: (l) => <span className="whitespace-nowrap font-mono text-xs font-semibold tabular-nums">{l.availableQty} u</span> },
+    { id: 'exp', header: s.table.expiry, className: 'px-2.5', cell: (l) => <span className="whitespace-nowrap font-mono text-xs tabular-nums">{formatUtcDate(l.expiryEpochMs)}</span> },
+    { id: 'fefo', header: s.table.status, className: 'px-2.5', cell: (l) => <StatusBadge label={l.status.label} tone={l.status.tone} /> },
   ];
 
   const pendingPickings = pickings.filter((p) => p.status !== 'done' && p.status !== 'cancelled').length;
@@ -289,8 +299,8 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
       {tab === 'receive' ? (
         <form onSubmit={(e: FormEvent) => { e.preventDefault(); receiveLotMutation.mutate(); }} className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.product}</span><select value={activeProductId} onChange={(e) => setProductId(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}>{products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}</select></label>
-            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.bin}</span><select value={binCode} onChange={(e) => setBinCode(e.target.value)} className={`${INPUT_CLS} h-11 w-full`}><option value="">{s.receive.defaultBin}</option>{locations.map((loc) => <option key={loc.id} value={loc.code}>{loc.code} · {loc.name}</option>)}</select></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.product}</span><select value={activeProductId} onChange={(e) => setProductId(e.target.value)} className="w-full rounded-md border border-input bg-background px-3 py-2.5 text-sm leading-5">{products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}</select></label>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.bin}</span><select value={binCode} onChange={(e) => setBinCode(e.target.value)} className="w-full rounded-md border border-input bg-background px-3 py-2.5 text-sm leading-5"><option value="">{s.receive.defaultBin}</option>{locations.map((loc) => <option key={loc.id} value={loc.code}>{loc.code} · {loc.name}</option>)}</select></label>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.lotCode}</span><input value={lotCode} onChange={(e) => setLotCode(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono`} /></label>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.qty}</span><input type="number" min={1} value={receiveQty} onChange={(e) => setReceiveQty(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.receive.unitCost}</span><input value={unitCostMajor} onChange={(e) => setUnitCostMajor(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono tabular-nums`} /></label>
