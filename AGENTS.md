@@ -137,6 +137,14 @@ pnpm --filter @shac/node-worker exec wrangler deploy --dry-run --outdir .wrangle
 - **Sincronización Realtime con WebSockets Hibernados:** Los cambios de estado caliente por sede deben publicarse por `/api/branch/:branchId/realtime/ws` (tags por tópico y replay desde `sinceSeq` con respaldo de polling 30s en `@shac/web-spa`).
 - **Gate Visual Stitch y QA Forense E2E en Vivo:** Todo cambio en `@shac/ui` o `@shac/web-spa` debe respetar `.agents/rules/stitch-ui-ux.md`, reportar `[]` limpio en `impeccable detect` y validarse contra `wrangler dev --local` (D1 + `BranchInventoryDO`) mediante Chrome CDP a `1024×768` (`0` errores JS, `0px` de desbordamiento horizontal y HTTP `200`).
 
+### 6.5 Protocolo de Sellado e Inmutabilidad por Fase (`UI/UX Freeze Gate`)
+
+Hasta concluir todo el desarrollo del roadmap, **cada fase o pantalla nueva debe cerrar obligatoriamente con este ciclo**:
+1. **Diseño & Ejecución:** Propuesta visual en Google Stitch (`DESIGN.md` §8) → plan TDD (`<= 320` líneas por `.ts`/`.tsx`, `0` migraciones si no se aprueba esquema nuevo) → implementación modular.
+2. **QA Real en Vivo (`/browser` + E2E):** Auditoría en `1280×800` desktop y `360×780` móvil verificando `0` errores de consola/red inesperados, `0px` de desbordamiento horizontal/interno en tablas y tarjetas, accesibilidad (`aria-label`), traducción `ES | EN` y semántica táctil.
+3. **Parche Inmediato + Re-Verificación:** Cualquier hallazgo visual o funcional detectado por `/browser` se corrige y se re-verifica antes del sellado.
+4. **Inmutabilidad (`FROZEN`):** Incorporar invariantes en `apps/web-spa/test/ui-freeze-guard.test.ts`, marcar la pantalla como `FROZEN (v1)` en `DESIGN.md` §7/§7.1, registrar `ADR` en `docs/superpowers/DECISIONS.md` y emitir tag Git de hito. **Queda estrictamente prohibido editar archivos de pantallas `FROZEN` en fases posteriores sin instrucción explícita del usuario.**
+
 ---
 
 ## 7. Checklist Canónico para Implementar un Nuevo Comando o Módulo

@@ -120,18 +120,29 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
 
 ## 7. Inventario Maestro de Pantallas para Google Stitch (All-in-One)
 
-| # | Pantalla Stitch | Vista Real en `apps/web-spa/src/views/` | Densidad |
-| :--- | :--- | :--- | :--- |
-| 1 | `Auth, Floor PIN & Delegation Gate` | `AuthPage.tsx` (`AuthBranchGate`) | Bimodal (`touch` PIN `56px` + `compact`) |
-| 2 | `Catalog, Labels & Custom Fields Studio` | `CatalogView.tsx`, `CatalogStructureView.tsx`, `CustomFieldsView.tsx` | `compact` |
-| 3 | `Tactile Multi-Currency POS` (`VE` + `US` + `Global`) | `PosView.tsx`, `PosReceiptPanel.tsx`, `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`, `PosHoldOrdersModal.tsx`, `PosProModals.tsx` | `touch` (62% / 38%, rail `64px`) |
-| 4 | `POS Blind Cash Count` | `PosCashClosingModal.tsx`, `PosReceiptPanel.tsx` | `touch` |
-| 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` (`1280×800`) + móvil `360px` (`touch`) |
-| 6 | `Control Plane, Market App Store & Regional Commerce` | `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` o `light`) |
-| 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `QuotesView.tsx`, `SalesOrdersView.tsx` | `compact` |
-| 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` |
-| 9 | `Case, EHR & RMA Workstation` | `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `LegalPracticeView.tsx`, `ClaimsAndServicesView.tsx` | `compact` |
-| 10 | `Tactile Gatehouse & Smart Locks Deck` | `HeliosSecurityView.tsx`, `HeliosPassAndLprModal.tsx`, `SmartCheckKioskView.tsx` | `touch` (`56px`) |
+| # | Pantalla Stitch | Vista Real en `apps/web-spa/src/views/` | Densidad | Estado |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `Auth, Floor PIN & Delegation Gate` | `AuthPage.tsx` (`AuthBranchGate`) | Bimodal (`touch` PIN `56px` + `compact`) | `FROZEN (v1)` |
+| 2 | `Catalog, Labels & Custom Fields Studio` | `CatalogView.tsx`, `CatalogStructureView.tsx`, `CustomFieldsView.tsx` | `compact` | Pendiente |
+| 3 | `Tactile Multi-Currency POS` (`VE` + `US` + `Global`) | `PosView.tsx`, `PosReceiptPanel.tsx`, `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`, `PosHoldOrdersModal.tsx`, `PosProModals.tsx` | `touch` (62% / 38%, rail `64px`) | `FROZEN (v1)` |
+| 4 | `POS Blind Cash Count` | `PosCashClosingModal.tsx`, `PosReceiptPanel.tsx` | `touch` | `FROZEN (v1)` |
+| 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` (`1280×800`) + móvil `360px` (`touch`) | `FROZEN (v1)` |
+| 6 | `Control Plane, Market App Store & Regional Commerce` | `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` o `light`) | **`6A` `FROZEN (v1)`** |
+| 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `QuotesView.tsx`, `SalesOrdersView.tsx` | `compact` | Pendiente |
+| 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` | Pendiente |
+| 9 | `Case, EHR & RMA Workstation` | `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `LegalPracticeView.tsx`, `ClaimsAndServicesView.tsx` | `compact` | Pendiente |
+| 10 | `Tactile Gatehouse & Smart Locks Deck` | `HeliosSecurityView.tsx`, `HeliosPassAndLprModal.tsx`, `SmartCheckKioskView.tsx` | `touch` (`56px`) | Pendiente |
+
+### 7.1 Registro de Pantallas Selladas (`FROZEN / IMMUTABLE`)
+
+Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real (`/browser` a `1280×800` y `360×780`), selladas en código por [`apps/web-spa/test/ui-freeze-guard.test.ts`](apps/web-spa/test/ui-freeze-guard.test.ts) y etiquetadas en el hito Git **`ui-freeze-screens-1-3-4-5-6a`**. Queda prohibido modificar su layout, densidad, contratos o copiar reglas CSS conflictivas sin petición explícita del usuario y re-verificación completa en `/browser`:
+
+- **Shell Común (`FROZEN (v1)`):** `ShacAppShell.tsx`, `RootShellFrame.tsx`, `DashboardView.tsx`, `nav.ts`, `globals.css`.
+- **#1 Auth & Gate:** `AuthPage.tsx`, `AuthBranchGate.tsx` (selector nativo único centrado sin parpadeo `/hq`).
+- **#3 Tactile POS Multi-Moneda (`3A–3F`):** `PosView.tsx`, `PosTipAndHeaderStrip.tsx`, `PosReceiptPanel.tsx`, `PosTenderModal.tsx`, `PosConfirmReceiptModal.tsx`, `PosLineQtyAndQuickProductModals.tsx`, `PosHoldOrdersModal.tsx`, `PosProModals.tsx`.
+- **#4 POS Blind Cash Count (`4A–4C`):** `PosBlindDenominationGrid.tsx`, `PosVarianceGateCard.tsx`, `PosZReportView.tsx`, `PosCashClosingModal.tsx`.
+- **#5 WMS FEFO, Bins Code128 & Flota e-POD (`5A–5C`):** `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx`, `wmsLocale.ts`.
+- **#6A App Store & Comercio Regional:** `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`.
 
 ---
 

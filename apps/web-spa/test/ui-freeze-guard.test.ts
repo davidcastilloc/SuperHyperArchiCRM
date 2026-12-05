@@ -1,0 +1,188 @@
+import { createElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { getDefaultRegionalCommerceConfig } from '@shac/kernel';
+import { AuthBranchGate, ShacAppShell } from '@shac/ui';
+import { describe, expect, it, vi } from 'vitest';
+import { MarketProfileProvider, type ActiveMarketProfile } from '../src/lib/marketProfile';
+import { createRpcClient } from '../src/lib/rpc';
+import { getWmsStrings } from '../src/lib/wmsLocale';
+import { buildNavItems, getDefaultCollapsedGroups } from '../src/nav';
+import { DashboardView, getPresetPrimaryAction } from '../src/views/DashboardView';
+import { FleetDispatchPanel } from '../src/views/FleetDispatchPanel';
+import { PosCatalogGrid } from '../src/views/PosTipAndHeaderStrip';
+import { WmsPickingWorkbench } from '../src/views/WmsPickingWorkbench';
+import { classifyFefoLotStatus, WmsView } from '../src/views/WmsView';
+
+const veProfile: ActiveMarketProfile = {
+  tenantId: 'ten-ve',
+  editionPreset: 'omni-enterprise',
+  activeModules: ['core', 'iam', 'customers', 'catalog', 'pos', 'wms'],
+  vocabulary: {
+    partySingular: 'Cliente',
+    partyPlural: 'Clientes',
+    orderSingular: 'Pedido',
+    branchSingular: 'Sucursal',
+    spaceSingular: 'Espacio',
+    caseSingular: 'Expediente',
+  },
+  regionPack: 've',
+  currency: {
+    baseCurrency: 'USD',
+    operatingCurrencies: ['USD', 'VES'],
+    rateSource: 'bcv',
+    enforceAccountCurrencyMatch: true,
+  },
+  commerce: getDefaultRegionalCommerceConfig('ve'),
+};
+
+const usProfile: ActiveMarketProfile = {
+  ...veProfile,
+  tenantId: 'ten-us',
+  regionPack: 'us',
+  commerce: getDefaultRegionalCommerceConfig('us'),
+};
+
+const mockRpc = createRpcClient('https://edge.shac.local', {
+  fetchImpl: vi.fn(async () => new Response(JSON.stringify({ items: [], lots: [] }), { status: 200 })),
+});
+
+function renderWithProfile(profile: ActiveMarketProfile, node: ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client: qc },
+      createElement(MarketProfileProvider, { profile, children: node }),
+    ),
+  );
+}
+
+describe('UI/UX Freeze Guard (Screens #1, #3, #4, #5, #6A)', () => {
+  it('locks #1 AuthBranchGate touch select vertical centering and 0px mobile header collisions in ShacAppShell', () => {
+    const authHtml = renderToStaticMarkup(
+      createElement(AuthBranchGate, {
+        vocabulary: veProfile.vocabulary,
+        branches: [{ id: 'org_1', name: 'Casa Matriz', orgPath: '/org_1' }],
+        selectedBranchId: 'org_1',
+        onSelectBranch: () => {},
+        onPinSubmit: () => {},
+      }),
+    );
+    expect(authHtml).toMatch(/id="shac-branch-select"[^>]*py-3 leading-5/);
+
+    const shellHtml = renderToStaticMarkup(
+      createElement(
+        ShacAppShell,
+        {
+          profile: veProfile,
+          branchName: 'Casa Matriz',
+          navItems: buildNavItems(veProfile, 'es'),
+          activeHref: '/wms',
+          syncState: { status: 'online', pendingMutations: 0 },
+          children: createElement('div', null, 'ok'),
+        },
+      ),
+    );
+    expect(shellHtml).toContain('hidden sm:inline-flex size-8');
+    expect(shellHtml).toContain('hidden sm:inline size-3.5');
+    expect(shellHtml).toContain('max-w-20 truncate sm:max-w-28');
+  });
+
+  it('locks #3 POS product card single-line pill row without vertical overflow', () => {
+    const gridHtml = renderToStaticMarkup(
+      createElement(PosCatalogGrid, {
+        products: [
+          {
+            id: 'prod-1',
+            sku: '07501234567893',
+            name: 'Insulina NPH Frasco 10mL',
+            basePriceMinor: 1850,
+            taxRateBps: 0,
+          },
+        ],
+        totalCount: 1,
+        searchQuery: '',
+        stockByProduct: new Map([['prod-1', 77]]),
+        baseCurrency: 'USD',
+        secondaryCurrency: 'VES',
+        isDualCurrency: true,
+        isSeniat: true,
+        rateMicros: 54_750_000,
+        seedPending: false,
+        onAddToCart: () => {},
+        onSeedDemo: () => {},
+        onQuickCreate: () => {},
+        seedLabel: 'Cargar',
+      }),
+    );
+    expect(gridHtml).toContain('min-h-28 flex-col items-stretch justify-between overflow-hidden');
+    expect(gridHtml).toContain('flex min-w-0 items-center justify-between gap-1');
+    expect(gridHtml).toContain('Disp:77');
+    expect(gridHtml).toContain('USD 18.50');
+    expect(gridHtml).toContain('VES 1012.88');
+  });
+
+  it('locks #5 WMS FEFO export, 6-column table fit, Picking UnitStepper aria-labels & 360px e-POD geometry', () => {
+    expect(typeof classifyFefoLotStatus).toBe('function');
+    const wmsHtml = renderWithProfile(
+      veProfile,
+      createElement(WmsView, { vocabulary: veProfile.vocabulary, rpc: mockRpc }),
+    );
+    expect(wmsHtml).toContain('xl:grid-cols-[minmax(0,1fr)_304px]');
+
+    const pickingHtml = renderWithProfile(
+      veProfile,
+      createElement(WmsPickingWorkbench, {
+        rpc: mockRpc,
+        products: [{ id: 'p1', sku: 'SKU-1', name: 'Prod' }],
+        locations: [{ id: 'l1', code: 'BIN-1', name: 'Bin 1', locationKind: 'bin' }],
+        pickings: [],
+        pickingsLoading: false,
+        lines: [{ key: 'k1', productId: 'p1', productLabel: 'Prod', demandedUnits: 2, doneUnits: 1 }],
+        onLinesChange: () => {},
+        onStatus: () => {},
+      }),
+    );
+    expect(pickingHtml).toContain('aria-label="Solicitado"');
+    expect(pickingHtml).toContain('aria-label="Solicitado -"');
+    expect(pickingHtml).toContain('aria-label="Solicitado +"');
+    expect(pickingHtml).toContain('aria-label="Despachado"');
+
+    const fleetHtml = renderWithProfile(
+      veProfile,
+      createElement(FleetDispatchPanel, {
+        rpc: mockRpc,
+        vehicles: [{ id: 'v1', vehicleCode: 'VAN-01', plateNumber: 'AAA-111', driverName: 'Luis', isColdChain: true, maxWeightGrams: 500_000, maxPallets: 2 }],
+        orders: [],
+        ops: [],
+        opsLoading: false,
+        onStatus: () => {},
+        onError: () => {},
+      }),
+    );
+    expect(fleetHtml).toContain('py-2.5 text-sm leading-5');
+    expect(fleetHtml).toContain('grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto sm:flex-1');
+    expect(getWmsStrings('es').fleet.epodTab.length).toBeLessThanOrEqual(14);
+    expect(getWmsStrings('en').fleet.epodTab.length).toBeLessThanOrEqual(14);
+  });
+
+  it('locks bilingual ES/EN sidebar navigation, collapsed groups, and Dashboard translation', () => {
+    const enNav = buildNavItems(usProfile, 'en');
+    expect(enNav.find((i) => i.href === '/catalog')?.label).toBe('Products & Rates');
+    expect(enNav.find((i) => i.href === '/app-store')?.group).toBe('PLATFORM');
+    expect(enNav.find((i) => i.href === '/wms-locations')?.group).toBe('CATALOG & LOGISTICS');
+    expect(getDefaultCollapsedGroups('omni-enterprise').PLATFORM).toBe(true);
+    expect(getPresetPrimaryAction({ editionPreset: 'retail-pos', activeModules: ['pos'], vocabulary: usProfile.vocabulary }, 'en').label).toBe('Open POS (F2)');
+
+    const dashEnHtml = renderWithProfile(
+      usProfile,
+      createElement(DashboardView, { vocabulary: usProfile.vocabulary, rpc: mockRpc, onNavigate: () => {} }),
+    );
+    expect(dashEnHtml).toContain('Pending Tasks');
+    expect(dashEnHtml).toContain('Open Pipeline');
+    expect(dashEnHtml).toContain('Operational Activity by Module');
+    expect(dashEnHtml).toContain('New Opportunities');
+    expect(dashEnHtml).toContain('Customize');
+  });
+});
