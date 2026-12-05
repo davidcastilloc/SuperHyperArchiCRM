@@ -2,7 +2,7 @@ import type { EntityId } from './entities'
 import type { QueryEngine } from '../lib/query/types'
 import type { SearchFieldPolicy } from './search'
 
-export type VectorDriverId = 'pgvector' | 'qdrant' | 'chromadb'
+export type VectorDriverId = 'pgvector' | 'qdrant' | 'chromadb' | 'vectorize'
 
 export type VectorLinkDescriptor = {
   href: string
