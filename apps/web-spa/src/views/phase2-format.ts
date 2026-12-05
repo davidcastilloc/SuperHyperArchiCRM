@@ -11,6 +11,9 @@ export interface Phase2ViewProps {
 export const INPUT_CLS =
   'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
+export const SELECT_CLS =
+  'h-9 min-w-0 overflow-hidden truncate whitespace-nowrap rounded-md border border-input bg-background px-2.5 py-1.5 text-xs leading-5';
+
 /** Formats integer minor units without floating-point arithmetic. */
 export function formatMinorUnits(amountMinor: number, currency: string): string {
   const value = BigInt(Math.trunc(amountMinor));

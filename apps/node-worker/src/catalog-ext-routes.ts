@@ -114,5 +114,42 @@ export function createCatalogExtRoutes(profileLoader: ProfileLoader) {
       ).bind(id, auth.actor.tenantId, auth.actor.orgId, quoteNo, d.partyId ?? null, d.currency, d.totalMinor, nowSec).run();
       return c.json({ id, orderNumber: quoteNo, grandTotalMinor: d.totalMinor, currency: d.currency }, 201);
     })
+    .get('/catalog/rates/latest', async (c) => {
+      const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'catalog', 'catalog.products.read');
+      const fromCurrency = (c.req.query('from') ?? 'USD').trim().toUpperCase();
+      const toCurrency = (c.req.query('to') ?? 'VES').trim().toUpperCase();
+      const row = await c.env.DB.prepare(
+        `SELECT id, from_currency, to_currency, rate_micros, source, effective_at FROM cat_currencies_and_rates
+         WHERE tenant_id = ?1 AND from_currency = ?2 AND to_currency = ?3 AND is_active = 1
+         ORDER BY effective_at DESC LIMIT 1`,
+      ).bind(auth.actor.tenantId, fromCurrency, toCurrency).first<{
+        id: string; from_currency: string; to_currency: string; rate_micros: number; source: string; effective_at: number;
+      }>();
+      return c.json({
+        rate: row ? { id: row.id, fromCurrency: row.from_currency, toCurrency: row.to_currency, rateMicros: row.rate_micros, source: row.source, effectiveAt: row.effective_at } : null,
+      });
+    })
+    .get('/catalog/labels/batches', async (c) => {
+      const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'catalog', 'catalog.products.read');
+      const sinceSec = Math.floor(Date.now() / 1000) - 30 * 86_400;
+      const [rowsRes, countRow] = await c.env.DB.batch([
+        c.env.DB.prepare(
+          `SELECT id, template_code, secondary_currency, rate_micros_snapshot, items_json, printed_by_user_id, printed_at
+           FROM cat_label_print_batches WHERE tenant_id = ?1 ORDER BY printed_at DESC LIMIT 50`,
+        ).bind(auth.actor.tenantId),
+        c.env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM cat_label_print_batches WHERE tenant_id = ?1 AND printed_at >= ?2`,
+        ).bind(auth.actor.tenantId, sinceSec),
+      ]);
+      const rows = (rowsRes?.results ?? []) as Array<{
+        id: string; template_code: string; secondary_currency: string; rate_micros_snapshot: number; items_json: string; printed_by_user_id: string; printed_at: number;
+      }>;
+      const cntRaw = (countRow?.results?.[0] as { cnt?: number } | undefined)?.cnt;
+      const count30d = typeof cntRaw === 'number' ? cntRaw : rows.filter((r) => r.printed_at >= sinceSec).length;
+      return c.json({
+        items: rows.map((r) => ({ id: r.id, templateCode: r.template_code, secondaryCurrency: r.secondary_currency, rateMicrosSnapshot: r.rate_micros_snapshot, itemsJson: r.items_json, printedByUserId: r.printed_by_user_id, printedAt: r.printed_at })),
+        count30d,
+      });
+    })
     .route('/', createWmsVehiclesLocationsRoutes(profileLoader));
 }

@@ -1,13 +1,21 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderTree, Layers, Plus } from 'lucide-react';
-import { DataTable, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
-import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, readApiError, type Phase2ViewProps } from './phase2-format';
+import { FolderTree, Layers, Percent, Plus } from 'lucide-react';
+import { DataTable, KpiCard, PageHeader, SegmentedTabs, StatusBadge, type DataTableColumn } from '@shac/ui';
+import { computeVariantSavingsBps, formatBpsPercent } from '../lib/catalogHelpers';
+import { getCatalogStrings } from '../lib/catalogLocale';
+import { useLocale } from '../lib/marketProfile';
+import { CatalogPromotionsPanel } from './CatalogPromotionsPanel';
+import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, readApiError, SELECT_CLS, type Phase2ViewProps } from './phase2-format';
 
-/** Open Mercato DS v3 Catalog Categories, Dictionaries & Product Variants view. */
+type TabId = 'categories' | 'variants' | 'promotions';
+
+/** Stitch 2B Catalog Categories, Multi-Pack UOM Variants & Promotions Studio. */
 export function CatalogStructureView({ rpc }: Phase2ViewProps) {
+  const [locale] = useLocale();
+  const s = getCatalogStrings(locale).structure;
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'categories' | 'variants'>('categories');
+  const [tab, setTab] = useState<TabId>('variants');
   const [code, setCode] = useState('CAT-BEV');
   const [name, setName] = useState('Bebidas & Café');
   const [kind, setKind] = useState<'product_category' | 'dictionary' | 'brand'>('product_category');
@@ -15,7 +23,7 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
   const [varSku, setVarSku] = useState('');
   const [varBarcode, setVarBarcode] = useState('');
   const [presName, setPresName] = useState('Caja x 12');
-  const [overrideMajor, setOverrideMajor] = useState('15.00');
+  const [overrideMajor, setOverrideMajor] = useState('84.00');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const catsQuery = useQuery({
@@ -40,6 +48,15 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
     queryKey: ['catalog', 'products', 'struct-select'],
     queryFn: async () => {
       const res = await rpc.api.catalog.products.$get({ query: { limit: '100' } });
+      if (!res.ok) throw await readApiError(res);
+      return res.json();
+    },
+  });
+
+  const promosCountQuery = useQuery({
+    queryKey: ['catalog', 'promotions'],
+    queryFn: async () => {
+      const res = await rpc.api.catalog.promotions.$get();
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
@@ -85,21 +102,63 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
   const cats = catsQuery.data?.items ?? [];
   const vars = varsQuery.data?.items ?? [];
   const prods = prodsQuery.data?.items ?? [];
-  const prodMap = new Map(prods.map((p) => [p.id, `${p.sku} · ${p.name}`]));
+  const promos = promosCountQuery.data?.items ?? [];
+  const categoryCount = cats.filter((c) => c.kind === 'product_category').length;
+  const dictCount = cats.length - categoryCount;
+  const activeCoupons = promos.filter((p) => p.isActive).length;
+
+  const prodById = new Map(prods.map((p) => [p.id, p]));
   type CatRow = (typeof cats)[number];
   type VarRow = (typeof vars)[number];
 
   const catCols: DataTableColumn<CatRow>[] = [
-    { id: 'code', header: 'Código', cell: (c) => <span className="font-mono text-xs font-medium">{c.code}</span> },
-    { id: 'name', header: 'Nombre', cell: (c) => <span className="font-medium">{c.name}</span> },
-    { id: 'kind', header: 'Tipo', cell: (c) => <StatusBadge label={c.kind} tone="info" /> },
-    { id: 'st', header: 'Estado', cell: (c) => <StatusBadge label={c.isActive ? 'Activa' : 'Inactiva'} tone={c.isActive ? 'success' : 'neutral'} appearance="dot" /> },
+    { id: 'code', header: locale === 'en' ? 'Code' : 'Código', className: 'px-2.5', cell: (c) => <span className="font-mono text-xs font-medium">{c.code}</span> },
+    { id: 'name', header: locale === 'en' ? 'Name' : 'Nombre', className: 'px-2.5', cell: (c) => <span className="text-xs font-semibold">{c.name}</span> },
+    { id: 'kind', header: locale === 'en' ? 'Kind' : 'Tipo', className: 'px-2.5', cell: (c) => <StatusBadge label={c.kind} tone="info" /> },
+    { id: 'st', header: locale === 'en' ? 'Status' : 'Estado', className: 'px-2.5', cell: (c) => <StatusBadge label={c.isActive ? s.activeDot : s.pausedDot} tone={c.isActive ? 'success' : 'neutral'} appearance="dot" /> },
   ];
+
   const varCols: DataTableColumn<VarRow>[] = [
-    { id: 'sku', header: 'SKU Variante', cell: (v) => <span className="font-mono text-xs font-medium">{v.sku}</span> },
-    { id: 'pres', header: 'Presentación', cell: (v) => <span className="font-medium">{v.presentationName}</span> },
-    { id: 'prod', header: 'Producto Padre', cell: (v) => <span className="text-xs text-muted-foreground">{prodMap.get(v.productId) ?? v.productId}</span> },
-    { id: 'price', header: 'Precio Override', align: 'right', cell: (v) => <span className="font-mono tabular-nums">{v.overridePriceMinor !== null ? formatMinorUnits(v.overridePriceMinor, 'USD') : 'Base'}</span> },
+    {
+      id: 'sku',
+      header: locale === 'en' ? 'Variant SKU / EAN' : 'SKU Variante / EAN',
+      className: 'px-2.5',
+      cell: (v) => (
+        <div className="space-y-0.5 font-mono">
+          <p className="text-xs font-semibold text-foreground">{v.sku}</p>
+          {v.barcode ? <p className="text-[11px] text-muted-foreground">{v.barcode}</p> : null}
+        </div>
+      ),
+    },
+    { id: 'pres', header: locale === 'en' ? 'Pack / UOM' : 'Presentación', className: 'px-2.5', cell: (v) => <StatusBadge label={v.presentationName} tone="info" /> },
+    {
+      id: 'prod',
+      header: locale === 'en' ? 'Parent Product' : 'Producto Padre',
+      className: 'px-2.5',
+      cell: (v) => <span className="text-xs text-muted-foreground">{prodById.get(v.productId)?.name ?? v.productId}</span>,
+    },
+    {
+      id: 'price',
+      header: locale === 'en' ? 'Override Price' : 'Precio Override',
+      align: 'right',
+      className: 'px-2.5',
+      cell: (v) => {
+        const parent = prodById.get(v.productId);
+        const savingsBps = parent
+          ? computeVariantSavingsBps(v.overridePriceMinor, parent.basePriceMinor, v.presentationName)
+          : null;
+        return (
+          <div className="space-y-0.5 text-right">
+            <p className="font-mono text-xs font-semibold tabular-nums">
+              {v.overridePriceMinor !== null ? formatMinorUnits(v.overridePriceMinor, parent?.primaryCurrency ?? 'USD') : 'Base'}
+            </p>
+            {savingsBps !== null ? (
+              <StatusBadge label={`-${formatBpsPercent(savingsBps)} vs Base`} tone="success" />
+            ) : null}
+          </div>
+        );
+      },
+    },
   ];
 
   function handleSubmit(e: FormEvent) {
@@ -109,82 +168,117 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
   }
 
   return (
-    <section className="space-y-5" data-slot="catalog-structure-view">
-      <PageHeader title="Categorías, Diccionarios & Variantes" description="Taxonomía de catálogo y presentaciones multi-empaque por SKU." />
+    <section className="min-w-0 space-y-4" data-slot="catalog-structure-view">
+      <PageHeader
+        title={s.title}
+        description={s.subtitle}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedTabs
+              activeId={tab}
+              onSelect={(v) => setTab(v as TabId)}
+              tabs={[
+                { id: 'categories', label: s.tabCategories, count: cats.length, icon: <FolderTree className="hidden size-3.5 sm:inline" /> },
+                { id: 'variants', label: s.tabVariants, count: vars.length, icon: <Layers className="hidden size-3.5 sm:inline" /> },
+                { id: 'promotions', label: s.tabPromos, count: promos.length, icon: <Percent className="hidden size-3.5 sm:inline" /> },
+              ]}
+            />
+            {tab !== 'promotions' ? (
+              <button
+                type="button"
+                onClick={() => setTab('variants')}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover"
+              >
+                <Plus className="size-3.5" />
+                <span>{s.newVariant}</span>
+              </button>
+            ) : null}
+          </div>
+        }
+      />
 
-      <div className="flex gap-4 border-b border-border">
-        <button type="button" onClick={() => setTab('categories')} className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-medium ${tab === 'categories' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}>
-          <FolderTree className="size-3.5" />
-          <span>Categorías & Diccionarios ({cats.length})</span>
-        </button>
-        <button type="button" onClick={() => setTab('variants')} className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-medium ${tab === 'variants' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}>
-          <Layers className="size-3.5" />
-          <span>Variantes & Presentaciones ({vars.length})</span>
-        </button>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard title={s.kpiCats} value={categoryCount} />
+        <KpiCard title={s.kpiBrands} value={dictCount} />
+        <KpiCard title={s.kpiVariants} value={vars.length} />
+        <KpiCard title={s.kpiCoupons} value={activeCoupons} comparisonLabel="Motor 5-Capas" />
       </div>
 
       {errorMsg ? (
-        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <div role="alert" className="rounded-lg border border-status-error-border bg-status-error-bg px-3 py-2 text-xs text-status-error-text">
           {errorMsg}
         </div>
       ) : null}
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-5">
-        {tab === 'categories' ? (
-          <>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Tipo</span>
-              <select value={kind} onChange={(e) => setKind(e.target.value as 'product_category' | 'dictionary' | 'brand')} className={`${INPUT_CLS} w-full`}>
-                <option value="product_category">Categoría de Producto</option>
-                <option value="dictionary">Diccionario</option>
-                <option value="brand">Marca</option>
-              </select>
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Código</span>
-              <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="CAT-BEV" className={`${INPUT_CLS} w-full font-mono text-xs`} />
-            </label>
-            <label className="space-y-1 text-xs md:col-span-2">
-              <span className="font-medium text-muted-foreground">Nombre</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nombre" className={`${INPUT_CLS} w-full`} />
-            </label>
-            <button type="submit" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground"><Plus className="size-3.5" /><span>Guardar</span></button>
-          </>
-        ) : (
-          <>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Producto Padre</span>
-              <select value={productId || prods[0]?.id || ''} onChange={(e) => setProductId(e.target.value)} className={`${INPUT_CLS} w-full`}>
-                {prods.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
-              </select>
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">SKU Variante</span>
-              <input value={varSku} onChange={(e) => setVarSku(e.target.value)} placeholder="SKU Variante" className={`${INPUT_CLS} w-full font-mono text-xs`} />
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Código de Barras</span>
-              <input value={varBarcode} onChange={(e) => setVarBarcode(e.target.value)} placeholder="EAN / GTIN" className={`${INPUT_CLS} w-full font-mono text-xs`} />
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">Presentación</span>
-              <input value={presName} onChange={(e) => setPresName(e.target.value)} placeholder="Caja x 12" className={`${INPUT_CLS} w-full`} />
-            </label>
-            <div className="flex items-end gap-2">
-              <label className="flex-1 space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">Precio (USD)</span>
-                <input value={overrideMajor} onChange={(e) => setOverrideMajor(e.target.value)} placeholder="15.00" className={`${INPUT_CLS} w-full font-mono tabular-nums`} />
-              </label>
-              <button type="submit" className="h-9 shrink-0 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">Crear</button>
-            </div>
-          </>
-        )}
-      </form>
+      {tab !== 'promotions' ? (
+        <>
+          <form onSubmit={handleSubmit} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-5">
+            {tab === 'categories' ? (
+              <>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Kind' : 'Tipo'}</span>
+                  <select value={kind} onChange={(e) => setKind(e.target.value as 'product_category' | 'dictionary' | 'brand')} className={`${SELECT_CLS} w-full`}>
+                    <option value="product_category">{locale === 'en' ? 'Product Category' : 'Categoría'}</option>
+                    <option value="dictionary">{locale === 'en' ? 'Dictionary' : 'Diccionario'}</option>
+                    <option value="brand">{locale === 'en' ? 'Brand' : 'Marca'}</option>
+                  </select>
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Code' : 'Código'}</span>
+                  <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="CAT-BEV" className={`${INPUT_CLS} w-full font-mono text-xs`} />
+                </label>
+                <label className="space-y-1 text-xs md:col-span-2">
+                  <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Name' : 'Nombre'}</span>
+                  <input value={name} onChange={(e) => setName(e.target.value)} className={`${INPUT_CLS} w-full`} />
+                </label>
+                <button type="submit" disabled={addCatMutation.isPending} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground">
+                  <Plus className="size-3.5" /><span>{locale === 'en' ? 'Save' : 'Guardar'}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Parent Product' : 'Producto Padre'}</span>
+                  <select value={productId || prods[0]?.id || ''} onChange={(e) => setProductId(e.target.value)} className={`${SELECT_CLS} w-full`}>
+                    {prods.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Variant SKU' : 'SKU Variante'}</span>
+                  <input value={varSku} onChange={(e) => setVarSku(e.target.value)} placeholder="SKU-CAF-CAJA12" className={`${INPUT_CLS} w-full font-mono text-xs`} />
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Barcode EAN / GTIN' : 'Código EAN / GTIN'}</span>
+                  <input value={varBarcode} onChange={(e) => setVarBarcode(e.target.value)} placeholder="7591234500124" className={`${INPUT_CLS} w-full font-mono text-xs`} />
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Presentation' : 'Presentación'}</span>
+                  <input value={presName} onChange={(e) => setPresName(e.target.value)} placeholder="Caja x 12" className={`${INPUT_CLS} w-full`} />
+                </label>
+                <div className="flex items-end gap-2">
+                  <label className="flex-1 space-y-1 text-xs">
+                    <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Override (USD)' : 'Precio (USD)'}</span>
+                    <input value={overrideMajor} onChange={(e) => setOverrideMajor(e.target.value)} placeholder="84.00" className={`${INPUT_CLS} w-full font-mono tabular-nums`} />
+                  </label>
+                  <button type="submit" disabled={addVarMutation.isPending} className="h-9 shrink-0 rounded-md bg-primary px-3.5 text-xs font-semibold text-primary-foreground">
+                    {locale === 'en' ? 'Create' : 'Crear'}
+                  </button>
+                </div>
+              </>
+            )}
+          </form>
 
-      {tab === 'categories' ? (
-        <DataTable columns={catCols} data={cats} getRowId={(c) => c.id} loading={catsQuery.isLoading} emptyTitle="Sin categorías" />
+          <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+            {tab === 'categories' ? (
+              <DataTable columns={catCols} data={cats} getRowId={(c) => c.id} loading={catsQuery.isLoading} emptyTitle={locale === 'en' ? 'No categories' : 'Sin categorías'} />
+            ) : (
+              <DataTable columns={varCols} data={vars} getRowId={(v) => v.id} loading={varsQuery.isLoading} emptyTitle={locale === 'en' ? 'No variants' : 'Sin variantes'} />
+            )}
+            <CatalogPromotionsPanel rpc={rpc} />
+          </div>
+        </>
       ) : (
-        <DataTable columns={varCols} data={vars} getRowId={(v) => v.id} loading={varsQuery.isLoading} emptyTitle="Sin variantes" />
+        <CatalogPromotionsPanel rpc={rpc} expanded />
       )}
     </section>
   );

@@ -1,39 +1,53 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calculator, Coins, PackagePlus, Plus } from 'lucide-react';
-import { DataTable, FilterBar, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
-import { useMarketVocabulary } from '../lib/marketProfile';
-import { CustomFieldsSection } from './CustomFieldsSection';
+import { Coins, FileSpreadsheet, Package, Plus } from 'lucide-react';
+import { DataTable, EmptyState, FilterBar, KpiCard, PageHeader, StatusBadge } from '@shac/ui';
+import { computeCatalogKpis, formatBpsPercent, formatRateMicrosDecimal } from '../lib/catalogHelpers';
+import { getCatalogStrings } from '../lib/catalogLocale';
+import { useEffectiveCommerce, useLocale, useMarketVocabulary } from '../lib/marketProfile';
 import {
-  formatMinorUnits,
-  INPUT_CLS,
-  parseMajorToMinor,
-  parseRateToMicros,
-  readApiError,
-  type Phase2ViewProps,
-} from './phase2-format';
+  CatalogCsvImportPanel,
+  CatalogProductFormPanel,
+  type CatalogCategoryOption,
+  type CatalogProductItem,
+} from './CatalogProductFormPanel';
+import { CatalogSkuInspectorCard } from './CatalogSkuInspectorCard';
+import { buildCatalogTableColumns } from './catalogTableColumns';
+import { INPUT_CLS, parseRateToMicros, readApiError, SELECT_CLS, type Phase2ViewProps } from './phase2-format';
 
-/** Open Mercato DS v3 Catalog, BCV exchange rate (decimal), 5-layer pricing quote, and FEFO receipt. */
+type FilterChipId = 'all' | 'tax_16' | 'tax_8' | 'tax_0' | 'fefo';
+
+/** Stitch 2A Master Catalog, 5-Layer Pricing Quote & Dual-Currency Label Studio. */
 export function CatalogView({ rpc }: Phase2ViewProps) {
+  const [locale] = useLocale();
+  const s = getCatalogStrings(locale).catalog;
   const vocabulary = useMarketVocabulary();
+  const effective = useEffectiveCommerce();
   const queryClient = useQueryClient();
+
+  const baseCurrency = effective.currency.baseCurrency;
+  const secondaryCurrency = effective.secondaryCurrency ?? baseCurrency;
+  const isDualCurrency = effective.isDualCurrency;
+  const isSeniat = effective.commerce.localization.fiscalAdapter === 've_seniat_hka';
+
   const [search, setSearch] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
-  const [sku, setSku] = useState('');
-  const [name, setName] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [basePriceMajor, setBasePriceMajor] = useState('10.00');
-  const [costPriceMajor, setCostPriceMajor] = useState('7.00');
-  const [customAttrs, setCustomAttrs] = useState<Record<string, string | number | boolean>>({});
-  const [rateDecimal, setRateDecimal] = useState('54.75');
+  const [chipId, setChipId] = useState<FilterChipId>('all');
+  const [catFilter, setCatFilter] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [showCsv, setShowCsv] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<CatalogProductItem | null>(null);
+  const [rateInput, setRateInput] = useState('54.75');
+  const [rateDirty, setRateDirty] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const productsQuery = useQuery({
     queryKey: ['catalog', 'products', search],
     queryFn: async () => {
       const trimmed = search.trim();
       const res = await rpc.api.catalog.products.$get({
-        query: trimmed ? { limit: '50', search: trimmed } : { limit: '50' },
+        query: trimmed ? { limit: '100', search: trimmed } : { limit: '100' },
       });
       if (!res.ok) throw await readApiError(res);
       return res.json();
@@ -44,237 +58,203 @@ export function CatalogView({ rpc }: Phase2ViewProps) {
     queryKey: ['catalog', 'categories'],
     queryFn: async () => {
       const res = await rpc.api.catalog.categories.$get();
-      if (!res.ok) return { items: [] as Array<{ id: string; code: string; name: string; kind: string }> };
+      if (!res.ok) return { items: [] as CatalogCategoryOption[] };
       return res.json();
     },
     staleTime: 60_000,
   });
 
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      const res = await rpc.api.catalog.products.$post({
-        json: {
-          clientMutationId: crypto.randomUUID(),
-          sku: sku.trim(),
-          name: name.trim(),
-          categoryId: categoryId || undefined,
-          basePriceMinor: parseMajorToMinor(basePriceMajor),
-          costPriceMinor: parseMajorToMinor(costPriceMajor),
-          primaryCurrency: 'USD',
-          ...(Object.keys(customAttrs).length > 0 ? { customAttributes: customAttrs } : {}),
-        } as never,
-      });
-      if (!res.ok) throw await readApiError(res);
+  const latestRateQuery = useQuery({
+    queryKey: ['catalog', 'rate-latest', baseCurrency, secondaryCurrency],
+    queryFn: async () => {
+      const res = await rpc.api.catalog.rates.latest.$get({ query: { from: baseCurrency, to: secondaryCurrency } });
+      if (!res.ok) return { rate: null };
       return res.json();
     },
-    onSuccess: (data) => {
-      setSku('');
-      setName('');
-      setCustomAttrs({});
-      setShowCreate(false);
-      setFeedback(`Producto ${data.product.sku} creado (${data.product.id})`);
-      void queryClient.invalidateQueries({ queryKey: ['catalog', 'products'] });
-    },
-    onError: (err) => setFeedback(err.message),
+    enabled: isDualCurrency,
   });
+
+  const batchesQuery = useQuery({
+    queryKey: ['catalog', 'label-batches'],
+    queryFn: async () => {
+      const res = await rpc.api.catalog.labels.batches.$get();
+      if (!res.ok) return { items: [], count30d: 0 };
+      return res.json();
+    },
+  });
+
+  useEffect(() => {
+    const serverMicros = latestRateQuery.data?.rate?.rateMicros;
+    if (serverMicros && !rateDirty) setRateInput(formatRateMicrosDecimal(serverMicros));
+  }, [latestRateQuery.data?.rate?.rateMicros, rateDirty]);
 
   const rateMutation = useMutation({
     mutationFn: async () => {
-      const rateMicros = Math.max(1, parseRateToMicros(rateDecimal));
+      const rateMicros = Math.max(1, parseRateToMicros(rateInput));
       const res = await rpc.api.catalog.rates.$post({
-        json: {
-          clientMutationId: crypto.randomUUID(),
-          fromCurrency: 'USD',
-          toCurrency: 'VES',
-          rateMicros,
-          source: 'BCV',
-        },
+        json: { clientMutationId: crypto.randomUUID(), fromCurrency: baseCurrency, toCurrency: secondaryCurrency, rateMicros, source: isSeniat ? 'BCV' : 'MANUAL' },
       });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
-    onSuccess: () => setFeedback(`Tasa USD a VES actualizada (${rateDecimal} Bs/USD)`),
-    onError: (err) => setFeedback(err.message),
-  });
-
-  const quoteMutation = useMutation({
-    mutationFn: async (productId: string) => {
-      const res = await rpc.api.catalog.pricing.quote.$post({
-        json: { productId, qty: 1, secondaryCurrency: 'VES' },
-      });
-      if (!res.ok) throw await readApiError(res);
-      return res.json();
+    onSuccess: () => {
+      setErrorMsg(null);
+      setRateDirty(false);
+      void queryClient.invalidateQueries({ queryKey: ['catalog'] });
+      setFeedback(`Tasa ${baseCurrency} → ${secondaryCurrency} fijada (${rateInput})`);
     },
-    onError: (err) => setFeedback(err.message),
-  });
-
-  const stockMutation = useMutation({
-    mutationFn: async (productId: string) => {
-      const res = await rpc.api.branch.inventory.balances.$get({ query: { productId } });
-      if (!res.ok) throw await readApiError(res);
-      return res.json();
-    },
-    onError: (err) => setFeedback(err.message),
+    onError: (err: Error) => setErrorMsg(err.message),
   });
 
   const receiveLotMutation = useMutation({
-    mutationFn: async (prod: { id: string; sku: string; costPriceMinor: number }) => {
+    mutationFn: async (prod: CatalogProductItem) => {
       const res = await rpc.api.branch.inventory['receive-lot'].$post({
-        json: {
-          clientMutationId: crypto.randomUUID(),
-          productId: prod.id,
-          lotCode: `LOT-${prod.sku}-${Math.floor(Date.now() / 1000)}`,
-          qty: 10,
-          unitCostMinor: prod.costPriceMinor,
-        },
+        json: { clientMutationId: crypto.randomUUID(), productId: prod.id, lotCode: `LOT-${prod.sku}-${Math.floor(Date.now() / 1000)}`, qty: 10, unitCostMinor: prod.costPriceMinor },
       });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
     onSuccess: (_data, vars) => {
-      setFeedback(`+10 unidades recibidas en ${vocabulary.branchSingular} para ${vars.sku}`);
-      stockMutation.mutate(vars.id);
+      setErrorMsg(null);
+      setFeedback(`+10 u recibidas en ${vocabulary.branchSingular} para ${vars.sku}`);
+      void queryClient.invalidateQueries({ queryKey: ['branch', 'inventory'] });
     },
-    onError: (err) => setFeedback(err.message),
+    onError: (err: Error) => setErrorMsg(err.message),
   });
 
-  function handleCreate(e: FormEvent) {
-    e.preventDefault();
-    if (!sku.trim() || !name.trim() || createMutation.isPending) return;
-    createMutation.mutate();
-  }
-
   const categories = (categoriesQuery.data?.items ?? []).filter((c) => c.kind === 'product_category');
-  const items = productsQuery.data?.items ?? [];
-  type ProductRow = (typeof items)[number];
-  const columns: DataTableColumn<ProductRow>[] = [
-    {
-      id: 'sku',
-      header: 'SKU',
-      sortValue: (p) => p.sku,
-      cell: (p) => <span className="font-mono text-xs font-medium">{p.sku}</span>,
-    },
-    {
-      id: 'name',
-      header: 'Producto / Servicio',
-      sortValue: (p) => p.name,
-      cell: (p) => (
-        <div className="space-y-0.5">
-          <p className="font-medium">{p.name}</p>
-          <StatusBadge label="Publicado" tone="success" appearance="dot" />
-        </div>
-      ),
-    },
-    {
-      id: 'price',
-      header: 'Precio Base',
-      align: 'right',
-      sortValue: (p) => p.basePriceMinor,
-      cell: (p) => (
-        <span className="font-mono font-medium tabular-nums">
-          {formatMinorUnits(p.basePriceMinor, p.primaryCurrency)}
-        </span>
-      ),
-    },
-    {
-      id: 'quick',
-      header: 'Operación Rápida',
-      align: 'right',
-      cell: (p) => (
-        <div className="inline-flex flex-wrap justify-end gap-1.5">
-          <button type="button" onClick={() => quoteMutation.mutate(p.id)} className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted">
-            <Calculator className="size-3 text-muted-foreground" />
-            <span>Cotizar</span>
-          </button>
-          <button
-            type="button"
-            disabled={receiveLotMutation.isPending}
-            onClick={() => receiveLotMutation.mutate({ id: p.id, sku: p.sku, costPriceMinor: p.costPriceMinor })}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted disabled:opacity-50"
-          >
-            <PackagePlus className="size-3 text-muted-foreground" />
-            <span>+10 Stock</span>
-          </button>
-        </div>
-      ),
-    },
-  ];
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+  const allProducts = (productsQuery.data?.items ?? []) as CatalogProductItem[];
+
+  const filteredProducts = useMemo(() => {
+    return allProducts.filter((p) => {
+      if (catFilter && p.categoryId !== catFilter) return false;
+      if (chipId === 'tax_16') return p.taxRateBps >= 1500;
+      if (chipId === 'tax_8') return p.taxRateBps > 0 && p.taxRateBps < 1500;
+      if (chipId === 'tax_0') return p.taxRateBps === 0;
+      if (chipId === 'fefo') return p.trackingMode === 'LOT' || p.trackingMode === 'LOT_EXPIRY' || p.trackingMode === 'SERIAL';
+      return true;
+    });
+  }, [allProducts, catFilter, chipId]);
+
+  const rateMicros = isDualCurrency ? parseRateToMicros(rateInput) : 1_000_000;
+  const kpis = useMemo(
+    () => computeCatalogKpis(allProducts, rateMicros, batchesQuery.data?.count30d ?? 0),
+    [allProducts, rateMicros, batchesQuery.data?.count30d],
+  );
+  const selectedProduct = filteredProducts.find((p) => p.id === selectedId) ?? filteredProducts[0] ?? null;
+
+  const columns = useMemo(
+    () => buildCatalogTableColumns({ locale, categoryMap, isDualCurrency, isSeniat, rateMicros, secondaryCurrency }),
+    [locale, categoryMap, isDualCurrency, isSeniat, rateMicros, secondaryCurrency],
+  );
 
   return (
-    <section className="space-y-5" data-slot="catalog-view">
+    <section className="min-w-0 space-y-4" data-slot="catalog-view">
       <PageHeader
-        title="Productos y Tarifas"
-        description={`Catálogo maestro 5-capas, tasas BCV y saldo FEFO en ${vocabulary.branchSingular}.`}
+        title={s.title}
+        description={s.subtitle}
         onRefresh={() => void productsQuery.refetch()}
         refreshing={productsQuery.isFetching}
         actions={
-          <button type="button" onClick={() => setShowCreate((prev) => !prev)} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary-hover">
-            <Plus className="size-3.5" /><span>{showCreate ? 'Cerrar formulario' : 'Nuevo Producto'}</span>
-          </button>
-        }
-      />
-
-      {showCreate ? (
-        <form onSubmit={handleCreate} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-6">
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">SKU / Código</span><input type="text" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU-001" className={`${INPUT_CLS} w-full font-mono`} /></label>
-          <label className="space-y-1 text-xs md:col-span-2"><span className="font-medium text-muted-foreground">Nombre del Producto / Servicio</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nombre comercial" className={`${INPUT_CLS} w-full`} /></label>
-          <label className="space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">Categoría</span>
-            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className={`${INPUT_CLS} w-full`}>
-              <option value="">General</option>
-              {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Precio Base (USD)</span><input type="text" value={basePriceMajor} onChange={(e) => setBasePriceMajor(e.target.value)} placeholder="10.00" className={`${INPUT_CLS} w-full font-mono tabular-nums`} /></label>
-          <div className="flex items-end gap-2">
-            <label className="flex-1 space-y-1 text-xs"><span className="font-medium text-muted-foreground">Costo (USD)</span><input type="text" value={costPriceMajor} onChange={(e) => setCostPriceMajor(e.target.value)} placeholder="7.00" className={`${INPUT_CLS} w-full font-mono tabular-nums`} /></label>
-            <button type="submit" disabled={createMutation.isPending || !sku.trim() || !name.trim()} className="h-9 shrink-0 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground disabled:opacity-50">Guardar</button>
-          </div>
-          <div className="md:col-span-6"><CustomFieldsSection rpc={rpc} targetEntity="cat_products" values={customAttrs} onChange={setCustomAttrs} /></div>
-        </form>
-      ) : null}
-
-      {feedback ? <p className="rounded-md border border-status-info-border bg-status-info-bg px-3 py-2 text-xs font-medium text-status-info-text">{feedback}</p> : null}
-
-      {quoteMutation.data ? (
-        <p className="rounded-md border border-border bg-muted/50 px-3 py-2 font-mono text-xs">
-          Cotización ({quoteMutation.data.appliedLayer}): {formatMinorUnits(quoteMutation.data.unitPriceWithTaxMinor, quoteMutation.data.primaryCurrency)}
-          {quoteMutation.data.secondaryUnitPriceWithTaxMinor !== null && quoteMutation.data.secondaryCurrency
-            ? ` · ${formatMinorUnits(quoteMutation.data.secondaryUnitPriceWithTaxMinor, quoteMutation.data.secondaryCurrency)}`
-            : ''}
-        </p>
-      ) : null}
-
-      {stockMutation.data ? (
-        <p className="rounded-md border border-border bg-muted/50 px-3 py-2 font-mono text-xs">
-          {vocabulary.branchSingular} FEFO ({stockMutation.data.productId ?? 'ALL'}): disponible={stockMutation.data.totalAvailableQty} · en_mano={stockMutation.data.totalOnHandQty}
-        </p>
-      ) : null}
-
-      <FilterBar
-        searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Buscar por SKU o nombre..."
-        trailingItems={
-          <div className="flex items-center gap-2">
-            <label htmlFor="cat-fx-rate" className="text-xs font-medium text-muted-foreground">Tasa (Bs/USD)</label>
-            <input id="cat-fx-rate" type="text" value={rateDecimal} onChange={(e) => setRateDecimal(e.target.value)} className={`${INPUT_CLS} w-24 font-mono tabular-nums`} />
-            <button type="button" disabled={rateMutation.isPending} onClick={() => rateMutation.mutate()} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium shadow-xs hover:bg-muted disabled:opacity-50">
-              <Coins className="size-3.5 text-muted-foreground" /><span>Fijar Tasa BCV</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {isDualCurrency ? (
+              <div className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs shadow-xs">
+                <Coins className="size-3.5 text-muted-foreground" />
+                <span className="font-medium text-muted-foreground">{s.rateLabel}:</span>
+                <input
+                  aria-label="Tasa de cambio"
+                  type="text"
+                  value={rateInput}
+                  onChange={(e) => { setRateDirty(true); setRateInput(e.target.value); }}
+                  className="w-16 bg-transparent font-mono font-semibold text-foreground outline-none tabular-nums"
+                />
+                <button
+                  type="button"
+                  disabled={rateMutation.isPending}
+                  onClick={() => rateMutation.mutate()}
+                  className="rounded bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20 disabled:opacity-50"
+                >
+                  {s.setRate}
+                </button>
+              </div>
+            ) : null}
+            <button type="button" onClick={() => setShowCsv((v) => !v)} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium shadow-xs hover:bg-muted">
+              <FileSpreadsheet className="size-3.5 text-muted-foreground" /><span>{s.importCsv}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setEditingProduct(null); setShowForm((prev) => (editingProduct ? true : !prev)); }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover"
+            >
+              <Plus className="size-3.5" /><span>{showForm && !editingProduct ? s.closeForm : s.newProduct}</span>
             </button>
           </div>
         }
       />
 
-      <DataTable
-        columns={columns} data={items} getRowId={(p) => p.id} loading={productsQuery.isLoading}
-        emptyTitle="Sin productos en catálogo" emptyDescription="Registra el primer SKU para habilitar SmartCheck y POS."
-        emptyActionLabel="Nuevo Producto" onEmptyAction={() => setShowCreate(true)}
-        rowActions={(p) => [
-          { id: 'stock', label: 'Consultar saldo FEFO', onSelect: () => stockMutation.mutate(p.id) },
-          { id: 'quote', label: 'Cotizar 5 capas', onSelect: () => quoteMutation.mutate(p.id) },
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard title={s.kpiSkus} value={kpis.totalSkus} comparisonLabel={`${kpis.totalSkus - kpis.fefoTrackedCount} std · ${kpis.fefoTrackedCount} FEFO`} />
+        <KpiCard title={s.kpiMargin} value={formatBpsPercent(kpis.avgMarginBps)} headerAction={<StatusBadge label={s.kpiMarginFloor} tone="success" className="shrink-0 whitespace-nowrap" />} />
+        <KpiCard title={isDualCurrency ? s.kpiRate : s.kpiBaseCurrency} value={isDualCurrency ? `${formatRateMicrosDecimal(kpis.rateMicros)} ${secondaryCurrency}` : baseCurrency} comparisonLabel={isDualCurrency ? `${baseCurrency} → ${secondaryCurrency}` : effective.regionPack.toUpperCase()} />
+        <KpiCard title={s.kpiBatches} value={kpis.labelBatches30d} comparisonLabel={isDualCurrency ? 'Dual-Currency' : baseCurrency} />
+      </div>
+
+      {showForm ? (
+        <CatalogProductFormPanel
+          rpc={rpc} locale={locale} baseCurrency={baseCurrency} isSeniat={isSeniat} categories={categories} editingProduct={editingProduct}
+          onClose={() => { setShowForm(false); setEditingProduct(null); }}
+          onSaved={(msg, id) => { setErrorMsg(null); setFeedback(msg); setSelectedId(id); setShowForm(false); setEditingProduct(null); }}
+        />
+      ) : null}
+
+      {showCsv ? (
+        <CatalogCsvImportPanel rpc={rpc} locale={locale} onImported={(msg) => { setErrorMsg(null); setFeedback(msg); setShowCsv(false); }} onError={setErrorMsg} />
+      ) : null}
+
+      {errorMsg ? <p role="alert" className="rounded-md border border-status-error-border bg-status-error-bg px-3 py-2 text-xs font-medium text-status-error-text">{errorMsg}</p> : null}
+      {feedback ? <p className="rounded-md border border-status-info-border bg-status-info-bg px-3 py-2 text-xs font-medium text-status-info-text">{feedback}</p> : null}
+
+      <FilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={s.searchPlaceholder}
+        activeChipId={chipId}
+        onSelectChip={(id) => setChipId(id as FilterChipId)}
+        chips={[
+          { id: 'all', label: s.filterAll, count: allProducts.length },
+          ...(isSeniat ? [{ id: 'tax_16', label: 'IVA 16%' }, { id: 'tax_8', label: 'IVA 8%' }] : [{ id: 'tax_16', label: 'Tax >0%' }]),
+          { id: 'tax_0', label: locale === 'en' ? 'Exempt 0%' : 'Exento 0%' },
+          { id: 'fefo', label: s.filterFefo, count: kpis.fefoTrackedCount },
         ]}
+        trailingItems={
+          <select aria-label={s.allCategories} value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={SELECT_CLS}>
+            <option value="">{s.allCategories}</option>
+            {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+          </select>
+        }
       />
+
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <DataTable
+          columns={columns} data={filteredProducts} getRowId={(p) => p.id} loading={productsQuery.isLoading}
+          selectedRowId={selectedProduct?.id ?? null} onRowClick={(p) => setSelectedId(p.id)}
+          emptyTitle={s.emptyTitle} emptyDescription={s.emptyDesc} emptyActionLabel={s.newProduct}
+          onEmptyAction={() => { setEditingProduct(null); setShowForm(true); }}
+        />
+        {selectedProduct ? (
+          <CatalogSkuInspectorCard
+            rpc={rpc} locale={locale} product={selectedProduct} baseCurrency={baseCurrency} secondaryCurrency={secondaryCurrency}
+            isDualCurrency={isDualCurrency} isSeniat={isSeniat} rateMicros={rateMicros} receivePending={receiveLotMutation.isPending}
+            onEdit={(p) => { setEditingProduct(p); setShowForm(true); }}
+            onReceiveStock={(p) => receiveLotMutation.mutate(p)}
+            onStatus={(msg) => { setErrorMsg(null); setFeedback(msg); }}
+            onError={setErrorMsg}
+          />
+        ) : (
+          <EmptyState icon={<Package className="size-7" />} title={s.emptyTitle} description={s.emptyDesc} />
+        )}
+      </div>
     </section>
   );
 }

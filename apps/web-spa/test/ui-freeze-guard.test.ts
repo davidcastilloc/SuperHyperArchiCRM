@@ -8,6 +8,11 @@ import { MarketProfileProvider, type ActiveMarketProfile } from '../src/lib/mark
 import { createRpcClient } from '../src/lib/rpc';
 import { getWmsStrings } from '../src/lib/wmsLocale';
 import { buildNavItems, getDefaultCollapsedGroups } from '../src/nav';
+import { computeMarginBps, computeVariantSavingsBps } from '../src/lib/catalogHelpers';
+import { CatalogSkuInspectorCard } from '../src/views/CatalogSkuInspectorCard';
+import { CatalogStructureView } from '../src/views/CatalogStructureView';
+import { CatalogView } from '../src/views/CatalogView';
+import { CustomFieldsView } from '../src/views/CustomFieldsView';
 import { DashboardView, getPresetPrimaryAction } from '../src/views/DashboardView';
 import { FleetDispatchPanel } from '../src/views/FleetDispatchPanel';
 import { PosCatalogGrid } from '../src/views/PosTipAndHeaderStrip';
@@ -184,5 +189,60 @@ describe('UI/UX Freeze Guard (Screens #1, #3, #4, #5, #6A)', () => {
     expect(dashEnHtml).toContain('Operational Activity by Module');
     expect(dashEnHtml).toContain('New Opportunities');
     expect(dashEnHtml).toContain('Customize');
+  });
+
+  it('locks #2 Catalog, Variants/Coupons & Custom Fields v_cf_* studio contracts', () => {
+    expect(computeMarginBps(1850, 700)).toBe(6216);
+    expect(computeVariantSavingsBps(8400, 750, 'Caja x 12')).toBe(667);
+
+    const catHtml = renderWithProfile(
+      veProfile,
+      createElement(CatalogView, { vocabulary: veProfile.vocabulary, rpc: mockRpc }),
+    );
+    expect(catHtml).toContain('xl:grid-cols-[minmax(0,1fr)_320px]');
+    expect(catHtml).toContain('truncate whitespace-nowrap');
+    expect(catHtml).toContain('whitespace-nowrap');
+
+    const inspHtml = renderWithProfile(
+      veProfile,
+      createElement(CatalogSkuInspectorCard, {
+        rpc: mockRpc,
+        locale: 'es',
+        product: {
+          id: 'p1', sku: '07501234567893', gtin: null, name: 'Insulina NPH',
+          categoryId: null, trackingMode: 'LOT_EXPIRY', basePriceMinor: 1850,
+          costPriceMinor: 700, primaryCurrency: 'USD', taxClass: 'EXEMPT',
+          taxRateBps: 0, isActive: true,
+        },
+        baseCurrency: 'USD',
+        secondaryCurrency: 'VES',
+        isDualCurrency: true,
+        isSeniat: true,
+        rateMicros: 54_750_000,
+        receivePending: false,
+        onEdit: () => {},
+        onReceiveStock: () => {},
+        onStatus: () => {},
+        onError: () => {},
+      }),
+    );
+    expect(inspHtml).toContain('data-slot="barcode-svg"');
+    expect(inspHtml).toContain('Cotización Motor 5-Capas');
+    expect(inspHtml).toContain('Imprimir Lote');
+
+    const structHtml = renderWithProfile(
+      veProfile,
+      createElement(CatalogStructureView, { vocabulary: veProfile.vocabulary, rpc: mockRpc }),
+    );
+    expect(structHtml).toContain('truncate whitespace-nowrap');
+    expect(structHtml).toContain('Cupones &amp; Reglas Promocionales');
+
+    const cfHtml = renderWithProfile(
+      veProfile,
+      createElement(CustomFieldsView, { vocabulary: veProfile.vocabulary, rpc: mockRpc }),
+    );
+    expect(cfHtml).toContain('Expand-Only DDL');
+    expect(cfHtml).toContain("json_extract(custom_fields, &#x27;$.registro_sanitario&#x27;)");
+    expect(cfHtml).toContain('whitespace-nowrap');
   });
 });

@@ -3,7 +3,7 @@ import { INPUT_CLS, type Phase2ViewProps } from './phase2-format';
 
 interface CustomFieldsSectionProps {
   rpc: Phase2ViewProps['rpc'];
-  targetEntity: 'crm_parties' | 'cat_products' | 'com_orders' | 'spc_units' | 'leg_matters';
+  targetEntity: 'crm_parties' | 'cat_products' | 'iam_organizations' | 'com_orders' | 'spc_units' | 'leg_matters';
   values: Record<string, string | number | boolean>;
   onChange: (next: Record<string, string | number | boolean>) => void;
 }
