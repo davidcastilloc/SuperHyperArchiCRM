@@ -1,7 +1,7 @@
 {
   "name": "@open-mercato/cloudflare-runtime",
   "version": "0.11.0",
-  "description": "Typed Cloudflare Workers runtime context, AsyncLocalStorage request scoping, and binding contracts for Open Mercato",
+  "description": "Typed Cloudflare Workers runtime context, AsyncLocalStorage request scoping, D1 edge directory, and binding contracts for Open Mercato",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,6 +17,14 @@
     "./context": {
       "types": "./src/context.ts",
       "default": "./dist/context.js"
+    },
+    "./d1-directory": {
+      "types": "./src/d1-directory.ts",
+      "default": "./dist/d1-directory.js"
+    },
+    "./hyperdrive": {
+      "types": "./src/hyperdrive.ts",
+      "default": "./dist/hyperdrive.js"
     },
     "./errors": {
       "types": "./src/errors.ts",

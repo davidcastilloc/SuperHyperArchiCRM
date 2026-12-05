@@ -10364,7 +10364,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@open-mercato/cloudflare-runtime@workspace:packages/cloudflare-runtime":
+"@open-mercato/cloudflare-runtime@workspace:*, @open-mercato/cloudflare-runtime@workspace:packages/cloudflare-runtime":
   version: 0.0.0-use.local
   resolution: "@open-mercato/cloudflare-runtime@workspace:packages/cloudflare-runtime"
   dependencies:
@@ -10801,6 +10801,18 @@ __metadata:
     react: ^19.0.0
     react-dom: ^19.0.0
     react-is: ">=18.0.0"
+  languageName: unknown
+  linkType: soft
+
+"@open-mercato/kms-driver-cloudflare@workspace:packages/kms-driver-cloudflare":
+  version: 0.0.0-use.local
+  resolution: "@open-mercato/kms-driver-cloudflare@workspace:packages/kms-driver-cloudflare"
+  dependencies:
+    "@open-mercato/cloudflare-runtime": "workspace:*"
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^26.4.0"
+    jest: "npm:^30.4.2"
+    typescript: "npm:7.0.2"
   languageName: unknown
   linkType: soft
 

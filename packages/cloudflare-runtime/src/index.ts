@@ -1,3 +1,5 @@
 export * from './bindings'
 export * from './context'
+export * from './d1-directory'
 export * from './errors'
+export * from './hyperdrive'

@@ -3,6 +3,7 @@ import 'reflect-metadata'
 import { MikroORM } from '@mikro-orm/core'
 import { ReflectMetadataProvider } from '@mikro-orm/decorators/legacy'
 import { PostgreSqlDriver, type EntityManager as PostgreSqlEntityManager } from '@mikro-orm/postgresql'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { performance } from 'node:perf_hooks'
 import { getSslConfig } from './ssl'
 import { beginDatabaseInitialization, configureDatabasePool, currentDatabaseExecutionContext, resolveDatabaseConnectionUrl, type DatabasePoolLifecycle, type DatabaseTableMetadata } from './runtime'
@@ -392,8 +393,138 @@ export function instrumentPrimaryPool(
   return dispose
 }
 
+const WORKER_ORM_ALS_SYMBOL = Symbol.for('@open-mercato/shared.workerOrmScope.v1')
+const WORKER_METADATA_CACHE_SYMBOL = Symbol.for('@open-mercato/shared.workerMetadataCache.v1')
+
+export type WorkerRequestOrmOptions = {
+  readonly connectionString: string
+  readonly maxConnections?: number
+  readonly waitUntil?: (promise: Promise<unknown>) => void
+  readonly initOrmOverride?: (config: {
+    clientUrl: string
+    maxConnections: number
+    hasCachedMetadata: boolean
+  }) => Promise<AppMikroORM>
+}
+
+type WorkerRequestOrmSlot = {
+  readonly options: WorkerRequestOrmOptions
+  instance?: AppMikroORM
+  initialization?: Promise<AppMikroORM>
+}
+
+function getWorkerOrmStorage(): AsyncLocalStorage<WorkerRequestOrmSlot> {
+  const globals = globalThis as Record<symbol, unknown>
+  const existing = globals[WORKER_ORM_ALS_SYMBOL]
+  if (existing instanceof AsyncLocalStorage) {
+    return existing as AsyncLocalStorage<WorkerRequestOrmSlot>
+  }
+  const created = new AsyncLocalStorage<WorkerRequestOrmSlot>()
+  globals[WORKER_ORM_ALS_SYMBOL] = created
+  return created
+}
+
+function hasCachedWorkerMetadata(): boolean {
+  const globals = globalThis as Record<symbol, unknown>
+  return globals[WORKER_METADATA_CACHE_SYMBOL] !== undefined
+}
+
+function setCachedWorkerMetadata(metadata: unknown): void {
+  const globals = globalThis as Record<symbol, unknown>
+  globals[WORKER_METADATA_CACHE_SYMBOL] = metadata
+}
+
+export function resetWorkerMetadataCacheForTests(): void {
+  const globals = globalThis as Record<symbol, unknown>
+  delete globals[WORKER_METADATA_CACHE_SYMBOL]
+}
+
+export function isWorkerRequestOrmActive(): boolean {
+  return getWorkerOrmStorage().getStore() !== undefined
+}
+
+async function initializeWorkerRequestOrm(slot: WorkerRequestOrmSlot): Promise<AppMikroORM> {
+  const maxConnections = Math.max(1, slot.options.maxConnections ?? 5)
+  const hadCachedMetadata = hasCachedWorkerMetadata()
+
+  if (slot.options.initOrmOverride) {
+    const overridden = await slot.options.initOrmOverride({
+      clientUrl: slot.options.connectionString,
+      maxConnections,
+      hasCachedMetadata: hadCachedMetadata,
+    })
+    if (!hadCachedMetadata) {
+      setCachedWorkerMetadata(overridden.getMetadata())
+    }
+    slot.instance = overridden
+    return overridden
+  }
+
+  const entities = getOrmEntities()
+  const initialized = await MikroORM.init<PostgreSqlDriver, PostgreSqlEntityManager<PostgreSqlDriver>>({
+    driver: PostgreSqlDriver,
+    clientUrl: slot.options.connectionString,
+    entities,
+    subscribers: [transactionCommitSubscriber],
+    debug: false,
+    metadataProvider: ReflectMetadataProvider,
+    pool: {
+      min: 0,
+      max: maxConnections,
+      idleTimeoutMillis: 1_000,
+    },
+    driverOptions: {
+      connectionTimeoutMillis: 5_000,
+      ssl: false,
+    },
+  })
+
+  if (!hadCachedMetadata) {
+    setCachedWorkerMetadata(initialized.getMetadata())
+  }
+  slot.instance = initialized
+  return initialized
+}
+
+export async function runWithWorkerRequestOrm<TResult>(
+  options: WorkerRequestOrmOptions,
+  callback: () => Promise<TResult>,
+): Promise<TResult> {
+  if (!options.connectionString || options.connectionString.trim().length === 0) {
+    throw new Error('[internal] Worker request ORM requires a non-empty Hyperdrive connectionString')
+  }
+  const slot: WorkerRequestOrmSlot = { options }
+  const storage = getWorkerOrmStorage()
+  try {
+    return await storage.run(slot, callback)
+  } finally {
+    const activePromise = slot.initialization ?? (slot.instance ? Promise.resolve(slot.instance) : null)
+    if (activePromise) {
+      const cleanupPromise = activePromise
+        .then((orm) => orm.close(true))
+        .catch(() => undefined)
+      if (options.waitUntil) {
+        options.waitUntil(cleanupPromise)
+      } else {
+        await cleanupPromise
+      }
+    }
+  }
+}
+
 export async function getOrm() {
   const purpose = currentDatabaseExecutionContext()?.kind === 'maintenance' ? 'maintenance' : 'runtime'
+  if (purpose === 'runtime') {
+    const workerSlot = getWorkerOrmStorage().getStore()
+    if (workerSlot) {
+      if (workerSlot.instance) return workerSlot.instance
+      if (workerSlot.initialization) return workerSlot.initialization
+      workerSlot.initialization = initializeWorkerRequestOrm(workerSlot).finally(() => {
+        workerSlot.initialization = undefined
+      })
+      return workerSlot.initialization
+    }
+  }
   const state = ormStates[purpose]
   if (state.instance) return state.instance
   if (state.initialization) return state.initialization
