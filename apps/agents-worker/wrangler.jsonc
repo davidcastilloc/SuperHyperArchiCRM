@@ -1,0 +1,97 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "mercato-agents",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.25
+    }
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "CRM_EDGE_DIRECTORY",
+      "database_name": "crm-edge-directory",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ATTACHMENTS_BUCKET",
+      "bucket_name": "crm-attachments"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "CRM_QUEUE",
+        "queue": "crm-main-queue"
+      }
+    ]
+  },
+  "vectorize": [
+    {
+      "binding": "VECTORIZE_CRM",
+      "index_name": "crm-semantic-index"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CrmCopilotAgent",
+        "class_name": "CrmCopilotAgent"
+      },
+      {
+        "name": "InboxOpsTriageAgent",
+        "class_name": "InboxOpsTriageAgent"
+      },
+      {
+        "name": "DealPipelineAgent",
+        "class_name": "DealPipelineAgent"
+      },
+      {
+        "name": "DocumentCollabDO",
+        "class_name": "DocumentCollabDO"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "name": "inbox-enrichment-workflow",
+      "binding": "INBOX_WORKFLOW",
+      "class_name": "InboxEnrichmentWorkflow"
+    }
+  ],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "CrmCopilotAgent",
+        "InboxOpsTriageAgent",
+        "DealPipelineAgent",
+        "DocumentCollabDO"
+      ]
+    }
+  ]
+}

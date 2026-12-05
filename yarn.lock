@@ -9514,6 +9514,24 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@open-mercato/agents-worker@workspace:apps/agents-worker":
+  version: 0.0.0-use.local
+  resolution: "@open-mercato/agents-worker@workspace:apps/agents-worker"
+  dependencies:
+    "@open-mercato/ai-assistant": "workspace:*"
+    "@open-mercato/cloudflare-runtime": "workspace:*"
+    "@open-mercato/queue": "workspace:*"
+    "@open-mercato/queue-provider-cloudflare": "workspace:*"
+    "@open-mercato/shared": "workspace:*"
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^26.4.0"
+    jest: "npm:^30.4.2"
+    typescript: "npm:7.0.2"
+    wrangler: "npm:^4.168.0"
+    zod: "npm:^4.6.6"
+  languageName: unknown
+  linkType: soft
+
 "@open-mercato/ai-assistant@workspace:*, @open-mercato/ai-assistant@workspace:packages/ai-assistant":
   version: 0.0.0-use.local
   resolution: "@open-mercato/ai-assistant@workspace:packages/ai-assistant"

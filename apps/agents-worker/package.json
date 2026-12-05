@@ -1,0 +1,37 @@
+{
+  "name": "@open-mercato/agents-worker",
+  "version": "0.11.0",
+  "private": true,
+  "description": "Cloudflare Agents SDK & Durable Objects Worker for Open Mercato AI Copilot, Inbox Triage HITL, Deal Pipeline Alarms, Yjs Collab, and Edge MCP",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "jest --config jest.config.cjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@open-mercato/cloudflare-runtime": "workspace:*",
+    "@open-mercato/queue": "workspace:*",
+    "@open-mercato/queue-provider-cloudflare": "workspace:*",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@open-mercato/ai-assistant": "workspace:*",
+    "@open-mercato/shared": "workspace:*",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.4.0",
+    "jest": "^30.4.2",
+    "typescript": "7.0.2",
+    "wrangler": "^4.168.0"
+  }
+}
