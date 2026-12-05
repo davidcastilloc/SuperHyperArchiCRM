@@ -46,6 +46,14 @@
       "types": "./src/vector/index.ts",
       "default": "./dist/vector/index.js"
     },
+    "./vector/vectorize": {
+      "types": "./src/vector/drivers/vectorize/index.ts",
+      "default": "./dist/vector/drivers/vectorize/index.js"
+    },
+    "./vector/workers-ai": {
+      "types": "./src/vector/services/workers-ai-embedding.ts",
+      "default": "./dist/vector/services/workers-ai-embedding.js"
+    },
     "./fulltext": {
       "types": "./src/fulltext/index.ts",
       "default": "./dist/fulltext/index.js"

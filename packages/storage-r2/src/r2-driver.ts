@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import {
   getCloudflareContextOrThrow,
   type CloudflareR2Bucket,
@@ -67,6 +65,10 @@ export async function createR2PresignedUploadUrl(params: R2PresignedUploadParams
   if (!/^[a-fA-F0-9]{32}$/.test(params.accountId.trim())) {
     throw new Error('[internal] Invalid Cloudflare Account ID for R2 presigned URL')
   }
+  const [{ PutObjectCommand, S3Client }, { getSignedUrl }] = await Promise.all([
+    import('@aws-sdk/client-s3'),
+    import('@aws-sdk/s3-request-presigner'),
+  ])
   const endpoint = `https://${params.accountId.trim().toLowerCase()}.r2.cloudflarestorage.com`
   const client = new S3Client({
     region: 'auto',
