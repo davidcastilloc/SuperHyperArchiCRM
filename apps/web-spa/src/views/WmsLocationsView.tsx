@@ -218,10 +218,9 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
             {filteredItems.map((l) => (
               <article key={l.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background p-3.5 shadow-xs">
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-sm font-semibold text-foreground">{l.code}</span>
-                    <span className="text-muted-foreground">·</span>
-                    <span className="truncate text-sm font-medium text-foreground">{l.name}</span>
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-mono text-sm font-semibold text-foreground">{l.code}</p>
+                    <p className="truncate text-xs text-muted-foreground">{l.name}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge label={l.locationKind.toUpperCase()} tone="neutral" />

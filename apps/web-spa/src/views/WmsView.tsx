@@ -197,7 +197,7 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
       header: s.table.product,
       cell: (l) => {
         const p = productById.get(l.productId);
-        return <div className="min-w-28"><p className="text-xs font-medium text-foreground">{p?.name ?? l.productId}</p><p className="font-mono text-[11px] text-muted-foreground">{p?.sku ?? l.productId}</p></div>;
+        return <div className="min-w-0 max-w-36"><p className="truncate text-xs font-medium text-foreground">{p?.name ?? l.productId}</p><p className="truncate font-mono text-[11px] text-muted-foreground">{p?.sku ?? l.productId}</p></div>;
       },
     },
     { id: 'lot', header: s.table.lot, cell: (l) => <span className="whitespace-nowrap font-mono text-xs font-semibold">{l.lotCode}</span> },
@@ -280,8 +280,8 @@ export function WmsView({ vocabulary, rpc }: Phase2ViewProps) {
       ) : null}
 
       {tab === 'balances' ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.85fr_1fr]">
-          <DataTable columns={lotCols} data={filteredLots} getRowId={getLotKey} selectedRowId={selectedLot ? getLotKey(selectedLot) : null} onRowClick={(l) => setSelectedLotKey(getLotKey(l))} loading={balancesQuery.isLoading} emptyTitle={s.table.emptyTitle} />
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_304px]">
+          <div className="min-w-0"><DataTable columns={lotCols} data={filteredLots} getRowId={getLotKey} selectedRowId={selectedLot ? getLotKey(selectedLot) : null} onRowClick={(l) => setSelectedLotKey(getLotKey(l))} loading={balancesQuery.isLoading} emptyTitle={s.table.emptyTitle} /></div>
           <WmsFefoInspectorCard lot={selectedLot} productName={selectedLot ? productById.get(selectedLot.productId)?.name : undefined} productSku={selectedLot ? productById.get(selectedLot.productId)?.sku : undefined} locations={locations} rpc={rpc} onDispatchLot={handleDispatchLot} onStatus={(msg) => setFeedback({ tone: 'info', text: msg })} />
         </div>
       ) : null}

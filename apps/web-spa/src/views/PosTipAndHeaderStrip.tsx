@@ -215,11 +215,11 @@ export function PosCatalogGrid({
               </div>
               <div className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-foreground">{p.name}</div>
             </div>
-            <div className="mt-2 flex w-full items-baseline justify-between border-t border-border/60 pt-1.5">
-              <span className="font-mono text-sm font-extrabold text-foreground tabular-nums">{isDualCurrency ? formatMinorUnits(p.basePriceMinor, baseCurrency) : formatCompactMoney(p.basePriceMinor, baseCurrency)}</span>
+            <div className="mt-2 flex w-full flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-border/60 pt-1.5">
+              <span className="whitespace-nowrap font-mono text-sm font-extrabold text-foreground tabular-nums">{isDualCurrency ? formatMinorUnits(p.basePriceMinor, baseCurrency) : formatCompactMoney(p.basePriceMinor, baseCurrency)}</span>
               {isDualCurrency && secondaryCurrency ? (
-                <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">{avail !== undefined ? `Disp:${avail} · ` : ''}{formatMinorUnits(usdToVesMinor(p.basePriceMinor, rateMicros), secondaryCurrency)}</span>
-              ) : avail !== undefined ? <span className="font-mono text-[11px] text-muted-foreground tabular-nums">Stock: {avail}</span> : null}
+                <span className="whitespace-nowrap font-mono text-[11px] font-semibold text-primary tabular-nums">{avail !== undefined ? `Disp:${avail} · ` : ''}{formatMinorUnits(usdToVesMinor(p.basePriceMinor, rateMicros), secondaryCurrency)}</span>
+              ) : avail !== undefined ? <span className="whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums">Stock: {avail}</span> : null}
             </div>
           </button>
         );

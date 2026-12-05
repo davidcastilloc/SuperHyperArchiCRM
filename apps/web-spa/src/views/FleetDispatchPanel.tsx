@@ -256,9 +256,9 @@ export function FleetDispatchPanel({
           <button type="button" onClick={captureGps} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted">
             <MapPin className="size-3" /><span>{s.fleet.gpsCaptureBtn}</span>
           </button>
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <input aria-label="GPS Latitude" value={gps.lat} onChange={(e) => setGps((g) => ({ ...g, lat: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 flex-1 font-mono text-xs tabular-nums`} />
-            <input aria-label="GPS Longitude" value={gps.lng} onChange={(e) => setGps((g) => ({ ...g, lng: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 flex-1 font-mono text-xs tabular-nums`} />
+          <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto sm:flex-1">
+            <input aria-label="GPS Latitude" value={gps.lat} onChange={(e) => setGps((g) => ({ ...g, lat: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 font-mono text-xs tabular-nums`} />
+            <input aria-label="GPS Longitude" value={gps.lng} onChange={(e) => setGps((g) => ({ ...g, lng: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 font-mono text-xs tabular-nums`} />
           </div>
         </div>
 

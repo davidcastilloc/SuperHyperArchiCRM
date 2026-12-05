@@ -22,7 +22,7 @@ export function AuthPage({ rpc, onAuthenticated }: AuthPageProps) {
       return res.json();
     },
   });
-  const branches = bootstrapQuery.data?.branches ?? DEFAULT_BRANCHES;
+  const branches = bootstrapQuery.isLoading ? [] : (bootstrapQuery.data?.branches ?? DEFAULT_BRANCHES);
   const vocabulary = bootstrapQuery.data?.vocabulary ?? DEFAULT_PROFILE.vocabulary;
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [loading, setLoading] = useState(false);

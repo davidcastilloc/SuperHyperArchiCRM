@@ -90,5 +90,12 @@ describe('@shac/web-spa MarketProfile, 5 Workstations & Route Density', () => {
         }),
       ).toEqual({ label: expectedLabel, href: expectedHref });
     }
+    const enNav = buildNavItems(
+      { editionPreset: 'omni-enterprise', activeModules: [...EDITION_PRESETS['omni-enterprise'].activeModules], vocabulary: EDITION_PRESETS['omni-enterprise'].vocabulary },
+      'en',
+    );
+    expect(enNav.find((i) => i.href === '/catalog')?.label).toBe('Products & Rates');
+    expect(enNav.find((i) => i.href === '/app-store')?.group).toBe('PLATFORM');
+    expect(getPresetPrimaryAction({ editionPreset: 'retail-pos', activeModules: ['pos'], vocabulary: EDITION_PRESETS['retail-pos'].vocabulary }, 'en')).toEqual({ label: 'Open POS (F2)', href: '/pos' });
   });
 });

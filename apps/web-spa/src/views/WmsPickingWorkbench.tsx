@@ -52,9 +52,9 @@ function UnitStepper({
   return (
     <div className="flex items-center gap-1.5 text-xs">
       <span className="text-muted-foreground">{label}:</span>
-      <button type="button" onClick={() => onChange(Math.max(min, value - 1))} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-border hover:bg-muted"><Minus className="size-3.5" /></button>
-      <input type="number" min={min} value={value} onChange={(e) => onChange(Math.max(min, parseNonNegInt(e.target.value, min)))} className={`${INPUT_CLS} min-h-10 w-16 text-center font-mono tabular-nums`} />
-      <button type="button" onClick={() => onChange(value + 1)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-border hover:bg-muted"><Plus className="size-3.5" /></button>
+      <button type="button" aria-label={`${label} -`} onClick={() => onChange(Math.max(min, value - 1))} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-border hover:bg-muted"><Minus className="size-3.5" /></button>
+      <input type="number" aria-label={label} min={min} value={value} onChange={(e) => onChange(Math.max(min, parseNonNegInt(e.target.value, min)))} className={`${INPUT_CLS} min-h-10 w-16 text-center font-mono tabular-nums`} />
+      <button type="button" aria-label={`${label} +`} onClick={() => onChange(value + 1)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-border hover:bg-muted"><Plus className="size-3.5" /></button>
     </div>
   );
 }
@@ -146,8 +146,8 @@ export function WmsPickingWorkbench({
     onLinesChange(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const pickingCols: DataTableColumn<PickingHistoryRow>[] = [
-    { id: 'num', header: 'Picking', cell: (p) => <span className="font-mono text-xs font-semibold">{p.pickingNumber}</span> },
-    { id: 'route', header: `${s.picking.source} / ${s.picking.dest}`, cell: (p) => <span className="inline-flex items-center gap-1 font-mono text-[11px]">{p.sourceLocationName ?? p.sourceLocationId} <ArrowRight className="size-3" /> {p.destLocationName ?? p.destLocationId}</span> },
+    { id: 'num', header: 'Picking', cell: (p) => <span className="block max-w-28 break-all font-mono text-[11px] font-semibold">{p.pickingNumber}</span> },
+    { id: 'route', header: `${s.picking.source} / ${s.picking.dest}`, cell: (p) => <span className="inline-flex flex-wrap items-center gap-1 font-mono text-[11px]">{p.sourceLocationName ?? p.sourceLocationId} <ArrowRight className="size-3 shrink-0" /> {p.destLocationName ?? p.destLocationId}</span> },
     { id: 'st', header: s.locations.status, cell: (p) => <StatusBadge label={p.status} tone={p.status === 'done' ? 'success' : 'warning'} appearance="dot" /> },
   ];
 
@@ -156,8 +156,8 @@ export function WmsPickingWorkbench({
     : `Entrega parcial: se generará Backorder automático por ${summary.pendingBackorderUnits} u pendientes.`;
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.2fr_1fr]" data-slot="wms-picking-workbench">
-      <div className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
+    <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]" data-slot="wms-picking-workbench">
+      <div className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-foreground">{s.picking.title}</h2>
           <SegmentedTabs activeId={operationKind} onSelect={(id) => setOperationKind(id as PickingOperationKind)} tabs={[
@@ -242,7 +242,7 @@ export function WmsPickingWorkbench({
         </button>
       </div>
 
-      <DataTable columns={pickingCols} data={[...pickings]} getRowId={(p) => p.id} loading={pickingsLoading} emptyTitle={s.picking.emptyTitle} />
+      <div className="min-w-0"><DataTable columns={pickingCols} data={[...pickings]} getRowId={(p) => p.id} loading={pickingsLoading} emptyTitle={s.picking.emptyTitle} /></div>
     </div>
   );
 }

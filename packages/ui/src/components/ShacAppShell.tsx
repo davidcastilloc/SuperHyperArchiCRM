@@ -226,11 +226,11 @@ export function ShacAppShell({
             <button type="button" aria-label="Alternar barra lateral" onClick={() => setDesktopRailCollapsed((prev) => !prev)} className="hidden lg:inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground">
               {desktopRailCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
             </button>
-            <button type="button" aria-label="Inicio" onClick={() => onNavigate?.('/')} className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+            <button type="button" aria-label="Inicio" onClick={() => onNavigate?.('/')} className="hidden sm:inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
               <Home className="size-4" />
             </button>
             {activeNavItem && activeNavItem.href !== '/' ? (
-              <><ChevronRight className="size-3.5 shrink-0 text-muted-foreground/70" /><span className="truncate text-xs font-medium text-foreground">{activeNavItem.label}</span></>
+              <><ChevronRight className="hidden sm:inline size-3.5 shrink-0 text-muted-foreground/70" /><span className="hidden sm:inline truncate text-xs font-medium text-foreground">{activeNavItem.label}</span></>
             ) : null}
           </div>
 
@@ -241,8 +241,8 @@ export function ShacAppShell({
             </button>
 
             <div className="relative">
-              <button type="button" onClick={() => (branches && onSwitchBranch ? setBranchMenuOpen((v) => !v) : onNavigate?.('/auth'))} title={`Cambiar ${profile.vocabulary.branchSingular.toLowerCase()}`} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted">
-                <Building2 className="size-3.5 shrink-0 text-muted-foreground" /><span className="max-w-28 truncate">{branchName}</span><ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+              <button type="button" onClick={() => (branches && onSwitchBranch ? setBranchMenuOpen((v) => !v) : onNavigate?.('/auth'))} title={`Cambiar ${profile.vocabulary.branchSingular.toLowerCase()}`} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 sm:px-2.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted">
+                <Building2 className="size-3.5 shrink-0 text-muted-foreground" /><span className="max-w-20 truncate sm:max-w-28">{branchName}</span><ChevronDown className="size-3 shrink-0 text-muted-foreground" />
               </button>
               {branchMenuOpen && branches && onSwitchBranch ? (
                 <div className="absolute right-0 top-10 z-50 w-56 rounded-lg border border-border bg-popover p-1 shadow-md">

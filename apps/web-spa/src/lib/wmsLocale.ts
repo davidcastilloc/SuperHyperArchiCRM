@@ -100,7 +100,7 @@ const ES_WMS: WmsStrings = {
     processBtn: 'Procesar Picking Doble Partida', processingBtn: 'Procesando...', emptyTitle: 'Sin pickings registrados',
   },
   fleet: {
-    scannerTab: 'Escáner FEFO', epodTab: 'Entrega Flota e-POD',
+    scannerTab: 'Escáner FEFO', epodTab: 'Flota e-POD',
     vehicleCode: 'Código Unidad', plate: 'Placa', driver: 'Chofer', maxWeightKg: 'Cap. Máx (kg)', maxPallets: 'Paletas Máx.',
     registerVehicleBtn: 'Registrar Vehículo', vehicle: 'Vehículo', order: 'Orden de Despacho', recipient: 'Receptor e-POD',
     weightLoad: 'Carga Peso', palletsLoad: 'Paletas', coldChainBadge: 'Frío 4°C', ambientBadge: 'Ambiente',
@@ -159,7 +159,7 @@ const EN_WMS: WmsStrings = {
     processBtn: 'Process Double-Entry Picking', processingBtn: 'Processing...', emptyTitle: 'No pickings recorded',
   },
   fleet: {
-    scannerTab: 'FEFO Scanner', epodTab: 'Fleet e-POD Delivery',
+    scannerTab: 'FEFO Scanner', epodTab: 'Fleet e-POD',
     vehicleCode: 'Unit Code', plate: 'Plate', driver: 'Driver', maxWeightKg: 'Max Load (kg)', maxPallets: 'Max Pallets',
     registerVehicleBtn: 'Register Vehicle', vehicle: 'Vehicle', order: 'Dispatch Order', recipient: 'e-POD Recipient',
     weightLoad: 'Weight Load', palletsLoad: 'Pallets', coldChainBadge: 'Cold 4°C', ambientBadge: 'Ambient',

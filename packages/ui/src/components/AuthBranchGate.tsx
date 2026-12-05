@@ -111,7 +111,7 @@ export function AuthBranchGate({
             className={cn(
               'w-full rounded-md border border-input bg-background px-3 text-sm',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              density === 'touch' ? 'min-h-12' : 'h-9',
+              density === 'touch' ? 'h-12' : 'h-9',
             )}
           >
             {branches.length === 0 ? (

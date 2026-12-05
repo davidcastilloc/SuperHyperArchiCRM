@@ -222,7 +222,7 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
     );
     expect(esHtml).toContain('href="/wms"');
     expect(esHtml).toContain('Escáner FEFO');
-    expect(esHtml).toContain('Entrega Flota e-POD');
+    expect(esHtml).toContain('Flota e-POD');
     expect(esHtml).toContain('sm:hidden');
     expect(esHtml).toContain('min-w-0');
 
@@ -231,7 +231,7 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
       createElement(LabelsAndFleetView, { vocabulary: usProfile.vocabulary, rpc: mockRpc }),
     );
     expect(enHtml).toContain('FEFO Scanner');
-    expect(enHtml).toContain('Fleet e-POD Delivery');
+    expect(enHtml).toContain('Fleet e-POD');
   });
 
   it('maps snake_case fleet-and-qc rows in LabelsAndFleetView and disables e-POD CTA when vehicles list is empty', () => {
