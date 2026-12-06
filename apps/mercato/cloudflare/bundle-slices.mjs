@@ -169,84 +169,88 @@ function preserveAwilixDiMetadata(keepChunkSet) {
       (_m, clsHeader, params) =>
         `class ${clsHeader} { static __awilixSrc = ${JSON.stringify(`class { constructor(${params.trim()}) {} }`)}; constructor(${params}) {`,
     )
-    patched = patched.replace(
-      /function normalizeRuntimeSqlForD1\(sql\)\s*\{\s*return sql\.replace\([\s\S]*?\}\r?\n/,
-      `const D1_SAFE_BOUND_PARAM_BUDGET = 80;\n${hydrateD1ReaderRows.toString()}\n${inlineExcessD1Parameters.toString()}\n${normalizeRuntimeSqlForD1.toString()}\n`,
-    )
-    patched = patched.replace(
-      /pg_try_advisory_xact_lock\\s\*\\\(\\s\*hashtextextended/g,
-      'pg_(?:try_)?advisory_xact_lock\\s*\\(\\s*hashtextextended',
-    )
-    patched = patched.replace(
-      /const sql = normalizeRuntimeSqlForD1\(rawSql\);\s*const params = compiledQuery\.parameters\.map\(normalizeD1BindParam\);/g,
-      'const { sql, params } = inlineExcessD1Parameters(normalizeRuntimeSqlForD1(rawSql), compiledQuery.parameters.map(normalizeD1BindParam));',
-    )
-    patched = patched.replace(
-      /if \(isReaderSql\(sql\)\)\s*\{\s*const (res\d*) = await stmt\.all\(\);\s*return \{\s*rows: \1\.results \?\? \[\]\s*\};\s*\}/g,
-      'if (isReaderSql(sql)) { const $1 = await stmt.all(); return { rows: hydrateD1ReaderRows(rawSql, $1.results ?? []) }; }',
-    )
-    patched = patched.replace(
-      /function createCloudflareWorkersAiAdapter\(\)\s*\{[\s\S]*?\r?\n\}\s*\/\/# sourceMappingURL=cloudflare-ai-gateway\.js\.map/,
-      () =>
-        [
-          'const WORKERS_AI_BINDING_API_KEY = "workers-ai-binding";',
-        'const WORKERS_AI_INTERNAL_BASE_URL = "https://workers-ai.internal/v1";',
-        createWorkersAiBindingFetch.toString(),
-        'function createCloudflareWorkersAiAdapter() {',
-        '  function getNativeAiBinding() {',
-        '    const ai = (0,_open_mercato_cloudflare_runtime__WEBPACK_IMPORTED_MODULE_1__.To)()?.env?.AI;',
-        '    return ai && typeof ai.run === "function" ? ai : null;',
-        '  }',
-        '  function resolveApiKey(env) {',
-        '    const explicitToken = readFirstNonEmpty(env ?? process.env, WORKERS_AI_ENV_KEYS);',
-        '    if (explicitToken !== null) return explicitToken;',
-        '    return getNativeAiBinding() !== null ? WORKERS_AI_BINDING_API_KEY : null;',
-        '  }',
-        '  return {',
-        '    id: "cloudflare-workers-ai",',
-        '    name: "Cloudflare Workers AI",',
-        '    envKeys: WORKERS_AI_ENV_KEYS,',
-        '    defaultModel: CLOUDFLARE_WORKERS_AI_MODELS[0].id,',
-        '    defaultModels: CLOUDFLARE_WORKERS_AI_MODELS,',
-        '    supportsInputModeration: false,',
-        '    usesVendorPrefixedModelIds: false,',
-        '    isConfigured(env) {',
-        '      if (getNativeAiBinding() !== null) return true;',
-        '      return readFirstNonEmpty(env ?? process.env, WORKERS_AI_ENV_KEYS) !== null && buildCloudflareWorkersAiBaseUrl(env) !== void 0;',
-        '    },',
-        '    resolveApiKey,',
-        '    getConfiguredEnvKey(env) {',
-        '      const lookup = env ?? process.env;',
-        '      for (const key of WORKERS_AI_ENV_KEYS) {',
-        '        const value = lookup[key];',
-        '        if (typeof value === "string" && value.trim().length > 0) return key;',
-        '      }',
-        '      return WORKERS_AI_ENV_KEYS[0];',
-        '    },',
-        '    createModel(options) {',
-        '      const useNativeBinding = options.apiKey === WORKERS_AI_BINDING_API_KEY || (!options.apiKey && getNativeAiBinding() !== null);',
-        '      if (useNativeBinding) {',
-        '        const client = (0,_ai_sdk_openai__WEBPACK_IMPORTED_MODULE_0__.createOpenAI)({',
-        '          apiKey: WORKERS_AI_BINDING_API_KEY,',
-        '          baseURL: options.baseURL ?? WORKERS_AI_INTERNAL_BASE_URL,',
-        '          fetch: createWorkersAiBindingFetch(getNativeAiBinding, options.modelId),',
-        '        });',
-        '        return client.chat(options.modelId);',
-        '      }',
-        '      const baseURL = options.baseURL ?? buildCloudflareWorkersAiBaseUrl();',
-        '      const headers = buildCloudflareAiGatewayHeaders({ endUserIdentifier: options.endUserIdentifier });',
-        '      const client = (0,_ai_sdk_openai__WEBPACK_IMPORTED_MODULE_0__.createOpenAI)({',
-        '        apiKey: options.apiKey,',
-        '        ...(baseURL ? { baseURL } : {}),',
-        '        ...(Object.keys(headers).length > 0 ? { headers } : {}),',
-        '      });',
-        '      return client.chat(options.modelId);',
-        '    },',
-        '  };',
-        '}',
-        '//# sourceMappingURL=cloudflare-ai-gateway.js.map',
-      ].join('\n'),
-    )
+    if (!patched.includes('D1_SAFE_BOUND_PARAM_BUDGET')) {
+      patched = patched.replace(
+        /function normalizeRuntimeSqlForD1\(sql\)\s*\{\s*return sql\.replace\([\s\S]*?\}\r?\n/,
+        `const D1_SAFE_BOUND_PARAM_BUDGET = 80;\n${hydrateD1ReaderRows.toString()}\n${inlineExcessD1Parameters.toString()}\n${normalizeRuntimeSqlForD1.toString()}\n`,
+      )
+      patched = patched.replace(
+        /pg_try_advisory_xact_lock\\s\*\\\(\\s\*hashtextextended/g,
+        'pg_(?:try_)?advisory_xact_lock\\s*\\(\\s*hashtextextended',
+      )
+      patched = patched.replace(
+        /const sql = normalizeRuntimeSqlForD1\(rawSql\);\s*const params = compiledQuery\.parameters\.map\(normalizeD1BindParam\);/g,
+        'const { sql, params } = inlineExcessD1Parameters(normalizeRuntimeSqlForD1(rawSql), compiledQuery.parameters.map(normalizeD1BindParam));',
+      )
+      patched = patched.replace(
+        /if \(isReaderSql\(sql\)\)\s*\{\s*const (res\d*) = await stmt\.all\(\);\s*return \{\s*rows: \1\.results \?\? \[\]\s*\};\s*\}/g,
+        'if (isReaderSql(sql)) { const $1 = await stmt.all(); return { rows: hydrateD1ReaderRows(rawSql, $1.results ?? []) }; }',
+      )
+    }
+    if (!patched.includes('WORKERS_AI_BINDING_API_KEY')) {
+      patched = patched.replace(
+        /function createCloudflareWorkersAiAdapter\(\)\s*\{[\s\S]*?\r?\n\}\s*\/\/# sourceMappingURL=cloudflare-ai-gateway\.js\.map/,
+        () =>
+          [
+            'const WORKERS_AI_BINDING_API_KEY = "workers-ai-binding";',
+            'const WORKERS_AI_INTERNAL_BASE_URL = "https://workers-ai.internal/v1";',
+            createWorkersAiBindingFetch.toString(),
+            'function createCloudflareWorkersAiAdapter() {',
+            '  function getNativeAiBinding() {',
+            '    const ai = (0,_open_mercato_cloudflare_runtime__WEBPACK_IMPORTED_MODULE_1__.To)()?.env?.AI;',
+            '    return ai && typeof ai.run === "function" ? ai : null;',
+            '  }',
+            '  function resolveApiKey(env) {',
+            '    const explicitToken = readFirstNonEmpty(env ?? process.env, WORKERS_AI_ENV_KEYS);',
+            '    if (explicitToken !== null) return explicitToken;',
+            '    return getNativeAiBinding() !== null ? WORKERS_AI_BINDING_API_KEY : null;',
+            '  }',
+            '  return {',
+            '    id: "cloudflare-workers-ai",',
+            '    name: "Cloudflare Workers AI",',
+            '    envKeys: WORKERS_AI_ENV_KEYS,',
+            '    defaultModel: CLOUDFLARE_WORKERS_AI_MODELS[0].id,',
+            '    defaultModels: CLOUDFLARE_WORKERS_AI_MODELS,',
+            '    supportsInputModeration: false,',
+            '    usesVendorPrefixedModelIds: false,',
+            '    isConfigured(env) {',
+            '      if (getNativeAiBinding() !== null) return true;',
+            '      return readFirstNonEmpty(env ?? process.env, WORKERS_AI_ENV_KEYS) !== null && buildCloudflareWorkersAiBaseUrl(env) !== void 0;',
+            '    },',
+            '    resolveApiKey,',
+            '    getConfiguredEnvKey(env) {',
+            '      const lookup = env ?? process.env;',
+            '      for (const key of WORKERS_AI_ENV_KEYS) {',
+            '        const value = lookup[key];',
+            '        if (typeof value === "string" && value.trim().length > 0) return key;',
+            '      }',
+            '      return WORKERS_AI_ENV_KEYS[0];',
+            '    },',
+            '    createModel(options) {',
+            '      const useNativeBinding = options.apiKey === WORKERS_AI_BINDING_API_KEY || (!options.apiKey && getNativeAiBinding() !== null);',
+            '      if (useNativeBinding) {',
+            '        const client = (0,_ai_sdk_openai__WEBPACK_IMPORTED_MODULE_0__.createOpenAI)({',
+            '          apiKey: WORKERS_AI_BINDING_API_KEY,',
+            '          baseURL: options.baseURL ?? WORKERS_AI_INTERNAL_BASE_URL,',
+            '          fetch: createWorkersAiBindingFetch(getNativeAiBinding, options.modelId),',
+            '        });',
+            '        return client.chat(options.modelId);',
+            '      }',
+            '      const baseURL = options.baseURL ?? buildCloudflareWorkersAiBaseUrl();',
+            '      const headers = buildCloudflareAiGatewayHeaders({ endUserIdentifier: options.endUserIdentifier });',
+            '      const client = (0,_ai_sdk_openai__WEBPACK_IMPORTED_MODULE_0__.createOpenAI)({',
+            '        apiKey: options.apiKey,',
+            '        ...(baseURL ? { baseURL } : {}),',
+            '        ...(Object.keys(headers).length > 0 ? { headers } : {}),',
+            '      });',
+            '      return client.chat(options.modelId);',
+            '    },',
+            '  };',
+            '}',
+            '//# sourceMappingURL=cloudflare-ai-gateway.js.map',
+          ].join('\n'),
+      )
+    }
     if (patched !== src) fs.writeFileSync(f, patched, 'utf8')
   }
 }
@@ -300,18 +304,13 @@ const catchAllRel = 'app/api/[...slug]/route.js'
 const origCatchAllCode = fs.readFileSync(path.join(fnServerDir, catchAllRel), 'utf8')
 const coreCatchAllCode = filterApiCatchAllShards(
   origCatchAllCode,
-  (k) => k < 'bu' && k !== 'ai_assistant' && k !== 'attachments' && k !== 'audit_logs',
+  (k) => k < 'customers',
 )
 const opsCatchAllCode = filterApiCatchAllShards(
   origCatchAllCode,
-  (k) =>
-    k === 'ai_assistant' ||
-    k === 'attachments' ||
-    k === 'audit_logs' ||
-    k === 'search' ||
-    (k >= 'bu' && k < 'p'),
+  (k) => k >= 'customers' && k < 'onboarding',
 )
-const extCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k >= 'p')
+const extCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k >= 'onboarding')
 
 const ssrChunks = walkReachableChunks(fnServerDir, ssrRouteFiles)
 const apiCoreChunks = walkReachableChunks(
@@ -373,6 +372,7 @@ const commonSdkShims = [
 ]
 
 const apiOnlyShims = [
+  ['node_modules/next/dist/compiled/next-server/app-page.runtime.prod.js', 'module.exports = {};'],
   ['node_modules/next/dist/compiled/next-server/app-page-experimental.runtime.prod.js', 'module.exports = {};'],
   ['node_modules/next/dist/compiled/next-server/app-page-turbo.runtime.prod.js', 'module.exports = {};'],
   ['node_modules/next/dist/compiled/next-server/app-page-turbo-experimental.runtime.prod.js', 'module.exports = {};'],
@@ -505,9 +505,9 @@ try {
 for (const [name, entry] of [
   ['mercato-web (Gateway)', path.join(__dirname, 'entry.ts')],
   ['mercato-ssr (Pages)', path.join(__dirname, 'ssr-entry.ts')],
-  ['mercato-api (a..c)', path.join(__dirname, 'api-entry.ts')],
-  ['mercato-api-ops (d..m)', path.join(__dirname, 'api-ops-entry.ts')],
-  ['mercato-api-ext (n..z)', path.join(__dirname, 'api-ext-entry.ts')],
+  ['mercato-api (a..cu)', path.join(__dirname, 'api-entry.ts')],
+  ['mercato-api-ops (customers..n)', path.join(__dirname, 'api-ops-entry.ts')],
+  ['mercato-api-ext (o..z)', path.join(__dirname, 'api-ext-entry.ts')],
 ]) {
   const probe = esbuild.buildSync({
     entryPoints: [entry],

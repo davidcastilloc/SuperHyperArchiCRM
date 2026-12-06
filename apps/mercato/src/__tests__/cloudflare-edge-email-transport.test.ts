@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import React from 'react'
 import { clearRegisteredEmailTransportForTests } from '@open-mercato/shared/lib/email/transport'
 import {
@@ -103,5 +105,54 @@ describe('Cloudflare Edge outbound transactional email transport', () => {
     expect(errTimeout).toBeInstanceOf(EdgeEmailDeliveryError)
     expect((errTimeout as EdgeEmailDeliveryError).retryable).toBe(true)
     expect((errTimeout as Error).message).not.toContain(cred)
+  })
+
+  it('renders nested React components, styles, fragments, void tags, and escaped text without react-dom/server', async () => {
+    const src = fs.readFileSync(
+      path.resolve(__dirname, '../../cloudflare/edge-email-transport.ts'),
+      'utf8',
+    )
+    expect(src).not.toContain('react-dom/server')
+
+    const Banner = ({ title }: { title: string }) =>
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+          'div',
+          { className: 'cta', style: { fontSize: 16, fontWeight: 600, color: '#111' } },
+          title,
+          React.createElement('br'),
+          React.createElement('span', { 'data-note': '"quoted"' }, '<script>alert(1)</script>'),
+        ),
+      )
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    const transport = createCloudflareEdgeEmailTransport(
+      () => ({ RESEND_API_KEY: 'stub-key' }),
+      {
+        fetchImpl: async (_u, init) => {
+          capturedBodies.push(JSON.parse(String(init?.body)))
+          return Response.json({ id: 'm2' })
+        },
+      },
+    )
+
+    await transport.send({
+      to: 'u@example.com',
+      from: 'noreply@crm.pc911itglobal.com',
+      subject: 'Invite',
+      react: React.createElement(Banner, { title: 'Welcome & Hello' }),
+    })
+
+    const html = String(capturedBodies[0]?.html ?? '')
+    expect(html).toContain('class="cta"')
+    expect(html).toContain('font-size:16px')
+    expect(html).toContain('font-weight:600')
+    expect(html).toContain('color:#111')
+    expect(html).toContain('<br/>')
+    expect(html).toContain('Welcome &amp; Hello')
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(html).not.toContain('<script>')
   })
 })

@@ -64,5 +64,15 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     expect(rawYaml).toContain('node apps/mercato/cloudflare/bundle-slices.mjs')
     expect((rawYaml.match(/node apps\/mercato\/cloudflare\/bundle-slices\.mjs/g) ?? []).length).toBeGreaterThanOrEqual(2)
     expect(rawYaml).toContain('checkedFiles === 0')
+
+    const bundleSlicesSrc = fs.readFileSync(
+      path.resolve(__dirname, '../../cloudflare/bundle-slices.mjs'),
+      'utf8',
+    )
+    expect(bundleSlicesSrc).toContain("!patched.includes('D1_SAFE_BOUND_PARAM_BUDGET')")
+    expect(bundleSlicesSrc).toContain("!patched.includes('WORKERS_AI_BINDING_API_KEY')")
+    expect(bundleSlicesSrc).toContain('node_modules/next/dist/compiled/next-server/app-page.runtime.prod.js')
+    expect(bundleSlicesSrc).toContain("k < 'customers'")
+    expect(bundleSlicesSrc).toContain("k >= 'onboarding'")
   })
 })

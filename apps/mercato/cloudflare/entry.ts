@@ -537,19 +537,11 @@ export default {
               if (
                 apiSeg === 'healthz' ||
                 apiSeg === 'dev-runtime' ||
-                (apiSeg < 'bu' &&
-                  apiSeg !== 'ai_assistant' &&
-                  apiSeg !== 'attachments' &&
-                  apiSeg !== 'audit_logs')
+                apiSeg < 'customers'
               ) {
                 return { slice: 'mercato-api', res: await env.MERCATO_API.fetch(reqToSend) }
               }
-              if (
-                apiSeg === 'ai_assistant' ||
-                apiSeg === 'attachments' ||
-                apiSeg === 'audit_logs' ||
-                apiSeg < 'p'
-              ) {
+              if (apiSeg < 'onboarding') {
                 return { slice: 'mercato-api-ops', res: await env.MERCATO_API_OPS.fetch(reqToSend) }
               }
               return { slice: 'mercato-api-ext', res: await env.MERCATO_API_EXT.fetch(reqToSend) }

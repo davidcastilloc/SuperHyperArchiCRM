@@ -1,3 +1,4 @@
+import React from 'react'
 import {
   getCloudflareContextOrNull,
   resolveSecretValue,
@@ -98,16 +99,193 @@ function stripHtmlToPlainText(html: string): string {
     .trim()
 }
 
+const HTML_VOID_ELEMENTS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+])
+
+const UNITLESS_CSS_PROPERTIES = new Set([
+  'animationIterationCount',
+  'columnCount',
+  'columns',
+  'flex',
+  'flexGrow',
+  'flexShrink',
+  'fontWeight',
+  'gridArea',
+  'gridColumn',
+  'gridColumnEnd',
+  'gridColumnSpan',
+  'gridColumnStart',
+  'gridRow',
+  'gridRowEnd',
+  'gridRowSpan',
+  'gridRowStart',
+  'lineHeight',
+  'msoLineHeightRule',
+  'opacity',
+  'order',
+  'orphans',
+  'tabSize',
+  'widows',
+  'zIndex',
+  'zoom',
+])
+
+const HTML_ATTR_ALIASES: Record<string, string> = {
+  className: 'class',
+  htmlFor: 'for',
+  httpEquiv: 'http-equiv',
+  charSet: 'charset',
+  tabIndex: 'tabindex',
+  readOnly: 'readonly',
+  colSpan: 'colspan',
+  rowSpan: 'rowspan',
+  cellPadding: 'cellpadding',
+  cellSpacing: 'cellspacing',
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function serializeStyleObject(style: Record<string, unknown>): string {
+  const parts: string[] = []
+  for (const [key, val] of Object.entries(style)) {
+    if (val === null || val === undefined || typeof val === 'boolean') continue
+    const cssKey = key.startsWith('--')
+      ? key
+      : key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)
+    const cssVal =
+      typeof val === 'number' && Number.isFinite(val) && val !== 0 && !UNITLESS_CSS_PROPERTIES.has(key)
+        ? `${val}px`
+        : String(val)
+    parts.push(`${cssKey}:${cssVal}`)
+  }
+  return parts.join(';')
+}
+
+function serializeElementAttributes(props: Record<string, unknown>): string {
+  const attrs: string[] = []
+  for (const [rawKey, val] of Object.entries(props)) {
+    if (
+      rawKey === 'children' ||
+      rawKey === 'key' ||
+      rawKey === 'ref' ||
+      rawKey === 'dangerouslySetInnerHTML' ||
+      /^on[A-Z]/.test(rawKey)
+    ) {
+      continue
+    }
+    if (val === null || val === undefined || val === false) continue
+    const attrName = HTML_ATTR_ALIASES[rawKey] ?? rawKey
+    if (!/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(attrName)) continue
+    if (rawKey === 'style' && typeof val === 'object') {
+      const css = serializeStyleObject(val as Record<string, unknown>)
+      if (css.length > 0) {
+        attrs.push(`style="${escapeHtml(css)}"`)
+      }
+      continue
+    }
+    if (val === true) {
+      attrs.push(attrName)
+      continue
+    }
+    attrs.push(`${attrName}="${escapeHtml(String(val))}"`)
+  }
+  return attrs.length > 0 ? ` ${attrs.join(' ')}` : ''
+}
+
+export async function renderReactEmailElementToHtml(node: unknown): Promise<string> {
+  if (node === null || node === undefined || typeof node === 'boolean') {
+    return ''
+  }
+  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'bigint') {
+    return escapeHtml(String(node))
+  }
+  if (Array.isArray(node)) {
+    const rendered = await Promise.all(node.map((child) => renderReactEmailElementToHtml(child)))
+    return rendered.join('')
+  }
+  if (typeof node === 'object' && Symbol.iterator in (node as object)) {
+    const rendered = await Promise.all(
+      Array.from(node as Iterable<unknown>, (child) => renderReactEmailElementToHtml(child)),
+    )
+    return rendered.join('')
+  }
+  if (!React.isValidElement(node)) {
+    return ''
+  }
+
+  const element = node as React.ReactElement<Record<string, unknown>>
+  const props = element.props ?? {}
+  const elType = element.type
+
+  if (elType === React.Fragment) {
+    return renderReactEmailElementToHtml(props.children)
+  }
+  if (typeof elType === 'function') {
+    const fnType = elType as ((p: Record<string, unknown>) => unknown) & {
+      prototype?: { isReactComponent?: unknown }
+      new (p: Record<string, unknown>): { render(): unknown }
+    }
+    if (fnType.prototype && fnType.prototype.isReactComponent) {
+      return renderReactEmailElementToHtml(new fnType(props).render())
+    }
+    return renderReactEmailElementToHtml(await fnType(props))
+  }
+  if (typeof elType === 'object' && elType !== null) {
+    const typedObj = elType as { render?: (p: Record<string, unknown>, ref: null) => unknown; type?: React.ElementType }
+    if (typeof typedObj.render === 'function') {
+      return renderReactEmailElementToHtml(await typedObj.render(props, null))
+    }
+    if (typedObj.type) {
+      return renderReactEmailElementToHtml(React.createElement(typedObj.type, props))
+    }
+    return renderReactEmailElementToHtml(props.children)
+  }
+  if (typeof elType !== 'string' || !/^[a-zA-Z][a-zA-Z0-9-]*$/.test(elType)) {
+    return renderReactEmailElementToHtml(props.children)
+  }
+
+  const tag = elType.toLowerCase()
+  const attrs = serializeElementAttributes(props)
+  if (HTML_VOID_ELEMENTS.has(tag)) {
+    return `<${tag}${attrs}/>`
+  }
+
+  const dangerous = props.dangerouslySetInnerHTML as { __html?: unknown } | undefined
+  const innerHtml =
+    dangerous && typeof dangerous.__html === 'string'
+      ? dangerous.__html
+      : await renderReactEmailElementToHtml(props.children)
+  const htmlOutput = `<${tag}${attrs}>${innerHtml}</${tag}>`
+  return tag === 'html' ? `<!DOCTYPE html>${htmlOutput}` : htmlOutput
+}
+
 async function resolveRenderedBodies(
   payload: ResolvedEmailPayload,
 ): Promise<{ readonly html?: string; readonly text?: string }> {
   let html = payload.html
   if (!html && payload.react) {
-    const reactDomServerEdge = await import('react-dom/server.edge')
-    const stream = await reactDomServerEdge.renderToReadableStream(payload.react)
-    const allReady = (stream as unknown as { allReady?: Promise<void> }).allReady
-    if (allReady) await allReady
-    html = await new Response(stream).text()
+    html = await renderReactEmailElementToHtml(payload.react)
   }
   const text = payload.text ?? (html ? stripHtmlToPlainText(html) : undefined)
   return { html, text }
