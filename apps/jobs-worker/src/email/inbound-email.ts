@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { OpenMercatoCloudflareEnv } from '@open-mercato/cloudflare-runtime'
+import { EdgeDirectoryRepository, type OpenMercatoCloudflareEnv } from '@open-mercato/cloudflare-runtime'
 import { QUEUE_DRIVER_CONTRACT_VERSION } from '@open-mercato/queue/driver'
 import type { CloudflareQueueWireMessage } from '@open-mercato/queue-provider-cloudflare'
 
@@ -120,6 +120,24 @@ export async function ingestInboundEmailToCrm(
   const subject = headers['subject'] || '(no subject)'
   const tenantSlug = inferTenantSlugFromRecipient(message.to)
   let rawStorageKey: string | null = null
+
+  if (env.CRM_EDGE_DIRECTORY) {
+    const claim = await new EdgeDirectoryRepository(env.CRM_EDGE_DIRECTORY).claimWebhookDelivery({
+      provider: 'email',
+      deliveryId: messageId,
+    })
+    if (!claim.accepted) {
+      return {
+        messageId,
+        subject,
+        from: message.from,
+        to: message.to,
+        tenantSlug,
+        bodyPreview: bodyText.slice(0, 500),
+        rawStorageKey: null,
+      }
+    }
+  }
 
   if (env.ATTACHMENTS_BUCKET) {
     rawStorageKey = `inbound_emails/org_shared/tenant_${tenantSlug}/${Date.now()}_${randomUUID().slice(0, 8)}.eml`

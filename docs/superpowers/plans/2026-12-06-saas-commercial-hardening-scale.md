@@ -852,7 +852,7 @@ git commit -m "feat(cloudflare): add database-per-tenant D1 router and ALS conne
   export function handleInboundConnectorWebhook(request: Request, env: OpenMercatoCloudflareEnv, options?: { readonly nowMs?: number }): Promise<Response>
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `apps/jobs-worker/src/__tests__/inbound-connector-router.test.ts`:
 
@@ -914,23 +914,23 @@ describe('Unified InboundConnectorRouter (Stripe, Shopify, MS365, Email Routing)
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd apps/jobs-worker test src/__tests__/inbound-connector-router.test.ts`
 Expected: FAIL with `received 404` on `/webhooks/stripe`.
 
-- [ ] **Step 3: Implement `inbound-connector-router.ts` and wire into `jobs-worker`**
+- [x] **Step 3: Implement `inbound-connector-router.ts` and wire into `jobs-worker`**
 
 1. Add `STRIPE_WEBHOOK_SECRET`, `SHOPIFY_WEBHOOK_SECRET`, and `MS365_WEBHOOK_CLIENT_SECRET` to `OpenMercatoCloudflareEnv` (`packages/cloudflare-runtime/src/bindings.ts:294-313`).
 2. Create `apps/jobs-worker/src/webhooks/inbound-connector-router.ts`: validate MS365 `?validationToken=` against `/^[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{1,512}$/`; verify Stripe (`t,v1`, `<= 300s` tolerance), Shopify (`X-Shopify-Hmac-Sha256`), and MS365 (`clientState`) via constant-time Web Crypto `crypto.subtle.verify('HMAC', ...)`; claim idempotency in `CRM_EDGE_DIRECTORY` via `EdgeDirectoryRepository.claimWebhookDelivery` (`200 { ok: true, deduplicated: true }` on duplicates) and enqueue `webhooks:inbound:${provider}` to `CRM_QUEUE`.
 3. Deduplicate `messageId` via `claimWebhookDelivery` in `apps/jobs-worker/src/email/inbound-email.ts:119-130`, register `'edge_mutation:side_effects'` (persisting `action_logs` audit entries to tenant D1 via `resolveTenantD1Database`) plus `'webhooks:inbound:stripe'`, `'webhooks:inbound:shopify'`, and `'webhooks:inbound:ms365'` inside `buildActiveQueueHandlers()` (`apps/jobs-worker/src/index.ts:97-111`), and mount `/webhooks/*` in `apps/jobs-worker/src/index.ts:113-130`.
 
-- [ ] **Step 4: Run tests and repo guards to verify they pass**
+- [x] **Step 4: Run tests and repo guards to verify they pass**
 
 Run: `yarn --cwd packages/cloudflare-runtime build && yarn --cwd apps/jobs-worker test && yarn --cwd apps/jobs-worker typecheck && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`0` errors).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"

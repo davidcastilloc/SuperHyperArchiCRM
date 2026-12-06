@@ -4,6 +4,7 @@ import {
   type SqliteStorageLike,
 } from '@open-mercato/cache-provider-cloudflare-kv/tag-coordinator'
 import {
+  resolveTenantD1Database,
   runWithCloudflareContext,
   type CloudflareExecutionContext,
   type CloudflareMessageBatch,
@@ -16,6 +17,7 @@ import {
   type CloudflareQueueWireMessage,
 } from '@open-mercato/queue-provider-cloudflare'
 import { ingestInboundEmailToCrm, type ForwardableEmailMessage } from './email/inbound-email'
+import { handleInboundConnectorWebhook } from './webhooks/inbound-connector-router'
 import {
   runMarketingCampaignWorkflow,
   type CloudflareWorkflowStepRunner,
@@ -94,13 +96,69 @@ export function registerJobsWorkerQueueHandler(
   customQueueHandlers.set(queueName, handler)
 }
 
-function buildActiveQueueHandlers(): Record<string, CloudflareQueueBatchHandler> {
+function buildActiveQueueHandlers(
+  env?: OpenMercatoCloudflareEnv,
+): Record<string, CloudflareQueueBatchHandler> {
   const defaultAckHandler = async (): Promise<QueueDriverDisposition> => 'ack'
+  const edgeSideEffectsHandler: CloudflareQueueBatchHandler = async (encoded) => {
+    if (!env || (!env.CRM_DB && !env.CRM_EDGE_DIRECTORY)) return 'ack'
+    try {
+      const envelope = JSON.parse(encoded) as {
+        id?: string
+        payload?: {
+          mutationKind?: string
+          resourceKind?: string
+          resourceId?: string
+          tenantId?: string | null
+          organizationId?: string | null
+          actorUserId?: string
+          occurredAt?: string
+          changes?: Record<string, unknown>
+        }
+      }
+      const p = envelope?.payload
+      if (!p) return 'ack'
+      const route = await resolveTenantD1Database(p.tenantId ?? null, env)
+      const nowIso = p.occurredAt ?? new Date().toISOString()
+      const logId = envelope.id || crypto.randomUUID()
+      await route.db
+        .prepare(
+          `INSERT OR IGNORE INTO action_logs (
+             id, tenant_id, organization_id, actor_user_id, command_id, action_label,
+             resource_kind, resource_id, execution_state, changes_json, source_key, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'done', ?, 'edge-fast-path', ?, ?)`,
+        )
+        .bind(
+          logId,
+          p.tenantId ?? null,
+          p.organizationId ?? null,
+          p.actorUserId ?? null,
+          p.mutationKind ?? 'edge.mutation',
+          p.mutationKind ?? 'edge.mutation',
+          p.resourceKind ?? null,
+          p.resourceId ?? null,
+          JSON.stringify(p.changes ?? {}),
+          nowIso,
+          nowIso,
+        )
+        .run()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!/no such table:\s*action_logs/i.test(msg)) {
+        return 'retry'
+      }
+    }
+    return 'ack'
+  }
   const handlers: Record<string, CloudflareQueueBatchHandler> = {
     'inbox_ops:inbound_email': defaultAckHandler,
     'marketing_automation:execute_action': defaultAckHandler,
     'scheduler:tick': defaultAckHandler,
     'webhooks:deliver': defaultAckHandler,
+    'webhooks:inbound:stripe': defaultAckHandler,
+    'webhooks:inbound:shopify': defaultAckHandler,
+    'webhooks:inbound:ms365': defaultAckHandler,
+    'edge_mutation:side_effects': edgeSideEffectsHandler,
     'search:index_record': defaultAckHandler,
     'data_sync:batch': defaultAckHandler,
   }
@@ -125,6 +183,9 @@ export const jobsWorker = {
           database: env.CRM_DB ? 'cloudflare-d1' : 'unconfigured',
         })
       }
+      if (url.pathname.startsWith('/webhooks/')) {
+        return handleInboundConnectorWebhook(request, env)
+      }
       return Response.json({ error: 'Not Found' }, { status: 404 })
     })
   },
@@ -136,7 +197,7 @@ export const jobsWorker = {
   ): Promise<void> {
     await runWithCloudflareContext({ env, ctx }, async () => {
       await dispatchCloudflareQueueBatch(batch, {
-        handlers: buildActiveQueueHandlers(),
+        handlers: buildActiveQueueHandlers(env),
         defaultHandler: async () => 'ack',
         d1: env.CRM_DB,
       })
