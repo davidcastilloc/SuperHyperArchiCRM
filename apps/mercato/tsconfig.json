@@ -19,6 +19,8 @@
   ],
   "exclude": [
     "node_modules",
+    "cloudflare/**",
+    ".open-next/**",
     "**/__tests__/**",
     "**/*.test.ts",
     "**/*.test.tsx",

@@ -541,6 +541,67 @@ export async function runWithD1WorkerOrm<TResult>(
   )
 }
 
+const CF_RUNTIME_ALS_SYMBOL = Symbol.for('@open-mercato/cloudflare-runtime.als.v1')
+const OPENNEXT_CF_ALS_SYMBOL = Symbol.for('__cloudflare-context__')
+
+function resolveAmbientCloudflareD1(): D1DatabaseBindingLike | null {
+  const globals = globalThis as Record<
+    symbol,
+    | { env?: Record<string, unknown>; getStore?: () => { env?: Record<string, unknown> } | undefined }
+    | undefined
+  >
+  const runtimeRaw = globals[CF_RUNTIME_ALS_SYMBOL]
+  const runtimeEnv = typeof runtimeRaw?.getStore === 'function' ? runtimeRaw.getStore()?.env : runtimeRaw?.env
+  if (runtimeEnv?.CRM_DB && typeof (runtimeEnv.CRM_DB as D1DatabaseBindingLike).prepare === 'function') {
+    return runtimeEnv.CRM_DB as D1DatabaseBindingLike
+  }
+  const openNextRaw = globals[OPENNEXT_CF_ALS_SYMBOL]
+  const openNextEnv = typeof openNextRaw?.getStore === 'function' ? openNextRaw.getStore()?.env : openNextRaw?.env
+  if (openNextEnv?.CRM_DB && typeof (openNextEnv.CRM_DB as D1DatabaseBindingLike).prepare === 'function') {
+    return openNextEnv.CRM_DB as D1DatabaseBindingLike
+  }
+  return null
+}
+
+const ambientContextD1Proxy: D1DatabaseBindingLike = {
+  prepare(query) {
+    const active = resolveAmbientCloudflareD1()
+    if (!active) throw new Error('[internal] No active Cloudflare CRM_DB binding in request context')
+    return active.prepare(query)
+  },
+  batch(statements) {
+    const active = resolveAmbientCloudflareD1()
+    if (!active) throw new Error('[internal] No active Cloudflare CRM_DB binding in request context')
+    return active.batch(statements)
+  },
+  exec(query) {
+    const active = resolveAmbientCloudflareD1()
+    if (!active) throw new Error('[internal] No active Cloudflare CRM_DB binding in request context')
+    return active.exec(query)
+  },
+}
+
+let warmAmbientD1Orm: AppMikroORM | null = null
+let warmAmbientD1OrmInit: Promise<AppMikroORM> | null = null
+
+async function getOrInitAmbientCloudflareD1Orm(): Promise<AppMikroORM> {
+  if (warmAmbientD1Orm) return warmAmbientD1Orm
+  if (warmAmbientD1OrmInit) return warmAmbientD1OrmInit
+  warmAmbientD1OrmInit = createCloudflareD1MikroOrm({
+    d1: ambientContextD1Proxy,
+    entities: getOrmEntities(),
+    subscribers: [transactionCommitSubscriber],
+  })
+    .then((orm) => {
+      warmAmbientD1Orm = orm as unknown as AppMikroORM
+      return warmAmbientD1Orm
+    })
+    .finally(() => {
+      warmAmbientD1OrmInit = null
+    })
+  return warmAmbientD1OrmInit
+}
+
 export async function getOrm() {
   const purpose = currentDatabaseExecutionContext()?.kind === 'maintenance' ? 'maintenance' : 'runtime'
   if (purpose === 'runtime') {
@@ -552,6 +613,9 @@ export async function getOrm() {
         workerSlot.initialization = undefined
       })
       return workerSlot.initialization
+    }
+    if (resolveAmbientCloudflareD1() !== null) {
+      return getOrInitAmbientCloudflareD1Orm()
     }
   }
   const state = ormStates[purpose]

@@ -7,7 +7,24 @@
  * Promise prototype chain (NEW-01, CVSS 9.9).
  */
 
-import ivm from 'isolated-vm'
+import type ivmNamespace from 'isolated-vm'
+
+type IvmModule = typeof ivmNamespace
+
+let ivmPromise: Promise<IvmModule> | null = null
+
+function loadIsolatedVm(): Promise<IvmModule> {
+  if (!ivmPromise) {
+    const specifier = 'isolated-vm'
+    ivmPromise = import(/* webpackIgnore: true */ specifier)
+      .then((mod) => ((mod as { default?: IvmModule }).default ?? (mod as IvmModule)))
+      .catch((err) => {
+        ivmPromise = null
+        throw err
+      })
+  }
+  return ivmPromise
+}
 
 export interface SandboxOptions {
   /** Execution timeout in milliseconds (default: 30_000) */
@@ -43,17 +60,18 @@ export function createSandbox(globals: Record<string, unknown>, options: Sandbox
     async execute(code: string): Promise<SandboxResult> {
       const logs: string[] = []
       const start = Date.now()
-
-      const isolate = new ivm.Isolate({ memoryLimit: MEMORY_LIMIT_MB })
+      let isolate: ivmNamespace.Isolate | null = null
 
       try {
+        const ivm = await loadIsolatedVm()
+        isolate = new ivm.Isolate({ memoryLimit: MEMORY_LIMIT_MB })
         const ctx = await isolate.createContext()
 
         // Console proxy — fire-and-forget so logging never blocks the isolate
-        await bootstrapConsole(ctx, logs)
+        await bootstrapConsole(ivm, ctx, logs)
 
         // Inject caller-provided globals (spec, api, context, etc.)
-        await injectGlobals(ctx, globals)
+        await injectGlobals(ivm, ctx, globals)
 
         // Shadow globalThis so user code cannot navigate to the isolate's global
         // object and inspect/escape via its properties
@@ -92,7 +110,7 @@ export function createSandbox(globals: Record<string, unknown>, options: Sandbox
         }
       } finally {
         // Always release the V8 isolate to avoid memory leaks
-        isolate.dispose()
+        isolate?.dispose()
       }
     },
   }
@@ -130,7 +148,11 @@ export function normalizeCode(code: string): string {
  * Uses ivm.Callback with { ignored: true } (fire-and-forget) so logging never
  * blocks the isolate event loop. Arguments are deep-copied automatically.
  */
-async function bootstrapConsole(ctx: ivm.Context, logs: string[]): Promise<void> {
+async function bootstrapConsole(
+  ivm: IvmModule,
+  ctx: ivmNamespace.Context,
+  logs: string[],
+): Promise<void> {
   const cb = new ivm.Callback((...args: unknown[]) => pushLog(logs, args), { ignored: true })
 
   await ctx.evalClosure(
@@ -158,7 +180,8 @@ async function bootstrapConsole(ctx: ivm.Context, logs: string[]): Promise<void>
  *                                  function properties via SAB bridge wrappers
  */
 async function injectGlobals(
-  ctx: ivm.Context,
+  ivm: IvmModule,
+  ctx: ivmNamespace.Context,
   globals: Record<string, unknown>
 ): Promise<void> {
   const jail = ctx.global
@@ -170,7 +193,7 @@ async function injectGlobals(
     }
 
     if (typeof value === 'function') {
-      await injectFn(ctx, value as (...a: unknown[]) => unknown, `globalThis[${JSON.stringify(key)}]`)
+      await injectFn(ivm, ctx, value as (...a: unknown[]) => unknown, `globalThis[${JSON.stringify(key)}]`)
       continue
     }
 
@@ -192,7 +215,7 @@ async function injectGlobals(
 
       // Add function-property SAB bridges one by one
       for (const [prop, fn] of fnProps) {
-        await injectFn(ctx, fn, `globalThis[${JSON.stringify(key)}][${JSON.stringify(prop)}]`)
+        await injectFn(ivm, ctx, fn, `globalThis[${JSON.stringify(key)}][${JSON.stringify(prop)}]`)
       }
       continue
     }
@@ -216,7 +239,8 @@ async function injectGlobals(
  *      isolate's worker thread), then calls getResultCb and returns or throws.
  */
 async function injectFn(
-  ctx: ivm.Context,
+  ivm: IvmModule,
+  ctx: ivmNamespace.Context,
   fn: (...a: unknown[]) => unknown,
   target: string
 ): Promise<void> {

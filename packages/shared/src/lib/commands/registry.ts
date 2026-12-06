@@ -11,6 +11,14 @@ export type CommandLoader = {
   load: () => Promise<unknown>
 }
 
+function allowIdempotentReregistration(): boolean {
+  return (
+    process.env.NODE_ENV === 'development' ||
+    process.env.OPEN_MERCATO_RUNTIME === 'cloudflare' ||
+    process.env.OPEN_NEXT_CLOUDFLARE === '1'
+  )
+}
+
 class CommandRegistry {
   private handlers = new Map<string, CommandHandler>()
   private loadersById = new Map<string, CommandLoader>()
@@ -23,7 +31,7 @@ class CommandRegistry {
   register(handler: CommandHandler) {
     if (!handler?.id) throw new Error('Command handler must define an id')
     if (this.handlers.has(handler.id)) {
-      if (process.env.NODE_ENV === 'development') {
+      if (allowIdempotentReregistration()) {
         if (!this.didWarnAboutDevelopmentReregistration) {
           logger.debug('Commands re-registered (this may occur during HMR)')
           this.didWarnAboutDevelopmentReregistration = true
@@ -37,15 +45,16 @@ class CommandRegistry {
   }
 
   registerLoaders(loaders: CommandLoader[]) {
+    const allowReregister = allowIdempotentReregistration()
     for (const loader of loaders) {
       if (!loader?.moduleId) throw new Error('Command loader must define a moduleId')
       if (typeof loader.load !== 'function') throw new Error('Command loader must define a load function')
 
       if (loader.id) {
-        if (this.loadersById.has(loader.id) && process.env.NODE_ENV !== 'development') {
+        if (this.loadersById.has(loader.id) && !allowReregister) {
           throw new Error(`Duplicate command loader registration for id ${loader.id}`)
         }
-        if (this.loadersById.has(loader.id) && process.env.NODE_ENV === 'development' && !this.didWarnAboutDevelopmentLoaderReregistration) {
+        if (this.loadersById.has(loader.id) && allowReregister && !this.didWarnAboutDevelopmentLoaderReregistration) {
           logger.debug('Command loaders re-registered (this may occur during HMR)')
           this.didWarnAboutDevelopmentLoaderReregistration = true
         }
@@ -55,11 +64,11 @@ class CommandRegistry {
 
       const key = loader.key ?? `${loader.moduleId}:fallback:${this.fallbackLoadersByModule.get(loader.moduleId)?.size ?? 0}`
       const existing = this.fallbackLoadersByModule.get(loader.moduleId) ?? new Map<string, CommandLoader>()
-      if (existing.has(key) && process.env.NODE_ENV !== 'development') {
+      if (existing.has(key) && !allowReregister) {
         throw new Error(`Duplicate command loader registration for key ${key}`)
       }
-      if (existing.has(key) && process.env.NODE_ENV === 'development' && !this.didWarnAboutDevelopmentLoaderReregistration) {
-        logger.debug('Command loaders re-registered (this may occur during HMR)')
+      if (existing.has(key) && allowReregister && !this.didWarnAboutDevelopmentLoaderReregistration) {
+        logger.debug('Command loaders re-registered (this may occur during HMR or single-isolate bundling)')
         this.didWarnAboutDevelopmentLoaderReregistration = true
       }
       existing.set(key, loader)

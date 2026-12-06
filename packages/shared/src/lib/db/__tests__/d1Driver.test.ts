@@ -262,4 +262,95 @@ describe('Cloudflare D1 MikroORM v7 Driver & Request Scope', () => {
       close()
     }
   })
+
+  it('normalizes PostgreSQL runtime SQL idioms (information_schema.tables, @>, ANY, AT TIME ZONE, date_trunc, INTERVAL) on D1', async () => {
+    const { d1, close } = createStrictD1Simulator()
+    try {
+      const orm = await createCloudflareD1MikroOrm({
+        d1,
+        entities: [D1TestDealEntity],
+      })
+      await d1.exec(sanitizeDdlForCloudflareD1(await orm.schema.getCreateSchemaSQL()))
+
+      const em = orm.em.fork()
+      em.persist(
+        em.create(D1TestDealEntity, {
+          id: '22222222-3333-4444-8555-666666666666',
+          tenantId: '6b6685a4-772b-49a0-a1f6-baa4231c8ab3',
+          title: 'Cloudflare Edge Deal',
+          metadata: ['in_app', 'email'] as unknown as Record<string, unknown>,
+          isWon: true,
+          createdAt: new Date('2026-11-01T12:00:00.000Z'),
+        }),
+      )
+      await em.flush()
+
+      const conn = orm.em.getConnection()
+
+      // 1. information_schema.tables probe (used by DefaultDataEngine & BasicQueryEngine)
+      const tableCheck = await conn.execute<Array<{ table_name: string }>>(
+        'select "table_name" from "information_schema"."tables" where "table_schema" = ? and "table_name" = ?',
+        ['public', 'd1_test_deals'],
+      )
+      expect(tableCheck).toEqual([{ table_name: 'd1_test_deals' }])
+
+      // 2. JSONB @> containment (used by MikroORM $contains and notifications visibility)
+      const jsonContains = await conn.execute<Array<{ id: string }>>(
+        'select `n0`.`id` from `d1_test_deals` as `n0` where (`n0`.`metadata` is null or `n0`.`metadata` @> ?::jsonb)',
+        ['["in_app"]'],
+      )
+      expect(jsonContains).toEqual([{ id: '22222222-3333-4444-8555-666666666666' }])
+
+      // 3. = ANY(?::uuid[]) array match (used by BaseCurrencyService)
+      const anyMatch = await conn.execute<Array<{ id: string }>>(
+        'SELECT id FROM d1_test_deals WHERE tenant_id = ANY(?::uuid[])',
+        ['{6b6685a4-772b-49a0-a1f6-baa4231c8ab3,00000000-0000-4000-8000-000000000000}'],
+      )
+      expect(anyMatch).toEqual([{ id: '22222222-3333-4444-8555-666666666666' }])
+
+      // 4. to_char(date_trunc('month', col AT TIME ZONE 'UTC'), 'YYYY-MM') (used by dealsSummaryQueries)
+      const monthly = await conn.execute<Array<{ period: string; total: number }>>(
+        `SELECT to_char(date_trunc('month', created_at AT TIME ZONE 'UTC'), 'YYYY-MM') AS period, COUNT(*) AS total
+         FROM d1_test_deals GROUP BY 1`,
+      )
+      expect(monthly).toEqual([{ period: '2026-11', total: 1 }])
+
+      // 5. ?::timestamptz - INTERVAL '24 hours' * CASE ... END (used by fetchScopedStuckDealIds)
+      const stuck = await conn.execute<Array<{ id: string }>>(
+        `SELECT id FROM d1_test_deals
+         WHERE created_at < ?::timestamptz - INTERVAL '24 hours' * CASE WHEN 1 > 0 THEN 14 ELSE 30 END`,
+        ['2026-12-06T00:00:00.000Z'],
+      )
+      expect(stuck).toEqual([{ id: '22222222-3333-4444-8555-666666666666' }])
+
+      // 6. HybridQueryEngine metadata probes: current_schema(), information_schema.columns, pg_namespace + to_regclass, IS NOT DISTINCT FROM
+      const schemaProbe = await conn.execute<Array<{ one: number }>>(
+        `select 1 as "one" from "information_schema"."tables" where table_schema = current_schema() and "table_name" = ?`,
+        ['d1_test_deals'],
+      )
+      expect(schemaProbe).toEqual([{ one: 1 }])
+
+      const colsProbe = await conn.execute<Array<{ column_name: string; data_type: string }>>(
+        `select "column_name", "data_type" from "information_schema"."columns"
+         where "table_name" = ?
+         and table_schema = (select nspname from pg_namespace where oid = (
+           select relnamespace from pg_class where oid = to_regclass(?)
+         ))`,
+        ['d1_test_deals', 'd1_test_deals'],
+      )
+      expect(colsProbe.map((c) => c.column_name)).toEqual(
+        expect.arrayContaining(['id', 'tenant_id', 'title', 'metadata', 'is_won', 'created_at']),
+      )
+
+      const notDistinct = await conn.execute<Array<{ id: string }>>(
+        `select id from d1_test_deals where tenant_id is not distinct from ?`,
+        ['6b6685a4-772b-49a0-a1f6-baa4231c8ab3'],
+      )
+      expect(notDistinct).toEqual([{ id: '22222222-3333-4444-8555-666666666666' }])
+
+      await orm.close(true)
+    } finally {
+      close()
+    }
+  })
 })

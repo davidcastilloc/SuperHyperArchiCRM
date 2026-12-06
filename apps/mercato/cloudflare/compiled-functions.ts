@@ -1,3 +1,4 @@
+// @ts-nocheck
 // Auto-generated AOT MikroORM compiled functions for Cloudflare Workers (workerd — zero eval)
 /* eslint-disable */
 export const mercatoWebCompiledFunctions: Record<string, unknown> = {

@@ -23,6 +23,7 @@ published-app/
 
 # next.js & cloudflare wrangler
 .next/
+.open-next/
 .wrangler/
 /out/
 

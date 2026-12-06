@@ -86,8 +86,78 @@ function buildSecurityHeaders(allowLoopbackFraming: boolean) {
   ]
 }
 
+const isOpenNextCloudflareBuild = process.env.OPEN_NEXT_CLOUDFLARE === '1'
+
 const nextConfig: NextConfig & { agentRules?: boolean } = {
-  distDir: '.mercato/next',
+  distDir: isOpenNextCloudflareBuild ? '.next' : '.mercato/next',
+  ...(isOpenNextCloudflareBuild
+    ? {
+        output: 'standalone' as const,
+        outputFileTracingRoot: path.resolve(process.cwd(), '../..'),
+        outputFileTracingExcludes: {
+          '*': ['./.mercato/next/**', './.open-next/**', './.wrangler/**'],
+        },
+        typescript: { ignoreBuildErrors: true },
+        webpack(config, { isServer, webpack }) {
+          const emptyJsonModule = path.resolve(process.cwd(), 'cloudflare/empty-json.json')
+          const emptyI18nModules = path.resolve(process.cwd(), 'cloudflare/empty-i18n-modules.mjs')
+          const lightweightTokenizer = path.resolve(process.cwd(), 'cloudflare/lightweight-tokenizer.mjs')
+
+          config.plugins = config.plugins ?? []
+          config.plugins.push(
+            new webpack.NormalModuleReplacementPlugin(
+              /modules\.i18n\.(de|ko|pl)\.generated/,
+              emptyI18nModules,
+            ),
+            new webpack.NormalModuleReplacementPlugin(
+              /[\\/]i18n[\\/](de|ko|pl)\.json$/,
+              emptyJsonModule,
+            ),
+          )
+          config.resolve = config.resolve ?? {}
+          config.resolve.alias = {
+            ...(config.resolve.alias ?? {}),
+            'gpt-tokenizer/encoding/o200k_base': lightweightTokenizer,
+          }
+
+          if (!isServer) {
+            const emptyClientModule = path.resolve(process.cwd(), 'cloudflare/empty-client-module.mjs')
+            config.plugins.push(
+              new webpack.NormalModuleReplacementPlugin(/messageObjectPreviews/, emptyClientModule),
+              new webpack.NormalModuleReplacementPlugin(/^node:/, (resource: { request: string }) => {
+                resource.request = resource.request.replace(/^node:/, '')
+              }),
+            )
+            config.resolve.alias = {
+              ...(config.resolve.alias ?? {}),
+              [path.resolve(process.cwd(), 'src/modules/example/lib/messageObjectPreviews.ts')]: false,
+              '@open-mercato/shared/lib/di/container': false,
+            }
+            config.resolve.fallback = {
+              ...(config.resolve.fallback ?? {}),
+              assert: false,
+              async_hooks: false,
+              child_process: false,
+              crypto: false,
+              dgram: false,
+              diagnostics_channel: false,
+              dns: false,
+              fs: false,
+              http2: false,
+              module: false,
+              net: false,
+              perf_hooks: false,
+              stream: false,
+              tls: false,
+              'util/types': false,
+              worker_threads: false,
+              zlib: false,
+            }
+          }
+          return config
+        },
+      }
+    : {}),
   // Next 16.3+ has `next dev` auto-generate AGENTS.md/CLAUDE.md pointing agents
   // at node_modules/next/dist/docs. This repo owns its own agent-instruction
   // chain with a ratcheted byte budget (yarn agents:check-budget), so the
@@ -132,6 +202,7 @@ const nextConfig: NextConfig & { agentRules?: boolean } = {
     // "emits nothing") copy.
     ...telemetryServerExternalPackages,
     ...openMercatoServerExternalPackages,
+    ...(isOpenNextCloudflareBuild ? ['happy-dom'] : []),
   ],
   // Mirror server-only env vars that client components must observe. Keep this
   // list minimal — anything added here is inlined into the client bundle.

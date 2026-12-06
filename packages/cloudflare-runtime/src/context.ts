@@ -7,6 +7,7 @@ import type {
 import { CloudflareRuntimeError } from './errors'
 
 const CLOUDFLARE_CONTEXT_ALS_SYMBOL = Symbol.for('@open-mercato/cloudflare-runtime.als.v1')
+const OPENNEXT_CLOUDFLARE_CONTEXT_SYMBOL = Symbol.for('__cloudflare-context__')
 
 export interface CloudflareRequestMetadata {
   readonly requestId?: string
@@ -54,7 +55,24 @@ export function getCloudflareContextOrNull<
 >(): CloudflareRequestStore<TEnv> | null {
   const storage = getSharedAsyncLocalStorage()
   const store = storage.getStore()
-  return (store as CloudflareRequestStore<TEnv> | undefined) ?? null
+  if (store) return store as CloudflareRequestStore<TEnv>
+
+  const openNextRaw = (
+    globalThis as Record<
+      symbol,
+      | { env?: TEnv; ctx?: CloudflareExecutionContext; getStore?: () => { env?: TEnv; ctx?: CloudflareExecutionContext } | undefined }
+      | undefined
+    >
+  )[OPENNEXT_CLOUDFLARE_CONTEXT_SYMBOL]
+  const openNextStore =
+    typeof openNextRaw?.getStore === 'function' ? openNextRaw.getStore() : openNextRaw
+  if (openNextStore?.env && openNextStore?.ctx) {
+    return {
+      env: openNextStore.env,
+      ctx: openNextStore.ctx,
+    }
+  }
+  return null
 }
 
 export function getCloudflareContextOrThrow<

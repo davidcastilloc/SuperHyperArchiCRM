@@ -1,45 +1,37 @@
-export interface OpenNextCloudflareConfig {
-  readonly default: {
-    readonly override: {
-      readonly wrapper: 'cloudflare-node'
-      readonly converter: 'edge'
-      readonly proxyExternalRequest: 'fetch'
-    }
-  }
-  readonly incrementalCache: {
-    readonly strategy: 'r2'
-    readonly bucketBinding: string
-  }
-  readonly tagCache: {
-    readonly strategy: 'd1'
-    readonly databaseBinding: string
-  }
-  readonly queue: {
-    readonly strategy: 'cloudflare-queue'
-    readonly queueBinding: string
-  }
-}
+import { defineCloudflareConfig } from '@opennextjs/cloudflare'
+import r2IncrementalCache from '@opennextjs/cloudflare/overrides/incremental-cache/r2-incremental-cache'
 
-export const openNextCloudflareConfig: OpenNextCloudflareConfig = {
-  default: {
-    override: {
-      wrapper: 'cloudflare-node',
-      converter: 'edge',
-      proxyExternalRequest: 'fetch',
-    },
-  },
+export const openNextCloudflareConfig = {
   incrementalCache: {
-    strategy: 'r2',
+    strategy: 'r2' as const,
     bucketBinding: 'NEXT_INC_CACHE_R2_BUCKET',
   },
   tagCache: {
-    strategy: 'd1',
+    strategy: 'd1' as const,
     databaseBinding: 'CRM_EDGE_DIRECTORY',
   },
   queue: {
-    strategy: 'cloudflare-queue',
+    strategy: 'cloudflare-queue' as const,
     queueBinding: 'CRM_QUEUE',
   },
 }
 
-export default openNextCloudflareConfig
+const config = defineCloudflareConfig({
+  incrementalCache: r2IncrementalCache,
+})
+
+config.cloudflare = {
+  ...config.cloudflare,
+  useWorkerdCondition: false,
+}
+
+config.edgeExternals = [
+  ...(config.edgeExternals ?? []),
+  'puppeteer-core',
+  '@node-rs/argon2',
+  'isolated-vm',
+  'better-sqlite3',
+  'sharp',
+]
+
+export default config

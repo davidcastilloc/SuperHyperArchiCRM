@@ -1,0 +1,82 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "account_id": "aedd0159259bcb5220041dfe0f088976",
+  "name": "mercato-api-ops",
+  "main": "api-ops-entry.ts",
+  "upload_source_maps": false,
+  "find_additional_modules": true,
+  "rules": [{ "type": "ESModule", "globs": ["**/payload.mjs", "payload.mjs"] }],
+  "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "placement": {
+    "mode": "smart"
+  },
+  "ai": {
+    "binding": "AI",
+    "remote": true
+  },
+  "d1_databases": [
+    {
+      "binding": "CRM_DB",
+      "database_name": "open-mercato-d1",
+      "database_id": "3831ddbc-49a4-42e3-9739-274445c12e32"
+    },
+    {
+      "binding": "CRM_EDGE_DIRECTORY",
+      "database_name": "crm-edge-directory",
+      "database_id": "ce0eb2eb-802c-4470-862c-b9150161559e"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE_KV",
+      "id": "724114ad0680481a8a6f4112704131a7"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ATTACHMENTS_BUCKET",
+      "bucket_name": "crm-attachments"
+    },
+    {
+      "binding": "NEXT_INC_CACHE_R2_BUCKET",
+      "bucket_name": "crm-next-inc-cache"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "CRM_QUEUE",
+        "queue": "crm-main-queue"
+      }
+    ]
+  },
+  "vectorize": [
+    {
+      "binding": "VECTORIZE_CRM",
+      "index_name": "crm-semantic-index",
+      "remote": true
+    }
+  ],
+  "services": [
+    {
+      "binding": "AGENTS_SERVICE",
+      "service": "mercato-agents"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TENANT_CACHE_TAGS",
+        "class_name": "TenantCacheTagDO",
+        "script_name": "mercato-jobs"
+      }
+    ]
+  },
+  "vars": {
+    "OPEN_MERCATO_RUNTIME": "cloudflare",
+    "CACHE_STRATEGY": "memory",
+    "TENANT_DATA_ENCRYPTION": "false",
+    "AI_GATEWAY_ID": "open-mercato-crm"
+  }
+}

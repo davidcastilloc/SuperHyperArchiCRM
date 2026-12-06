@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { MemoryCacheAdapter, MikroORM, type EventSubscriber } from '@mikro-orm/core'
+import {
+  type Configuration,
+  MemoryCacheAdapter,
+  MikroORM,
+  type EventSubscriber,
+} from '@mikro-orm/core'
 import { ReflectMetadataProvider } from '@mikro-orm/decorators/legacy'
 import {
   AbstractSqlDriver,
@@ -90,13 +95,69 @@ export function sanitizeDdlForCloudflareD1(ddl: string): string {
 }
 
 /**
- * Normalizes PostgreSQL runtime SQL idioms (`ILIKE`, `::type` casts, `$1` params)
- * into Cloudflare D1 / SQLite syntax when raw queries execute through Kysely/MikroORM.
+ * Normalizes PostgreSQL runtime SQL idioms (`ILIKE`, `::type` casts, `$1` params,
+ * `information_schema.tables`, `@>` JSON containment, `= ANY(...)`, `AT TIME ZONE`,
+ * `date_trunc`, `to_char`, and `INTERVAL '24 hours' * CASE ... END`) into Cloudflare D1 / SQLite syntax.
  */
 export function normalizeRuntimeSqlForD1(sql: string): string {
+  const infoSchemaTablesSubquery =
+    "(select 'public' as \"table_schema\", name as \"table_name\", 'BASE TABLE' as \"table_type\" from sqlite_master where type in ('table', 'view'))"
+  const infoSchemaColumnsSubquery =
+    "(select 'public' as \"table_schema\", m.name as \"table_name\", p.name as \"column_name\", lower(p.type) as \"data_type\" from sqlite_master as m join pragma_table_info(m.name) as p where m.type in ('table', 'view'))"
+
   return sql
     .replace(/\bILIKE\b/gi, 'LIKE')
     .replace(/::(?:jsonb|json|text|uuid|varchar|timestamptz|timestamp|integer|int|bigint|numeric|boolean)\b(\[\])?/gi, '')
+    .replace(/\bcurrent_schema\s*\(\s*\)/gi, "'public'")
+    .replace(/\bnow\s*\(\s*\)/gi, 'CURRENT_TIMESTAMP')
+    .replace(/\bis\s+not\s+distinct\s+from\b/gi, 'IS')
+    .replace(/\bis\s+distinct\s+from\b/gi, 'IS NOT')
+    .replace(
+      /\(\s*select\s+nspname\s+from\s+pg_namespace\s+where\s+oid\s*=\s*\(\s*select\s+relnamespace\s+from\s+pg_class\s+where\s+oid\s*=\s*to_regclass\s*\(\s*(\?|\$\d+|'(?:[^']|'')*')\s*\)\s*\)\s*\)/gi,
+      "(CASE WHEN $1 IS NOT NULL THEN 'public' ELSE 'public' END)",
+    )
+    .replace(
+      /(?:"information_schema"\."tables"|`information_schema`\.`tables`|information_schema\.tables)(\s+(?:where|order|group|limit)\b|\s*$)/gi,
+      `${infoSchemaTablesSubquery} as "tables"$1`,
+    )
+    .replace(
+      /(?:"information_schema"\."tables"|`information_schema`\.`tables`|information_schema\.tables)/gi,
+      infoSchemaTablesSubquery,
+    )
+    .replace(
+      /(?:"information_schema"\."columns"|`information_schema`\.`columns`|information_schema\.columns)(\s+(?:where|order|group|limit)\b|\s*$)/gi,
+      `${infoSchemaColumnsSubquery} as "columns"$1`,
+    )
+    .replace(
+      /(?:"information_schema"\."columns"|`information_schema`\.`columns`|information_schema\.columns)/gi,
+      infoSchemaColumnsSubquery,
+    )
+    .replace(/\s+AT\s+TIME\s+ZONE\s+'[^']+'/gi, '')
+    .replace(
+      /\bto_char\s*\(\s*date_trunc\s*\(\s*'month'\s*,\s*([^)]+)\)\s*,\s*'YYYY-MM'\s*\)/gi,
+      "(CASE WHEN typeof($1) = 'integer' THEN strftime('%Y-%m', $1 / 1000, 'unixepoch') ELSE strftime('%Y-%m', $1) END)",
+    )
+    .replace(
+      /\bdate_trunc\s*\(\s*'month'\s*,\s*([^)]+)\)/gi,
+      "(CASE WHEN typeof($1) = 'integer' THEN strftime('%Y-%m-01T00:00:00.000Z', $1 / 1000, 'unixepoch') ELSE strftime('%Y-%m-01T00:00:00.000Z', $1) END)",
+    )
+    .replace(
+      /\bdate_trunc\s*\(\s*'day'\s*,\s*([^)]+)\)/gi,
+      "(CASE WHEN typeof($1) = 'integer' THEN strftime('%Y-%m-%dT00:00:00.000Z', $1 / 1000, 'unixepoch') ELSE strftime('%Y-%m-%dT00:00:00.000Z', $1) END)",
+    )
+    .replace(/\bdate_trunc\s*\(\s*'milliseconds'\s*,\s*([^)]+)\)/gi, '$1')
+    .replace(
+      /(COALESCE\s*\([^)]+\)|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*<\s*(\?|\$\d+|'(?:[^']|'')*')\s*-\s*INTERVAL\s+'24 hours'\s*\*\s*(CASE\b[\s\S]*?\bEND)/gi,
+      "(CASE WHEN typeof($1) = 'integer' THEN ($1) / 1000.0 ELSE unixepoch($1) END) < (unixepoch($2) - 86400.0 * ($3))",
+    )
+    .replace(
+      /((?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*=\s*ANY\s*\(\s*(\?|\$\d+|'(?:[^']|'')*')\s*\)/gi,
+      "(',' || replace(replace(replace(replace(replace($2, '{', ''), '}', ''), '[', ''), ']', ''), '\"', '') || ',') LIKE ('%,' || $1 || ',%')",
+    )
+    .replace(
+      /(\([^()]+\)|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*@>\s*(\?|\$\d+|'(?:[^']|'')*')/gi,
+      '(json_valid($1) AND EXISTS (SELECT 1 FROM json_each($1) AS _h, json_each($2) AS _n WHERE _h.value = _n.value))',
+    )
     .replace(/\$(\d+)\b/g, '?$1')
 }
 
@@ -292,10 +353,43 @@ export class CloudflareD1Connection extends BaseSqliteConnection {
   }
 }
 
-export class CloudflareD1Driver extends AbstractSqlDriver<CloudflareD1Connection, SqlitePlatform> {
-  constructor(config: ConstructorParameters<typeof AbstractSqlDriver>[0]) {
+export class CloudflareD1Driver extends AbstractSqlDriver<CloudflareD1Connection> {
+  constructor(config: Configuration) {
     super(config, new SqlitePlatform(), CloudflareD1Connection, ['kysely'])
   }
+}
+
+const GLOBAL_D1_COMPILED_FUNCTIONS_SYMBOL = Symbol.for(
+  '@open-mercato/shared.d1CompiledFunctions.v1',
+)
+
+export function registerGlobalD1CompiledFunctions(compiled: Record<string, unknown>): void {
+  const globals = globalThis as Record<symbol, unknown>
+  globals[GLOBAL_D1_COMPILED_FUNCTIONS_SYMBOL] = compiled
+}
+
+export function getGlobalD1CompiledFunctions(): Record<string, unknown> | undefined {
+  const globals = globalThis as Record<symbol, unknown>
+  return globals[GLOBAL_D1_COMPILED_FUNCTIONS_SYMBOL] as Record<string, unknown> | undefined
+}
+
+class CompiledFunctionsBox {}
+
+function wrapCompiledFunctionsForWorkerd(
+  compiled?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (!compiled) return undefined
+  return new Proxy(new CompiledFunctionsBox() as Record<string, unknown>, {
+    get(target, prop, receiver) {
+      if (prop in target) return Reflect.get(target, prop, receiver)
+      if (typeof prop === 'string') {
+        if (prop in compiled) return compiled[prop]
+        const normalized = prop.replace(/_\d+(?=-|$)/, '')
+        if (normalized in compiled) return compiled[normalized]
+      }
+      return undefined
+    },
+  })
 }
 
 export interface CreateCloudflareD1MikroOrmOptions {
@@ -309,6 +403,7 @@ export interface CreateCloudflareD1MikroOrmOptions {
 export async function createCloudflareD1MikroOrm(
   options: CreateCloudflareD1MikroOrmOptions,
 ): Promise<MikroORM<CloudflareD1Driver>> {
+  const activeCompiled = options.compiledFunctions ?? getGlobalD1CompiledFunctions()
   return MikroORM.init<CloudflareD1Driver>({
     driver: CloudflareD1Driver,
     dbName: options.dbName ?? 'open-mercato-d1',
@@ -321,6 +416,6 @@ export async function createCloudflareD1MikroOrm(
       enabled: false,
       adapter: MemoryCacheAdapter,
     },
-    compiledFunctions: options.compiledFunctions as never,
+    compiledFunctions: wrapCompiledFunctionsForWorkerd(activeCompiled) as never,
   })
 }

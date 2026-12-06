@@ -61,6 +61,26 @@ describe('command registry registration', () => {
     expect(loggerDebug).toHaveBeenCalledWith('Commands re-registered (this may occur during HMR)')
   })
 
+  it('tolerates duplicate command and loader registration in production when OPEN_MERCATO_RUNTIME=cloudflare', () => {
+    process.env.NODE_ENV = 'production'
+    const prevRuntime = process.env.OPEN_MERCATO_RUNTIME
+    process.env.OPEN_MERCATO_RUNTIME = 'cloudflare'
+    try {
+      const loader = {
+        moduleId: 'auth',
+        key: 'auth:commands:acl',
+        load: async () => {},
+      }
+      expect(() => {
+        registerCommandLoaders([loader])
+        registerCommandLoaders([loader])
+      }).not.toThrow()
+    } finally {
+      if (prevRuntime === undefined) delete process.env.OPEN_MERCATO_RUNTIME
+      else process.env.OPEN_MERCATO_RUNTIME = prevRuntime
+    }
+  })
+
   it('loads a command handler on demand from a registered loader', async () => {
     const execute = jest.fn(async () => ({ ok: true }))
     registerCommandLoaders([

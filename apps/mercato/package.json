@@ -9,6 +9,8 @@
     "dev:verbose": "node ./scripts/dev.mjs --verbose",
     "dev:reset": "node ./scripts/dev-reset.mjs",
     "build": "node ./scripts/build-next.mjs",
+    "build:cloudflare": "node ./cloudflare/build-opennext.mjs",
+    "deploy:cloudflare": "wrangler deploy --minify",
     "mercato": "node ./scripts/mercato-cli.mjs",
     "start": "yarn mercato server start",
     "lint": "eslint .",
