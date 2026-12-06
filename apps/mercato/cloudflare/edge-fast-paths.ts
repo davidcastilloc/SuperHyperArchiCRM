@@ -10,6 +10,8 @@ export type EdgeFastPathEnv = OpenMercatoCloudflareEnv & {
   JWT_SECRET?: string
   TENANT_DATA_ENCRYPTION?: string
   APP_URL?: string
+  OM_ENABLE_START_PAGE?: string
+  OM_FORCE_CREDENTIAL_ROTATION?: string
 }
 
 export type EdgeFastPathResult = {
@@ -322,7 +324,7 @@ async function getHmacKeys(secret: string): Promise<{ derivedKey: CryptoKey; raw
   return promise
 }
 
-function readCookieMap(cookieHeader: string | null): Map<string, string> {
+export function readCookieMap(cookieHeader: string | null): Map<string, string> {
   const out = new Map<string, string>()
   if (!cookieHeader) return out
   const parts = cookieHeader.split(';')
@@ -347,7 +349,7 @@ export function hasApiKeyHeader(request: Request): boolean {
   return /^apikey\s+\S+/i.test(auth)
 }
 
-function extractBearerOrCookieJwt(request: Request, cookies: Map<string, string>): string | null {
+export function extractBearerOrCookieJwt(request: Request, cookies: Map<string, string>): string | null {
   const authHeader = (request.headers.get('authorization') ?? '').trim()
   if (authHeader.toLowerCase().startsWith('bearer ')) {
     const token = authHeader.slice(7).trim()
@@ -2802,16 +2804,18 @@ async function handleRootRouterFastPath(
   if (procEnv?.OM_AUTOLOGIN_EMAIL || procEnv?.OM_AUTOLOGIN_ENABLED === 'true') {
     return null
   }
-  const dismissed = cookies.get('start_page_dismissed') === '1'
-  if (!dismissed) {
-    return new Response(null, {
-      status: 307,
-      headers: {
-        location: new URL('/start', url.origin).toString(),
-        'cache-control': 'private, no-store',
-        'x-om-fast-path': 'd1-edge',
-      },
-    })
+  if (env.OM_ENABLE_START_PAGE === 'true') {
+    const dismissed = cookies.get('start_page_dismissed') === '1'
+    if (!dismissed) {
+      return new Response(null, {
+        status: 307,
+        headers: {
+          location: new URL('/start', url.origin).toString(),
+          'cache-control': 'private, no-store',
+          'x-om-fast-path': 'd1-edge',
+        },
+      })
+    }
   }
 
   const rawToken = extractBearerOrCookieJwt(request, cookies)

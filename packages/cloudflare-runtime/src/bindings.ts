@@ -309,5 +309,7 @@ export interface OpenMercatoCloudflareEnv {
   readonly GITHUB_ISSUES_TOKEN?: string
   readonly GITHUB_ISSUES_REPO?: string
   readonly OPEN_MERCATO_RUNTIME?: 'cloudflare' | 'node'
+  readonly OM_ENABLE_START_PAGE?: string
+  readonly OM_FORCE_CREDENTIAL_ROTATION?: string
   readonly [bindingKey: string]: unknown
 }

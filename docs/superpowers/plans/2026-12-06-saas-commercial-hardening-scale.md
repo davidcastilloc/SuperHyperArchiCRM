@@ -91,7 +91,7 @@ Resume from the first unchecked `- [ ]` step below, verify with real terminal re
   }): { readonly sql: string; readonly params: readonly [string, string, string] }
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `apps/mercato/src/__tests__/cloudflare-access-hardening.test.ts`:
 
@@ -155,24 +155,24 @@ describe('Production /start gate and credential rotation guard', () => {
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-access-hardening.test.ts`
 Expected: FAIL with `Cannot find module '../../cloudflare/credential-rotation-guard'`.
 
-- [ ] **Step 3: Implement `/start` gate, rotation guard, and rotation CLI**
+- [x] **Step 3: Implement `/start` gate, rotation guard, and rotation CLI**
 
 1. Add `OM_ENABLE_START_PAGE?: string` and `OM_FORCE_CREDENTIAL_ROTATION?: string` to `OpenMercatoCloudflareEnv` (`packages/cloudflare-runtime/src/bindings.ts:294-313`), `GatewayEnv` (`apps/mercato/cloudflare/entry.ts:25-42`), `EdgeFastPathEnv` (`apps/mercato/cloudflare/edge-fast-paths.ts:9-14`), and `vars` (`"false"`) in `apps/mercato/wrangler.jsonc:103-116`.
 2. Implement `apps/mercato/cloudflare/credential-rotation-guard.ts`: `sanitizeStartRedirectTarget` rejects empty, non-`/`, `//`, `/\`, `[\x00-\x1f\x7f]`, and cross-origin URLs; `enforceStartAndRotationGates` returns `302 /login` on `/start*` when `OM_ENABLE_START_PAGE !== 'true'`, and checks `_om:sec:force_rotate:${claims.sub} === '1'` or `_om:sec:force_rotate:global === '1'` in `CACHE_KV` when `OM_FORCE_CREDENTIAL_ROTATION === 'true'` on `/backend*` (`302`, excluding `/backend/profile*`) and mutating `/api/*` (`403`, excluding `/api/auth/*` and `/api/ops/*`).
 3. Wire `enforceStartAndRotationGates` into `apps/mercato/cloudflare/entry.ts:304-326` after `handleOpsRoute`, and update `handleRootRouterFastPath` (`apps/mercato/cloudflare/edge-fast-paths.ts:2805-2815`) so `/` only redirects to `/start` when `env.OM_ENABLE_START_PAGE === 'true' && !dismissed`.
 4. Create `scripts/cloudflare/rotate-initial-credentials.mjs` hashing `process.env.OM_NEW_ADMIN_PASSWORD` (or `crypto.randomBytes(18).toString('base64url')`) via `createPasswordHasher()` without logging plaintext credentials.
 
-- [ ] **Step 4: Run tests and repo guards to verify they pass**
+- [x] **Step 4: Run tests and repo guards to verify they pass**
 
 Run: `yarn --cwd packages/cloudflare-runtime build && yarn --cwd apps/mercato test src/__tests__/cloudflare-access-hardening.test.ts src/__tests__/cloudflare-edge-fast-paths.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`0` errors).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"

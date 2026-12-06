@@ -819,14 +819,24 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
       'https://crm.pc911itglobal.com/backend',
     )
 
-    // 7. Root / pure router redirect
+    // 7. Root / pure router redirect (defaults to /login; /start only when OM_ENABLE_START_PAGE=true)
     const rootAnon = await tryServeEdgeFastPath({
       request: new Request('https://crm.pc911itglobal.com/'),
       env,
       ctx,
     })
     expect(rootAnon?.response.status).toBe(307)
-    expect(rootAnon?.response.headers.get('location')).toBe('https://crm.pc911itglobal.com/start')
+    expect(rootAnon?.response.headers.get('location')).toBe('https://crm.pc911itglobal.com/login')
+
+    const rootWithStartEnabled = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/'),
+      env: { ...env, OM_ENABLE_START_PAGE: 'true' },
+      ctx,
+    })
+    expect(rootWithStartEnabled?.response.status).toBe(307)
+    expect(rootWithStartEnabled?.response.headers.get('location')).toBe(
+      'https://crm.pc911itglobal.com/start',
+    )
   })
 
   it('guarantees domain-scoped read-your-writes invalidation, /login?role=superadmin cache hits, and RSC redirect safety', async () => {

@@ -105,6 +105,8 @@
     "APP_URL": "https://crm.pc911itglobal.com",
     "DEMO_MODE": "false",
     "SELF_SERVICE_ONBOARDING_ENABLED": "false",
+    "OM_ENABLE_START_PAGE": "false",
+    "OM_FORCE_CREDENTIAL_ROTATION": "false",
     "CACHE_STRATEGY": "memory",
     "QUEUE_STRATEGY": "async",
     "TENANT_DATA_ENCRYPTION": "false",

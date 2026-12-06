@@ -15,6 +15,7 @@ import {
   maybePopulateEdgeCachesAfterUpstream,
   tryServeEdgeFastPath,
 } from './edge-fast-paths'
+import { enforceStartAndRotationGates } from './credential-rotation-guard'
 import {
   handleOpsRoute,
   injectOpsBeaconIntoHtml,
@@ -39,6 +40,8 @@ type GatewayEnv = OpenMercatoCloudflareEnv & {
   OPENAI_BASE_URL?: string
   GITHUB_ISSUES_TOKEN?: string
   GITHUB_ISSUES_REPO?: string
+  OM_ENABLE_START_PAGE?: string
+  OM_FORCE_CREDENTIAL_ROTATION?: string
 }
 
 function hasCallerCredentials(request: Request): boolean {
@@ -305,6 +308,11 @@ export default {
       const opsResponse = await handleOpsRoute(request, env, ctx)
       if (opsResponse) {
         return finalize(opsResponse, 'mercato-ops')
+      }
+
+      const accessGateResponse = await enforceStartAndRotationGates({ request, env, url })
+      if (accessGateResponse) {
+        return finalize(accessGateResponse, 'gateway')
       }
 
       // Preserve fast Edge D1 health & CRM diagnostic routes alongside full Next.js App Router
