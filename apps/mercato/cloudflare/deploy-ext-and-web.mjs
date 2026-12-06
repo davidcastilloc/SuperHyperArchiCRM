@@ -261,7 +261,7 @@ if (deployWeb.status !== 0) process.exit(deployWeb.status ?? 1)
 const WARMUP_PATHS = [
   '/health',
   '/login',
-  '/api/healthz',
+  '/api/auth/roles?page=1&pageSize=1',
   '/api/customers/deals?page=1&pageSize=1',
   '/api/search/search/global?q=warmup',
 ]
