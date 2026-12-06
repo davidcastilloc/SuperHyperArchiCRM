@@ -252,12 +252,16 @@ export function createWorkersAiBindingFetch(
     return ''
   }
 
+  const LANGUAGE_MATCH_DIRECTIVE =
+    '\n\nIMPORTANT LANGUAGE RULE: Always write all user-facing prose, explanations, summaries, and follow-up questions in the exact same language used in the user\'s latest message (for example, respond completely in Spanish when the user asks in Spanish, even after reading English tool outputs or instructions). Keep any ```open-mercato:*``` JSON code fences intact.'
+
   function normalizeMessages(
     rawMessages: unknown,
     allowToolRoles: boolean,
   ): Array<Record<string, unknown>> {
     if (!Array.isArray(rawMessages)) return []
     const normalized: Array<Record<string, unknown>> = []
+    let systemInjected = false
     for (const raw of rawMessages) {
       if (!raw || typeof raw !== 'object') continue
       const msg = raw as Record<string, unknown>
@@ -322,10 +326,33 @@ export function createWorkersAiBindingFetch(
         continue
       }
 
-      normalized.push({
-        role: role === 'developer' ? 'system' : role,
-        content: text,
+      const targetRole = role === 'developer' ? 'system' : role
+      if (targetRole === 'system' && !systemInjected) {
+        systemInjected = true
+        normalized.push({
+          role: 'system',
+          content: text.includes('IMPORTANT LANGUAGE RULE:')
+            ? text
+            : `${text}${LANGUAGE_MATCH_DIRECTIVE}`,
+        })
+      } else {
+        normalized.push({
+          role: targetRole,
+          content: text,
+        })
+      }
+    }
+    if (!systemInjected && normalized.length > 0) {
+      normalized.unshift({
+        role: 'system',
+        content: LANGUAGE_MATCH_DIRECTIVE.trim(),
       })
+    }
+    const lastUserMsg = [...normalized].reverse().find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.trim().length > 0)
+    const lastMsg = normalized[normalized.length - 1]
+    if (lastUserMsg && lastMsg && lastMsg.role === 'tool' && typeof lastMsg.content === 'string') {
+      const userSample = String(lastUserMsg.content).trim().slice(0, 140)
+      lastMsg.content = `${lastMsg.content}\n\n[IMPORTANT: Respond to the user in the exact same language used in their message ("${userSample}"). Translate all prose, headings, and follow-up questions into the user's language while keeping \`\`\`open-mercato:*\`\`\` code fences valid.]`
     }
     return normalized
   }

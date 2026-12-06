@@ -150,6 +150,9 @@ describe('Cloudflare AI Gateway & Workers AI LLM adapters', () => {
 
     expect(runCalls.length).toBe(2)
     expect(runCalls[0]?.model).toBe('@cf/meta/llama-3.3-70b-instruct-fp8-fast')
+    const firstMessages = runCalls[0]?.inputs.messages as Array<{ role: string; content: string }>
+    expect(firstMessages[0]?.role).toBe('system')
+    expect(firstMessages[0]?.content).toContain('IMPORTANT LANGUAGE RULE:')
     expect(runCalls[1]?.inputs.stream).toBe(true)
   })
 
