@@ -444,6 +444,19 @@ export default {
           }
           const fastWriteResult = await tryServeEdgeWriteFastPath({ request, env, ctx })
           if (fastWriteResult) {
+            if (
+              fastWriteResult.response.ok &&
+              url.pathname.startsWith('/api/customers/deals') &&
+              hasCallerCredentials(request)
+            ) {
+              scheduleDealsCacheRewarm({
+                request,
+                responseHeaders: fastWriteResult.response.headers,
+                url,
+                env,
+                ctx,
+              })
+            }
             return finalize(fastWriteResult.response, fastWriteResult.slice)
           }
 
@@ -616,8 +629,8 @@ export default {
             }
           }
 
-          // Proactively re-warm the deals list & summary cache in the background on the
-          // already-warm MERCATO_API_OPS isolate right after a successful deal mutation.
+          // Proactively re-warm the deals list & summary cache sequentially in the background on
+          // MERCATO_API_OPS right after a successful deal mutation.
           if (
             upstream.ok &&
             request.method !== 'GET' &&
@@ -625,40 +638,13 @@ export default {
             url.pathname.startsWith('/api/customers/deals') &&
             hasCallerCredentials(request)
           ) {
-            const callerCookie = request.headers.get('cookie') ?? ''
-            const callerAcceptLang = request.headers.get('accept-language') ?? 'en-US,en;q=0.9'
-            ctx.waitUntil(
-              (async () => {
-                for (const warmPath of [
-                  '/api/customers/deals?page=1&pageSize=20',
-                  '/api/customers/deals/summary',
-                ]) {
-                  try {
-                    const warmUrl = new URL(warmPath, url.origin).toString()
-                    const warmReq = new Request(warmUrl, {
-                      method: 'GET',
-                      headers: {
-                        cookie: callerCookie,
-                        'accept-language': callerAcceptLang,
-                        'x-om-warmup': '1',
-                        'x-next-url': warmPath.split('?')[0] ?? warmPath,
-                      },
-                    })
-                    const warmRes = await env.MERCATO_API_OPS.fetch(warmReq)
-                    if (warmRes.status === 200) {
-                      await maybePopulateEdgeCachesAfterUpstream({
-                        request: warmReq,
-                        env,
-                        ctx,
-                        response: warmRes,
-                      })
-                    }
-                  } catch {
-                    // Best-effort background re-warm
-                  }
-                }
-              })(),
-            )
+            scheduleDealsCacheRewarm({
+              request,
+              responseHeaders: upstream.headers,
+              url,
+              env,
+              ctx,
+            })
           }
 
           return finalize(upstream, targetSlice)
@@ -677,4 +663,105 @@ export default {
       )
     }
   },
+}
+
+function stripEpochCookies(cookieHeader: string, setCookieValues: string[]): string {
+  const kept = cookieHeader
+    .split(';')
+    .map((part) => part.trim())
+    .filter(
+      (part) =>
+        part.length > 0 &&
+        !part.startsWith('om_edge_epoch=') &&
+        !part.startsWith('om_edge_epochs='),
+    )
+  for (const sc of setCookieValues) {
+    const kv = sc.split(';')[0]?.trim() ?? ''
+    if (kv.startsWith('om_edge_epoch=') || kv.startsWith('om_edge_epochs=')) {
+      kept.push(kv)
+    }
+  }
+  return kept.join('; ')
+}
+
+function scheduleDealsCacheRewarm(params: {
+  request: Request
+  responseHeaders: Headers
+  url: URL
+  env: GatewayEnv
+  ctx: CloudflareExecutionContext
+}): void {
+  const { request, responseHeaders, url, env, ctx } = params
+  const rawCookie = request.headers.get('cookie') ?? ''
+  const setCookies =
+    (responseHeaders as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? []
+  const mergedCookie = stripEpochCookies(rawCookie, setCookies)
+  const callerAcceptLang = request.headers.get('accept-language') ?? 'en-US,en;q=0.9'
+  const callerAuth = request.headers.get('authorization')
+
+  ctx.waitUntil(
+    (async () => {
+      const warmPaths = [
+        '/api/customers/deals?page=1&pageSize=20',
+        '/api/customers/companies?page=1&pageSize=20',
+        '/api/customers/companies?page=1&pageSize=100&sortField=display_name&sortDir=asc',
+      ]
+
+      if (env.CRM_DB) {
+        try {
+          const token = extractBearerOrCookieJwt(request, readCookieMap(rawCookie))
+          const claims = token ? await verifyEdgeStaffJwt(token, env.JWT_SECRET) : null
+          if (claims?.tenantId) {
+            const rows = await env.CRM_DB.prepare(
+              `SELECT p.id AS pipeline_id, s.id AS stage_id
+               FROM customer_pipelines p
+               LEFT JOIN customer_pipeline_stages s ON s.pipeline_id = p.id
+               WHERE p.tenant_id = ? AND p.is_default = 1
+               ORDER BY s.position ASC
+               LIMIT 8`,
+            )
+              .bind(claims.tenantId)
+              .all<{ pipeline_id: string; stage_id: string | null }>()
+            for (const row of rows.results ?? []) {
+              if (row.pipeline_id && row.stage_id) {
+                warmPaths.push(
+                  `/api/customers/deals?page=1&pageSize=25&pipelineId=${encodeURIComponent(row.pipeline_id)}&pipelineStageId=${encodeURIComponent(row.stage_id)}&sortField=updatedAt&sortDir=desc`,
+                )
+              }
+            }
+          }
+        } catch {
+          // Best-effort pipeline stage discovery
+        }
+      }
+
+      for (const warmPath of warmPaths) {
+        try {
+          const warmUrl = new URL(warmPath, url.origin).toString()
+          const warmHeaders: Record<string, string> = {
+            'accept-language': callerAcceptLang,
+            'x-om-warmup': '1',
+            'x-next-url': warmPath.split('?')[0] ?? warmPath,
+          }
+          if (mergedCookie) warmHeaders.cookie = mergedCookie
+          if (callerAuth) warmHeaders.authorization = callerAuth
+          const warmReq = new Request(warmUrl, {
+            method: 'GET',
+            headers: warmHeaders,
+          })
+          const warmRes = await env.MERCATO_API_OPS.fetch(warmReq)
+          if (warmRes.status === 200) {
+            await maybePopulateEdgeCachesAfterUpstream({
+              request: warmReq,
+              env,
+              ctx,
+              response: warmRes,
+            })
+          }
+        } catch {
+          // Best-effort background re-warm
+        }
+      }
+    })(),
+  )
 }

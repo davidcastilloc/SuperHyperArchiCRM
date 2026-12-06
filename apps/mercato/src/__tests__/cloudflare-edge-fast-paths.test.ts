@@ -1085,4 +1085,114 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
     })
     expect(esRes).toBeNull()
   })
+
+  it('serves /api/customers/deals/aggregate directly from Edge D1 for single-currency scopes and delegates complex filters', async () => {
+    const { db: baseDb, ids } = createMockCrmD1()
+    const pipelineId = 'b1000000-0000-4000-8000-000000000001'
+    const stageNegotiation = 'b2000000-0000-4000-8000-000000000003'
+    const stageWon = 'b2000000-0000-4000-8000-000000000004'
+
+    const dbWithAggregate: CloudflareD1Database = {
+      ...baseDb,
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql)
+        if (!sql.includes('FROM currencies') && !sql.includes('SUM(value_amount)')) return stmt
+        return {
+          ...stmt,
+          bind(...binds: unknown[]) {
+            return {
+              ...stmt.bind(...binds),
+              async all<TRow = Record<string, unknown>>() {
+                if (sql.includes('FROM currencies')) {
+                  return {
+                    results: [{ code: 'USD' }] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                return {
+                  results: [
+                    {
+                      stage_id: stageNegotiation,
+                      currency: 'USD',
+                      total: 221000,
+                      count: 2,
+                      open_count: 2,
+                    },
+                    {
+                      stage_id: stageWon,
+                      currency: 'USD',
+                      total: 68500,
+                      count: 1,
+                      open_count: 0,
+                    },
+                  ] as unknown as TRow[],
+                  success: true,
+                  meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 2, rows_written: 0 },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+    const env: EdgeFastPathEnv = { CRM_DB: dbWithAggregate, JWT_SECRET: jwtSecret }
+    const ctx: CloudflareExecutionContext = { waitUntil() {}, passThroughOnException() {} }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const okRes = await tryServeEdgeFastPath({
+      request: new Request(
+        `https://crm.pc911itglobal.com/api/customers/deals/aggregate?pipelineId=${pipelineId}`,
+        { headers: { cookie: `auth_token=${token}` } },
+      ),
+      env,
+      ctx,
+    })
+    expect(okRes?.slice).toBe('mercato-edge')
+    expect(okRes?.response.status).toBe(200)
+    await expect(okRes?.response.json()).resolves.toEqual({
+      baseCurrencyCode: 'USD',
+      perStage: [
+        {
+          stageId: stageNegotiation,
+          count: 2,
+          openCount: 2,
+          totalInBaseCurrency: 221000,
+          totalInBaseCurrencyExact: '221000',
+          byCurrency: [{ currency: 'USD', total: 221000, totalExact: '221000', count: 2 }],
+          convertedAll: true,
+          missingRateCurrencies: [],
+        },
+        {
+          stageId: stageWon,
+          count: 1,
+          openCount: 0,
+          totalInBaseCurrency: 68500,
+          totalInBaseCurrencyExact: '68500',
+          byCurrency: [{ currency: 'USD', total: 68500, totalExact: '68500', count: 1 }],
+          convertedAll: true,
+          missingRateCurrencies: [],
+        },
+      ],
+    })
+
+    const filteredRes = await tryServeEdgeFastPath({
+      request: new Request(
+        `https://crm.pc911itglobal.com/api/customers/deals/aggregate?pipelineId=${pipelineId}&isStuck=true`,
+        { headers: { cookie: `auth_token=${token}` } },
+      ),
+      env,
+      ctx,
+    })
+    expect(filteredRes).toBeNull()
+  })
 })

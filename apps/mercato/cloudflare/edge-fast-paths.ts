@@ -3034,6 +3034,138 @@ async function handleCustomersPipelineStagesFastPath(
   return fastJsonResponse({ items, total: items.length })
 }
 
+async function handleDealsAggregateFastPath(
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  if (!hasAllFeatures(principal.features, ['customers.deals.view'], principal.isSuperAdmin)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (!principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Organization and tenant context required' }, 400)
+  }
+
+  for (const k of url.searchParams.keys()) {
+    if (k !== 'pipelineId') return null
+  }
+  const pipelineId = url.searchParams.get('pipelineId')
+  if (pipelineId !== null && !isValidUuid(pipelineId)) {
+    return fastJsonResponse({ error: 'Invalid query parameters' }, 400)
+  }
+
+  const primaryOrgId = principal.selectedOrgId ?? principal.effectiveOrgId
+  if (!primaryOrgId) return null
+
+  const orgIds = resolveScopeFilterOrgIds(principal)
+  const orgClause = buildOrgWhereClause('organization_id', orgIds)
+  const pipelineSql = pipelineId ? ' AND pipeline_id = ?' : ''
+  const dealBinds: unknown[] = [
+    principal.effectiveTenantId,
+    ...orgClause.params,
+    ...(pipelineId ? [pipelineId] : []),
+  ]
+
+  const [currRes, dealAggRes] = await d1.batch<Record<string, unknown>>([
+    d1
+      .prepare(
+        `SELECT UPPER(TRIM(code)) AS code
+         FROM currencies
+         WHERE tenant_id = ? AND organization_id = ? AND is_base = 1 AND is_active = 1 AND deleted_at IS NULL
+         LIMIT 2`,
+      )
+      .bind(principal.effectiveTenantId, primaryOrgId),
+    d1
+      .prepare(
+        `SELECT
+           pipeline_stage_id AS stage_id,
+           UPPER(TRIM(COALESCE(value_currency, ''))) AS currency,
+           COALESCE(SUM(value_amount), 0) AS total,
+           COUNT(*) AS count,
+           SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_count
+         FROM customer_deals
+         WHERE tenant_id = ?${orgClause.sql} AND deleted_at IS NULL${pipelineSql}
+         GROUP BY pipeline_stage_id, UPPER(TRIM(COALESCE(value_currency, '')))`,
+      )
+      .bind(...dealBinds),
+  ])
+
+  const currRows = currRes?.results ?? []
+  if (currRows.length > 1) return null
+  const rawBaseCode = currRows.length === 1 ? String(currRows[0]?.code ?? '').trim() : ''
+  const baseCurrencyCode = rawBaseCode.length > 0 ? rawBaseCode : null
+
+  const aggRows = dealAggRes?.results ?? []
+  const stageMap = new Map<
+    string,
+    {
+      stageId: string
+      count: number
+      openCount: number
+      totalSum: number
+      byCurrency: Array<{ currency: string; total: number; totalExact: string; count: number }>
+    }
+  >()
+
+  for (const row of aggRows) {
+    const currency = String(row.currency ?? '').trim()
+    if (baseCurrencyCode && currency && currency !== baseCurrencyCode) {
+      return null
+    }
+    const stageId = row.stage_id ? String(row.stage_id) : '__unassigned'
+    const rowTotal = Number(row.total ?? 0)
+    const rowCount = Number(row.count ?? 0)
+    const rowOpenCount = Number(row.open_count ?? 0)
+    if (!Number.isFinite(rowTotal) || !Number.isFinite(rowCount) || !Number.isFinite(rowOpenCount)) {
+      return null
+    }
+
+    let bucket = stageMap.get(stageId)
+    if (!bucket) {
+      bucket = {
+        stageId,
+        count: 0,
+        openCount: 0,
+        totalSum: 0,
+        byCurrency: [],
+      }
+      stageMap.set(stageId, bucket)
+    }
+    bucket.count += rowCount
+    bucket.openCount += rowOpenCount
+    bucket.totalSum += rowTotal
+    if (currency.length > 0) {
+      bucket.byCurrency.push({
+        currency,
+        total: rowTotal,
+        totalExact: String(rowTotal),
+        count: rowCount,
+      })
+    }
+  }
+
+  const perStage = Array.from(stageMap.values()).map((bucket) => {
+    const sortedByCurrency = bucket.byCurrency.slice().sort((a, b) => b.total - a.total)
+    const missingRateCurrencies = baseCurrencyCode ? [] : sortedByCurrency.map((c) => c.currency)
+    return {
+      stageId: bucket.stageId,
+      count: bucket.count,
+      openCount: bucket.openCount,
+      totalInBaseCurrency: baseCurrencyCode ? Math.round(bucket.totalSum) : 0,
+      totalInBaseCurrencyExact: baseCurrencyCode ? String(bucket.totalSum) : '0',
+      byCurrency: sortedByCurrency,
+      convertedAll: baseCurrencyCode !== null || sortedByCurrency.length === 0,
+      missingRateCurrencies,
+    }
+  })
+
+  return fastJsonResponse({ baseCurrencyCode, perStage })
+}
+
 const DICTIONARY_KIND_MAP: Readonly<Record<string, string>> = {
   statuses: 'status',
   sources: 'source',
@@ -4147,6 +4279,7 @@ export async function tryServeEdgeFastPath(params: {
     pathname === '/api/customers/dashboard/widgets/customer-todos' ||
     pathname === '/api/customers/pipelines' ||
     pathname === '/api/customers/pipeline-stages' ||
+    pathname === '/api/customers/deals/aggregate' ||
     pathname === '/api/customers/dictionaries/currency' ||
     pathname === '/api/auth/users' ||
     pathname === '/api/ai_assistant/ai/actions' ||
@@ -4223,6 +4356,9 @@ export async function tryServeEdgeFastPath(params: {
               break
             case '/api/customers/pipeline-stages':
               res = await handleCustomersPipelineStagesFastPath(url, d1, principal)
+              break
+            case '/api/customers/deals/aggregate':
+              res = await handleDealsAggregateFastPath(url, d1, principal)
               break
             case '/api/customers/dictionaries/currency':
               res = await handleCustomerCurrencyDictionaryFastPath(url, d1, principal)
