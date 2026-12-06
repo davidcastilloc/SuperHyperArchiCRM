@@ -625,7 +625,7 @@ git commit -m "feat(ci): add non-destructive archive/legacy-pnpm main branch pro
   }): Promise<{ readonly passed: boolean; readonly warmedUp: boolean; readonly summary: OpsSummaryPayload; readonly reasons: string[] }>
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `apps/mercato/src/__tests__/cloudflare-ops-slo-gate.test.ts`:
 
@@ -668,23 +668,23 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-ops-slo-gate.test.ts`
 Expected: FAIL with `Cannot find module '../../cloudflare/ops-slo-gate'`.
 
-- [ ] **Step 3: Implement `ops-slo-gate.ts`, `verify-ops-slo.mjs`, and `.github/workflows/cloudflare-deploy.yml`**
+- [x] **Step 3: Implement `ops-slo-gate.ts`, `verify-ops-slo.mjs`, and `.github/workflows/cloudflare-deploy.yml`**
 
 1. Create `apps/mercato/cloudflare/ops-slo-gate.ts`: check `/health` and `/api/docs/openapi`; poll `/api/ops/summary?window=${window}`; if `totalRequests < (minSamples ?? 5)`, fire `minSamples` requests with `x-ops-synthetic-probe: 1` (never `x-om-warmup: 1`), wait `settleDelayMs ?? 1_500`, re-poll, and enforce `totalRequests >= minSamples`, `errorCount5xx === 0`, `errorRatePct === 0`, and `p95Ms <= 200`.
 2. Create `scripts/cloudflare/verify-ops-slo.mjs` exiting `0` on pass and `1` on breach.
 3. Create `.github/workflows/cloudflare-deploy.yml` with jobs `verify` (repo guards, Jest suites, `< 10_485_760` bytes gzip slice budget), `deploy` (`push` only, D1 migrations + Worker deploys via GitHub Secrets), and `slo-gate` (`verify-ops-slo.mjs --window 15m`).
 
-- [ ] **Step 4: Run tests and repo guards to verify they pass**
+- [x] **Step 4: Run tests and repo guards to verify they pass**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-ops-slo-gate.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`2/2` tests green).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"

@@ -1,0 +1,125 @@
+name: Cloudflare Serverless Deploy & SLO Gate
+
+on:
+  push:
+    branches:
+      - main
+      - feat/cloudflare-serverless
+  pull_request:
+    branches:
+      - main
+      - feat/cloudflare-serverless
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Guards, Tests & Worker Size Budgets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & Corepack
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack & install dependencies
+        run: |
+          corepack enable
+          yarn install --immutable
+
+      - name: Build Cloudflare runtime & shared libraries
+        run: |
+          yarn --cwd packages/cloudflare-runtime build
+          yarn --cwd packages/shared build
+          yarn --cwd packages/queue build
+          yarn --cwd packages/queue-provider-cloudflare build
+          yarn --cwd packages/cache-provider-cloudflare-kv build
+          yarn --cwd packages/storage-r2 build
+
+      - name: Run repository hygiene & coupling guards
+        run: |
+          yarn check:dep-versions
+          yarn check:module-coupling --fail
+
+      - name: Run Cloudflare Worker & runtime Jest suites
+        run: |
+          yarn --cwd packages/cloudflare-runtime test
+          yarn --cwd packages/shared test src/lib/db/__tests__/d1Driver.test.ts src/lib/db/__tests__/d1StaticMetadata.test.ts
+          yarn --cwd apps/mercato test src/__tests__/cloudflare-access-hardening.test.ts src/__tests__/cloudflare-edge-email-transport.test.ts src/__tests__/cloudflare-edge-fast-paths.test.ts src/__tests__/cloudflare-edge-write-fast-paths.test.ts src/__tests__/cloudflare-main-promotion.test.ts src/__tests__/cloudflare-ops-slo-gate.test.ts
+          yarn --cwd apps/jobs-worker test
+
+      - name: Enforce < 10 MiB gzipped bundle ceiling on existing built slices
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const zlib = require("node:zlib");
+            const limit = 10 * 1024 * 1024;
+            for (const dir of ["apps/mercato/.open-next/split", "apps/jobs-worker/dist", "apps/agents-worker/dist"]) {
+              if (!fs.existsSync(dir)) continue;
+              for (const f of fs.readdirSync(dir)) {
+                if (!f.endsWith(".js") && !f.endsWith(".mjs")) continue;
+                const gz = zlib.gzipSync(fs.readFileSync(path.join(dir, f)), { level: 9 }).byteLength;
+                if (gz >= limit) throw new Error(`${f} exceeded 10 MiB gzip ceiling: ${gz}`);
+              }
+            }
+          '
+
+  deploy:
+    name: Deploy Migrations & Worker Slices
+    needs: verify
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & Corepack
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack & install dependencies
+        run: |
+          corepack enable
+          yarn install --immutable
+
+      - name: Apply remote D1 migrations
+        run: |
+          npx wrangler d1 migrations apply crm-edge-directory --remote --config apps/mercato/wrangler.jsonc
+          npx wrangler d1 migrations apply open-mercato-d1 --remote --config apps/mercato/wrangler.jsonc
+
+      - name: Deploy background and web Worker slices
+        run: |
+          yarn --cwd apps/jobs-worker deploy
+          yarn --cwd apps/agents-worker deploy
+          node apps/mercato/cloudflare/deploy-ext-and-web.mjs --all
+
+  slo-gate:
+    name: Post-Deploy /ops 15m SLO Gate
+    needs: deploy
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      OPS_SLO_BEARER_TOKEN: ${{ secrets.OPS_SLO_BEARER_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify /ops 15m SLO thresholds
+        run: |
+          node scripts/cloudflare/verify-ops-slo.mjs --url "${{ vars.APP_URL || 'https://crm.pc911itglobal.com' }}" --window 15m
