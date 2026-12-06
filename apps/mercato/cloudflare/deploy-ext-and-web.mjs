@@ -12,9 +12,11 @@ const esbuild = require(path.join(repoRoot, 'node_modules', 'esbuild'))
 const wranglerCli = path.join(repoRoot, 'node_modules', 'wrangler', 'bin', 'wrangler.js')
 const deployAll = process.argv.includes('--all')
 
+const DEFAULT_APP_URL = 'https://crm.pc911itglobal.com'
 const env = {
   ...process.env,
   CLOUDFLARE_ACCOUNT_ID: 'aedd0159259bcb5220041dfe0f088976',
+  APP_URL: (process.env.APP_URL || DEFAULT_APP_URL).replace(/\/+$/, ''),
   OPEN_NEXT_DEPLOY: 'true',
 }
 
@@ -82,6 +84,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
         import { runWithCloudflareContext } from '@open-mercato/cloudflare-runtime'
         let cached = null
         let activeKvRef = null
+        let activePublicOrigin = '${DEFAULT_APP_URL}'
         let fetchHookInstalled = false
         function ensureInternalDocsFetchHook() {
           if (fetchHookInstalled) return
@@ -93,7 +96,11 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
               if (parsed.pathname === '/api/docs/openapi' && activeKvRef) {
                 const spec = await activeKvRef.get('_om:openapi:v1')
                 if (spec) {
-                  return new Response(spec, {
+                  const rewritten = spec.replace(
+                    /http:\\/\\/localhost:3000\\b|https:\\/\\/mercato-web\\.pc911itservices\\.workers\\.dev\\b/g,
+                    activePublicOrigin,
+                  )
+                  return new Response(rewritten, {
                     status: 200,
                     headers: { 'content-type': 'application/json; charset=utf-8' },
                   })
@@ -108,6 +115,8 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
           if (globalThis.process) {
             globalThis.process.cpuUsage = () => ({ user: 0, system: 0 })
           }
+          const resolvedAppUrl = (typeof env.APP_URL === 'string' && env.APP_URL.length > 0 ? env.APP_URL : origin || '${DEFAULT_APP_URL}').replace(/\\/+$/, '')
+          activePublicOrigin = resolvedAppUrl
           const procEnv = globalThis.process?.env
           if (!procEnv) return
           procEnv.OPEN_MERCATO_RUNTIME ??= 'cloudflare'
@@ -115,7 +124,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
           if (typeof env.JWT_SECRET === 'string' && env.JWT_SECRET.length > 0) {
             procEnv.JWT_SECRET ??= env.JWT_SECRET
           }
-          procEnv.APP_URL = (typeof env.APP_URL === 'string' && env.APP_URL.length > 0 ? env.APP_URL : origin).replace(/\\/+$/, '')
+          procEnv.APP_URL = resolvedAppUrl
           procEnv.NEXT_PUBLIC_APP_URL = procEnv.APP_URL
           procEnv.DEMO_MODE = typeof env.DEMO_MODE === 'string' && env.DEMO_MODE.length > 0 ? env.DEMO_MODE : 'false'
           procEnv.SELF_SERVICE_ONBOARDING_ENABLED =
@@ -173,6 +182,9 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
 
 const openApiAssetPath = path.join(appDir, '.open-next', 'assets', '_om-assets', 'openapi.json')
 if (fs.existsSync(openApiAssetPath)) {
+  const parsedSpec = JSON.parse(fs.readFileSync(openApiAssetPath, 'utf8'))
+  parsedSpec.servers = [{ url: env.APP_URL, description: 'Cloudflare Workers Edge' }]
+  fs.writeFileSync(openApiAssetPath, JSON.stringify(parsedSpec), 'utf8')
   const kvPut = spawnSync(
     process.execPath,
     [

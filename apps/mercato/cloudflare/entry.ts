@@ -31,6 +31,17 @@ function hasCallerCredentials(request: Request): boolean {
   return /(?:^|;\s*)auth_token=[^;\s]+/.test(cookieHeader)
 }
 
+const DEFAULT_APP_URL = 'https://crm.pc911itglobal.com'
+const LEGACY_OPENAPI_ORIGIN_RE =
+  /http:\/\/localhost:3000\b|https:\/\/mercato-web\.pc911itservices\.workers\.dev\b/g
+
+function resolvePublicOrigin(env: GatewayEnv, fallbackOrigin: string): string {
+  const configured = typeof env.APP_URL === 'string' && env.APP_URL.trim().length > 0
+    ? env.APP_URL.trim()
+    : fallbackOrigin || DEFAULT_APP_URL
+  return configured.replace(/\/+$/, '')
+}
+
 function hydrateProcessEnvFromCloudflare(env: GatewayEnv, origin: string): void {
   const proc = (globalThis as { process?: { cpuUsage?: () => { user: number; system: number }; env?: Record<string, string | undefined> } }).process
   if (proc) {
@@ -43,7 +54,7 @@ function hydrateProcessEnvFromCloudflare(env: GatewayEnv, origin: string): void 
   if (typeof env.JWT_SECRET === 'string' && env.JWT_SECRET.length > 0) {
     procEnv.JWT_SECRET ??= env.JWT_SECRET
   }
-  procEnv.APP_URL = (typeof env.APP_URL === 'string' && env.APP_URL.length > 0 ? env.APP_URL : origin).replace(/\/+$/, '')
+  procEnv.APP_URL = resolvePublicOrigin(env, origin)
   procEnv.NEXT_PUBLIC_APP_URL = procEnv.APP_URL
   procEnv.DEMO_MODE = typeof env.DEMO_MODE === 'string' && env.DEMO_MODE.length > 0 ? env.DEMO_MODE : 'false'
   procEnv.SELF_SERVICE_ONBOARDING_ENABLED =
@@ -109,11 +120,12 @@ export default {
         }
 
         if (url.pathname === '/api/docs/openapi' && env.ASSETS) {
+          const publicOrigin = resolvePublicOrigin(env, url.origin)
           const assetUrl = new URL('/_om-assets/openapi.json', url.origin)
           const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: 'GET' }))
           if (assetRes.ok) {
             const rawText = await assetRes.text()
-            const rewritten = rawText.replace(/http:\/\/localhost:3000\b/g, url.origin)
+            const rewritten = rawText.replace(LEGACY_OPENAPI_ORIGIN_RE, publicOrigin)
             return withSecurityHeaders(
               new Response(rewritten, {
                 status: 200,
@@ -128,11 +140,12 @@ export default {
         }
 
         if (url.pathname === '/api/docs/markdown' && env.ASSETS) {
+          const publicOrigin = resolvePublicOrigin(env, url.origin)
           const assetUrl = new URL('/_om-assets/openapi.md', url.origin)
           const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: 'GET' }))
           if (assetRes.ok) {
             const rawMd = await assetRes.text()
-            const rewritten = rawMd.replace(/http:\/\/localhost:3000\b/g, url.origin)
+            const rewritten = rawMd.replace(LEGACY_OPENAPI_ORIGIN_RE, publicOrigin)
             return withSecurityHeaders(
               new Response(rewritten, {
                 status: 200,

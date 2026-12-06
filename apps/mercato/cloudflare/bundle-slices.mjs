@@ -196,7 +196,7 @@ const openApiSrc = path.join(appDir, '.mercato', 'generated', 'openapi.generated
 if (fs.existsSync(openApiSrc)) {
   const assetsOutDir = path.join(appDir, '.open-next', 'assets', '_om-assets')
   fs.mkdirSync(assetsOutDir, { recursive: true })
-  const prodOrigin = process.env.APP_URL || 'https://mercato-web.pc911itservices.workers.dev'
+  const prodOrigin = (process.env.APP_URL || 'https://crm.pc911itglobal.com').replace(/\/+$/, '')
   const parsedDoc = JSON.parse(fs.readFileSync(openApiSrc, 'utf8'))
   parsedDoc.servers = [{ url: prodOrigin, description: 'Cloudflare Workers Edge' }]
   fs.writeFileSync(path.join(assetsOutDir, 'openapi.json'), JSON.stringify(parsedDoc), 'utf8')

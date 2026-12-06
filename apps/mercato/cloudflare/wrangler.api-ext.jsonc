@@ -80,7 +80,7 @@
   },
   "vars": {
     "OPEN_MERCATO_RUNTIME": "cloudflare",
-    "APP_URL": "https://mercato-web.pc911itservices.workers.dev",
+    "APP_URL": "https://crm.pc911itglobal.com",
     "DEMO_MODE": "false",
     "SELF_SERVICE_ONBOARDING_ENABLED": "false",
     "CACHE_STRATEGY": "memory",

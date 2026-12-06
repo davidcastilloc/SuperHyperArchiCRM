@@ -42,6 +42,7 @@ type SsrWorkerEnv = OpenMercatoCloudflareEnv & {
 }
 
 let activeKvRef: { get(key: string): Promise<string | null> } | undefined
+let activePublicOrigin = 'https://crm.pc911itglobal.com'
 let fetchHookInstalled = false
 
 function ensureInternalDocsFetchHook(): void {
@@ -54,7 +55,11 @@ function ensureInternalDocsFetchHook(): void {
       if (parsed.pathname === '/api/docs/openapi' && activeKvRef) {
         const spec = await activeKvRef.get('_om:openapi:v1')
         if (spec) {
-          return new Response(spec, {
+          const rewritten = spec.replace(
+            /http:\/\/localhost:3000\b|https:\/\/mercato-web\.pc911itservices\.workers\.dev\b/g,
+            activePublicOrigin,
+          )
+          return new Response(rewritten, {
             status: 200,
             headers: { 'content-type': 'application/json; charset=utf-8' },
           })
@@ -69,6 +74,8 @@ function ensureInternalDocsFetchHook(): void {
 }
 
 function hydrateProcessEnv(env: SsrWorkerEnv, origin: string): void {
+  const resolvedAppUrl = (typeof env.APP_URL === 'string' && env.APP_URL.length > 0 ? env.APP_URL : origin || 'https://crm.pc911itglobal.com').replace(/\/+$/, '')
+  activePublicOrigin = resolvedAppUrl
   const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
   if (!procEnv) return
   procEnv.OPEN_MERCATO_RUNTIME ??= 'cloudflare'
@@ -76,7 +83,7 @@ function hydrateProcessEnv(env: SsrWorkerEnv, origin: string): void {
   if (typeof env.JWT_SECRET === 'string' && env.JWT_SECRET.length > 0) {
     procEnv.JWT_SECRET ??= env.JWT_SECRET
   }
-  procEnv.APP_URL = (typeof env.APP_URL === 'string' && env.APP_URL.length > 0 ? env.APP_URL : origin).replace(/\/+$/, '')
+  procEnv.APP_URL = resolvedAppUrl
   procEnv.NEXT_PUBLIC_APP_URL = procEnv.APP_URL
   procEnv.DEMO_MODE = typeof env.DEMO_MODE === 'string' && env.DEMO_MODE.length > 0 ? env.DEMO_MODE : 'false'
   procEnv.SELF_SERVICE_ONBOARDING_ENABLED =

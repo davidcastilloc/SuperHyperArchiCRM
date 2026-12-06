@@ -3,6 +3,8 @@
   "account_id": "aedd0159259bcb5220041dfe0f088976",
   "name": "mercato-web",
   "main": "cloudflare/entry.ts",
+  "workers_dev": true,
+  "routes": [{ "pattern": "crm.pc911itglobal.com", "custom_domain": true }],
   "upload_source_maps": false,
   "compatibility_date": "2026-11-23",
   "compatibility_flags": ["nodejs_compat"],
@@ -100,7 +102,7 @@
   },
   "vars": {
     "OPEN_MERCATO_RUNTIME": "cloudflare",
-    "APP_URL": "https://mercato-web.pc911itservices.workers.dev",
+    "APP_URL": "https://crm.pc911itglobal.com",
     "DEMO_MODE": "false",
     "SELF_SERVICE_ONBOARDING_ENABLED": "false",
     "CACHE_STRATEGY": "memory",
