@@ -352,6 +352,17 @@ const commonSdkShims = [
   ['node_modules/@ai-sdk/cohere/dist/index.mjs', 'export const createCohere = () => () => { throw new Error("Cohere disabled"); }; export const cohere = createCohere();'],
   ['node_modules/@ai-sdk/cohere/dist/index.js', 'export const createCohere = () => () => { throw new Error("Cohere disabled"); }; export const cohere = createCohere();'],
   ['node_modules/@opentelemetry/configuration/build/src/generated/validator.js', 'exports.validate = () => true;'],
+  ['node_modules/@opentelemetry/sdk-node/build/src/index.js', 'module.exports = { NodeSDK: class { start() {} async shutdown() {} } };'],
+  ['node_modules/@opentelemetry/exporter-prometheus/build/src/index.js', 'module.exports = { PrometheusExporter: class {} };'],
+  ['node_modules/@opentelemetry/exporter-metrics-otlp-http/build/src/index.js', 'module.exports = { OTLPMetricExporter: class {} };'],
+  ['node_modules/@opentelemetry/exporter-metrics-otlp-http/build/esm/index.js', 'export class OTLPMetricExporter {}'],
+  ['node_modules/@opentelemetry/exporter-metrics-otlp-http/build/esnext/index.js', 'export class OTLPMetricExporter {}'],
+  ['node_modules/@opentelemetry/exporter-logs-otlp-http/build/src/index.js', 'module.exports = { OTLPLogExporter: class {} };'],
+  ['node_modules/@opentelemetry/exporter-logs-otlp-http/build/esm/index.js', 'export class OTLPLogExporter {}'],
+  ['node_modules/@opentelemetry/exporter-logs-otlp-http/build/esnext/index.js', 'export class OTLPLogExporter {}'],
+  ['node_modules/@opentelemetry/exporter-trace-otlp-http/build/src/index.js', 'module.exports = { OTLPTraceExporter: class {} };'],
+  ['node_modules/@opentelemetry/exporter-trace-otlp-http/build/esm/index.js', 'export class OTLPTraceExporter {}'],
+  ['node_modules/@opentelemetry/exporter-trace-otlp-http/build/esnext/index.js', 'export class OTLPTraceExporter {}'],
   ['node_modules/@grpc/grpc-js/build/src/index.js', 'module.exports = { credentials: { createSsl: () => ({}), createInsecure: () => ({}) }, Metadata: class {}, status: {} };'],
   ['node_modules/bullmq/dist/esm/index.js', 'export class Queue {} export class Worker {} export class QueueEvents {} export class FlowProducer {}'],
   ['node_modules/bullmq/dist/cjs/index.js', 'module.exports = { Queue: class {}, Worker: class {}, QueueEvents: class {}, FlowProducer: class {} };'],
@@ -372,7 +383,6 @@ const commonSdkShims = [
 ]
 
 const apiOnlyShims = [
-  ['node_modules/next/dist/compiled/next-server/app-page.runtime.prod.js', 'module.exports = {};'],
   ['node_modules/next/dist/compiled/next-server/app-page-experimental.runtime.prod.js', 'module.exports = {};'],
   ['node_modules/next/dist/compiled/next-server/app-page-turbo.runtime.prod.js', 'module.exports = {};'],
   ['node_modules/next/dist/compiled/next-server/app-page-turbo-experimental.runtime.prod.js', 'module.exports = {};'],
