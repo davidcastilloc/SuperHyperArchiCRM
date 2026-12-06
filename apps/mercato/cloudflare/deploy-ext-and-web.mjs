@@ -51,7 +51,6 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
         'deploy',
         tmpPayloadTs,
         '--dry-run',
-        '--minify',
         '--outdir',
         distDir,
         '--config',
@@ -64,7 +63,18 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
     fs.rmSync(tmpPayloadTs, { force: true })
   }
 
-  fs.renameSync(path.join(distDir, `_tmp-${name}-payload.js`), path.join(distDir, 'payload.mjs'))
+  const payloadPath = path.join(distDir, 'payload.mjs')
+  fs.renameSync(path.join(distDir, `_tmp-${name}-payload.js`), payloadPath)
+  await esbuild.build({
+    entryPoints: [payloadPath],
+    outfile: payloadPath,
+    allowOverwrite: true,
+    bundle: false,
+    minify: true,
+    keepNames: true,
+    format: 'esm',
+    target: 'es2022',
+  })
 
   await esbuild.build({
     stdin: {
@@ -121,6 +131,10 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
           async fetch(request, env, ctx) {
             activeKvRef = env.CACHE_KV ?? null
             ensureInternalDocsFetchHook()
+            const reqTz = request.headers.get('x-cf-timezone')
+            if (reqTz && globalThis.process?.env) {
+              globalThis.process.env.TZ = reqTz
+            }
             hydrateProcessEnv(env, new URL(request.url).origin)
             cached ??= await import('./payload.mjs')
             return runWithCloudflareContext({ env, ctx }, () =>

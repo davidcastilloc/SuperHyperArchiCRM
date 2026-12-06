@@ -95,6 +95,10 @@ export default {
   ): Promise<Response> {
     activeKvRef = env.CACHE_KV
     ensureInternalDocsFetchHook()
+    const reqTz = request.headers.get('x-cf-timezone')
+    if (reqTz && globalThis.process?.env) {
+      globalThis.process.env.TZ = reqTz
+    }
     hydrateProcessEnv(env, new URL(request.url).origin)
     await ensureInitialized()
     return runWithCloudflareContext({ env, ctx }, () =>

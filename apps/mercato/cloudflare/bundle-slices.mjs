@@ -228,10 +228,13 @@ const apiShardOnlyRouteFiles = ['app/api/[...slug]/route.js', 'instrumentation.j
 
 const catchAllRel = 'app/api/[...slug]/route.js'
 const origCatchAllCode = fs.readFileSync(path.join(fnServerDir, catchAllRel), 'utf8')
-const coreCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k < 'bu' && k !== 'attachments')
+const coreCatchAllCode = filterApiCatchAllShards(
+  origCatchAllCode,
+  (k) => k < 'bu' && k !== 'attachments' && k !== 'audit_logs',
+)
 const opsCatchAllCode = filterApiCatchAllShards(
   origCatchAllCode,
-  (k) => k === 'attachments' || (k >= 'bu' && k < 'p'),
+  (k) => k === 'attachments' || k === 'audit_logs' || (k >= 'bu' && k < 'p'),
 )
 const extCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k >= 'p')
 
@@ -363,7 +366,7 @@ async function buildSlice(outName, keepChunkSet, extraShims, customizeFn) {
   }
   preserveAwilixDiMetadata(keepChunkSet)
   customizeFn()
-  await bundleServer(options, { minify: true, sourceDir: appDir })
+  await bundleServer(options, { minify: false, sourceDir: appDir })
   stripBase64ImagesToStaticAssets(generatedHandlerPath)
   await minifyHandlerPreservingNames(generatedHandlerPath)
   fs.copyFileSync(generatedHandlerPath, path.join(splitOutDir, outName))

@@ -146,6 +146,10 @@ export default {
           }
         }
 
+        if (url.pathname === '/api/auth/feature-check' && request.method === 'POST' && !hasCallerCredentials(request)) {
+          return withSecurityHeaders(Response.json({ ok: false, granted: [], userId: '' }, { status: 200 }))
+        }
+
         if (url.pathname === '/api/communication_channels/me/channels' && request.method === 'GET') {
           if (!hasCallerCredentials(request)) {
             return withSecurityHeaders(Response.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -211,9 +215,13 @@ export default {
           return withSecurityHeaders(mcpUpstream)
         }
 
-        // Propagate x-next-url header expected by Open Mercato layouts (replaces Node proxy.ts)
+        // Propagate x-next-url and client timezone headers expected by Open Mercato SSR layouts
         const forwardHeaders = new Headers(request.headers)
         forwardHeaders.set('x-next-url', url.pathname)
+        const cfTimezone = (request as Request & { cf?: { timezone?: unknown } }).cf?.timezone
+        if (typeof cfTimezone === 'string' && cfTimezone.length > 0 && !forwardHeaders.has('x-cf-timezone')) {
+          forwardHeaders.set('x-cf-timezone', cfTimezone)
+        }
         const forwardReq = new Request(request.url, {
           method: request.method,
           headers: forwardHeaders,
@@ -224,9 +232,13 @@ export default {
         let upstream: Response
         if (url.pathname.startsWith('/api/')) {
           const apiSeg = url.pathname.split('/').filter(Boolean)[1]?.toLowerCase() ?? ''
-          if (apiSeg === 'healthz' || apiSeg === 'dev-runtime' || (apiSeg < 'bu' && apiSeg !== 'attachments')) {
+          if (
+            apiSeg === 'healthz' ||
+            apiSeg === 'dev-runtime' ||
+            (apiSeg < 'bu' && apiSeg !== 'attachments' && apiSeg !== 'audit_logs')
+          ) {
             upstream = await env.MERCATO_API.fetch(forwardReq)
-          } else if (apiSeg === 'attachments' || apiSeg < 'p') {
+          } else if (apiSeg === 'attachments' || apiSeg === 'audit_logs' || apiSeg < 'p') {
             upstream = await env.MERCATO_API_OPS.fetch(forwardReq)
           } else {
             upstream = await env.MERCATO_API_EXT.fetch(forwardReq)
