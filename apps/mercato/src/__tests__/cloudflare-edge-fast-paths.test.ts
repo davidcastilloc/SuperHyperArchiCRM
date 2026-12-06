@@ -325,6 +325,103 @@ function createMockCrmD1() {
         return makeResult([])
       }
 
+      if (q.includes('FROM customer_pipelines')) {
+        return makeResult([
+          {
+            id: '77777777-7777-4777-8777-777777777777',
+            name: 'Enterprise Sales Pipeline',
+            is_default: 1,
+            stage_probabilities_enabled: 1,
+            organization_id: ORG_A1,
+            tenant_id: TENANT_A,
+            created_at: '2026-12-06T01:00:00.000Z',
+            updated_at: '2026-12-06T01:00:00.000Z',
+          },
+        ] as unknown as TRow[])
+      }
+
+      if (q.includes('FROM customer_pipeline_stages')) {
+        return makeResult([
+          {
+            id: '88888888-8888-4888-8888-888888888888',
+            pipeline_id: '77777777-7777-4777-8777-777777777777',
+            name: 'Qualification',
+            position: 0,
+            default_probability: 25,
+            organization_id: ORG_A1,
+            tenant_id: TENANT_A,
+            created_at: '2026-12-06T01:00:00.000Z',
+            updated_at: '2026-12-06T01:00:00.000Z',
+          },
+        ] as unknown as TRow[])
+      }
+
+      if (q.includes('FROM customer_settings')) {
+        return makeResult([])
+      }
+
+      if (q.includes('FROM customer_dictionary_entries')) {
+        if (q.includes("kind = 'pipeline_stage'")) {
+          return makeResult([
+            {
+              normalized_value: 'qualification',
+              color: '#38bdf8',
+              icon: 'sparkles',
+            },
+          ] as unknown as TRow[])
+        }
+        return makeResult([])
+      }
+
+      if (q.includes('FROM roles WHERE deleted_at IS NULL')) {
+        return makeResult([
+          {
+            id: ROLE_SUPER,
+            name: 'SuperAdmin',
+            tenant_id: TENANT_A,
+          },
+        ] as unknown as TRow[])
+      }
+
+      if (q.includes('FROM perspectives') || q.includes('FROM role_perspectives')) {
+        return makeResult([])
+      }
+
+      if (q.includes("FROM custom_field_values WHERE entity_id = 'auth:user'")) {
+        return makeResult([{ cnt: 0 }] as unknown as TRow[])
+      }
+
+      if (q.includes('SELECT COUNT(*) AS cnt FROM users u')) {
+        return makeResult([{ cnt: 1 }] as unknown as TRow[])
+      }
+
+      if (q.includes('FROM users u LEFT JOIN organizations o')) {
+        return makeResult([
+          {
+            id: USER_ADMIN,
+            email: 'admin@pc911.cloud',
+            name: 'PC911 Cloud Admin',
+            organization_id: ORG_A1,
+            org_name: 'LATAM Enterprise Division',
+            tenant_id: TENANT_A,
+            tenant_name: 'PC911 Global Cloud',
+            password_hash: '$2b$10$hash',
+            is_confirmed: 1,
+            updated_at: '2026-12-06T01:00:00.000Z',
+          },
+        ] as unknown as TRow[])
+      }
+
+      if (q.includes('SELECT ur.user_id, r.id AS role_id, r.name AS role_name FROM user_roles ur')) {
+        return makeResult([
+          {
+            user_id: USER_ADMIN,
+            role_id: ROLE_SUPER,
+            role_name: 'SuperAdmin',
+          },
+        ] as unknown as TRow[])
+      }
+
       return makeResult([])
     },
   })
@@ -614,7 +711,125 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
     expect(revokedRes?.response.status).toBe(401)
   })
 
-  it('guarantees read-your-writes consistency via per-tenant mutation epoch invalidation', async () => {
+  it('serves pipelines, pipeline-stages, dictionaries, perspectives, auth/users, session/refresh, and root router directly from Edge D1', async () => {
+    const { db, ids } = createMockCrmD1()
+    const ctx: CloudflareExecutionContext = { waitUntil() {}, passThroughOnException() {} }
+    const env: EdgeFastPathEnv = { CRM_DB: db, JWT_SECRET: jwtSecret }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+    const headers = { cookie: `auth_token=${token}; session_token=live-sess-token` }
+
+    // 1. Pipelines
+    const pipeRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/customers/pipelines', { headers }),
+      env,
+      ctx,
+    })
+    expect(pipeRes?.slice).toBe('mercato-edge')
+    const pipeJson = (await pipeRes!.response.json()) as { items: Array<{ name: string; isDefault: boolean }>; total: number }
+    expect(pipeJson.total).toBe(1)
+    expect(pipeJson.items[0]?.name).toBe('Enterprise Sales Pipeline')
+    expect(pipeJson.items[0]?.isDefault).toBe(true)
+
+    // 2. Pipeline stages (physical name/position -> JSON label/order + dictionary color/icon)
+    const stagesRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/customers/pipeline-stages', { headers }),
+      env,
+      ctx,
+    })
+    expect(stagesRes?.slice).toBe('mercato-edge')
+    const stagesJson = (await stagesRes!.response.json()) as {
+      items: Array<{ label: string; order: number; defaultProbability: number; color: string }>
+    }
+    expect(stagesJson.items[0]).toMatchObject({
+      label: 'Qualification',
+      order: 0,
+      defaultProbability: 25,
+      color: '#38bdf8',
+    })
+
+    // 3. Customer dictionaries
+    const dictRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/customers/dictionaries/deal-statuses', {
+        headers,
+      }),
+      env,
+      ctx,
+    })
+    expect(dictRes?.slice).toBe('mercato-edge')
+    expect(await dictRes!.response.json()).toEqual({ sortMode: 'label_asc', items: [] })
+
+    // 4. Table perspectives
+    const perspRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/perspectives/customers.deals.list', {
+        headers,
+      }),
+      env,
+      ctx,
+    })
+    expect(perspRes?.slice).toBe('mercato-edge')
+    const perspJson = (await perspRes!.response.json()) as {
+      tableId: string
+      canApplyToRoles: boolean
+      roles: Array<{ name: string }>
+    }
+    expect(perspJson.tableId).toBe('customers.deals.list')
+    expect(perspJson.canApplyToRoles).toBe(true)
+    expect(perspJson.roles[0]?.name).toBe('SuperAdmin')
+
+    // 5. Auth users list
+    const usersRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/auth/users?pageSize=100', {
+        headers: { cookie: `${headers.cookie}; om_selected_tenant=${ids.TENANT_A}` },
+      }),
+      env,
+      ctx,
+    })
+    expect(usersRes?.slice).toBe('mercato-edge')
+    const usersJson = (await usersRes!.response.json()) as {
+      items: Array<{ email: string; organizationName: string }>
+      total: number
+      isSuperAdmin: boolean
+    }
+    expect(usersJson.total).toBe(1)
+    expect(usersJson.isSuperAdmin).toBe(true)
+    expect(usersJson.items[0]?.email).toBe('admin@pc911.cloud')
+    expect(usersJson.items[0]?.organizationName).toBe('LATAM Enterprise Division')
+
+    // 6. Fast session/refresh redirect when auth_token + session_token are already valid
+    const refreshRes = await tryServeEdgeFastPath({
+      request: new Request(
+        'https://crm.pc911itglobal.com/api/auth/session/refresh?redirect=%2Fbackend',
+        { headers },
+      ),
+      env,
+      ctx,
+    })
+    expect(refreshRes?.slice).toBe('mercato-edge')
+    expect(refreshRes?.response.status).toBe(302)
+    expect(refreshRes?.response.headers.get('location')).toBe(
+      'https://crm.pc911itglobal.com/backend',
+    )
+
+    // 7. Root / pure router redirect
+    const rootAnon = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/'),
+      env,
+      ctx,
+    })
+    expect(rootAnon?.response.status).toBe(307)
+    expect(rootAnon?.response.headers.get('location')).toBe('https://crm.pc911itglobal.com/start')
+  })
+
+  it('guarantees domain-scoped read-your-writes invalidation, /login?role=superadmin cache hits, and RSC redirect safety', async () => {
     const { db, ids } = createMockCrmD1()
     const kv = createInMemoryKv()
     const pending: Promise<unknown>[] = []
@@ -637,28 +852,49 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
       jwtSecret,
     )
 
-    // 1. Populate AI tools metadata edge cache
-    const toolsReq = new Request('https://crm.pc911itglobal.com/api/ai_assistant/tools', {
-      headers: { cookie: `auth_token=${token}` },
-    })
-    expect(await tryServeEdgeFastPath({ request: toolsReq, env, ctx })).toBeNull()
-
+    // 1. Populate both entities/definitions ('entities') and deals ('deals') edge caches
+    const defsReq = new Request(
+      'https://crm.pc911itglobal.com/api/entities/definitions?entityId=customers%3Acustomer_deal',
+      { headers: { cookie: `auth_token=${token}` } },
+    )
+    const dealsListReq = new Request(
+      'https://crm.pc911itglobal.com/api/customers/deals?page=1&pageSize=20',
+      { headers: { cookie: `auth_token=${token}` } },
+    )
     await maybePopulateEdgeCachesAfterUpstream({
-      request: toolsReq,
+      request: defsReq,
       env,
       ctx,
-      response: Response.json({ tools: [{ name: 'customers.search_deals' }] }),
+      response: Response.json({ items: [], fieldsetsByEntity: {} }),
+    })
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: dealsListReq,
+      env,
+      ctx,
+      response: Response.json({ items: [{ id: 'd1' }], total: 1, totalPages: 1 }),
     })
     await Promise.all(pending.splice(0))
 
-    // Second GET hits edge-cache immediately
-    const cachedHit = await tryServeEdgeFastPath({ request: toolsReq, env, ctx })
-    expect(cachedHit?.slice).toBe('edge-cache')
-    expect(cachedHit?.response.headers.get('x-om-fast-path')).toBe('edge-cache')
-    expect(await cachedHit!.response.json()).toEqual({ tools: [{ name: 'customers.search_deals' }] })
+    expect((await tryServeEdgeFastPath({ request: defsReq, env, ctx }))?.slice).toBe('edge-cache')
+    expect((await tryServeEdgeFastPath({ request: dealsListReq, env, ctx }))?.slice).toBe('edge-cache')
 
-    // 2. Any mutating POST bumps the tenant epoch and evicts stale cached responses
-    const mutRes = await bumpTenantMutationEpoch({
+    // 2. Mutating interactions (todos) bumps ONLY 'interactions' — keeping 'entities' & 'deals' warm!
+    const interactionMut = await bumpTenantMutationEpoch({
+      request: new Request('https://crm.pc911itglobal.com/api/customers/interactions', {
+        method: 'POST',
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+      response: Response.json({ id: 'todo-1' }, { status: 201 }),
+    })
+    await Promise.all(pending.splice(0))
+    expect(interactionMut.headers.get('x-om-mutated-domains')).toBe('interactions')
+    expect((await tryServeEdgeFastPath({ request: defsReq, env, ctx }))?.slice).toBe('edge-cache')
+    expect((await tryServeEdgeFastPath({ request: dealsListReq, env, ctx }))?.slice).toBe('edge-cache')
+
+    // 3. Mutating deals bumps 'deals' (evicting dealsListReq immediately) while keeping 'entities' warm!
+    const dealMut = await bumpTenantMutationEpoch({
       request: new Request('https://crm.pc911itglobal.com/api/customers/deals', {
         method: 'POST',
         headers: { cookie: `auth_token=${token}` },
@@ -668,38 +904,96 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
       response: Response.json({ id: 'new-deal' }, { status: 201 }),
     })
     await Promise.all(pending.splice(0))
-    expect(mutRes.headers.get('x-om-tenant-epoch')).toBeTruthy()
-    expect(mutRes.headers.get('set-cookie')).toContain('om_edge_epoch=')
+    expect(dealMut.headers.get('x-om-mutated-domains')).toBe('deals')
+    expect(dealMut.headers.get('set-cookie')).toContain('om_edge_epochs=')
+    expect(await tryServeEdgeFastPath({ request: dealsListReq, env, ctx })).toBeNull()
+    expect((await tryServeEdgeFastPath({ request: defsReq, env, ctx }))?.slice).toBe('edge-cache')
 
-    // Subsequent GET misses old epoch cache so fresh upstream data is fetched
-    expect(await tryServeEdgeFastPath({ request: toolsReq, env, ctx })).toBeNull()
-
-    // 3. Unauthenticated public HTML shell (/start) caches cleanly and skips authenticated users
-    const startReq = new Request('https://crm.pc911itglobal.com/start')
-    expect(await tryServeEdgeFastPath({ request: startReq, env, ctx })).toBeNull()
+    // 4. Unauthenticated /login?role=superadmin caches per-(locale, query) avoiding React #418 hydration mismatch
+    const loginRoleReq = new Request('https://crm.pc911itglobal.com/login?role=superadmin', {
+      headers: { 'accept-language': 'en-US,en;q=0.9' },
+    })
     await maybePopulateEdgeCachesAfterUpstream({
-      request: startReq,
+      request: loginRoleReq,
       env,
       ctx,
-      response: new Response('<!doctype html><html><body>Start</body></html>', {
+      response: new Response('<!doctype html><html lang="en"><body>Login SuperAdmin EN</body></html>', {
         status: 200,
         headers: { 'content-type': 'text/html; charset=utf-8' },
       }),
     })
     await Promise.all(pending.splice(0))
 
-    const startHit = await tryServeEdgeFastPath({ request: startReq, env, ctx })
-    expect(startHit?.slice).toBe('edge-cache')
-    expect(await startHit!.response.text()).toContain('Start')
-
-    // Authenticated request to /start is NEVER served from anonymous HTML cache
-    const authedStart = await tryServeEdgeFastPath({
-      request: new Request('https://crm.pc911itglobal.com/start', {
-        headers: { cookie: `auth_token=${token}` },
+    // Spanish visitor or bare /login does NOT receive ?role=superadmin English HTML
+    const loginEsMiss = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/login?role=superadmin', {
+        headers: { 'accept-language': 'es-ES,es;q=0.9' },
       }),
       env,
       ctx,
     })
-    expect(authedStart).toBeNull()
+    expect(loginEsMiss).toBeNull()
+    const loginBareMiss = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/login', {
+        headers: { 'accept-language': 'en-US,en;q=0.9' },
+      }),
+      env,
+      ctx,
+    })
+    expect(loginBareMiss).toBeNull()
+
+    const loginRoleHit = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/login?role=superadmin', {
+        headers: { 'accept-language': 'en-US,en;q=0.9' },
+      }),
+      env,
+      ctx,
+    })
+    expect(loginRoleHit?.slice).toBe('edge-cache')
+    expect(await loginRoleHit!.response.text()).toContain('Login SuperAdmin EN')
+
+    // 5. Authenticated /backend RSC refuses to cache poisoned NEXT_REDIRECT streams, caches clean RSC
+    const backendRscReq = new Request('https://crm.pc911itglobal.com/backend?_rsc=abc12', {
+      headers: {
+        cookie: `auth_token=${token}`,
+        rsc: '1',
+        'next-router-state-tree': '%5B%22%22%5D',
+      },
+    })
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: backendRscReq,
+      env,
+      ctx,
+      response: new Response('0:["$","NEXT_REDIRECT;/api/auth/session/refresh?redirect=/backend"]', {
+        status: 200,
+        headers: { 'content-type': 'text/x-component; charset=utf-8' },
+      }),
+    })
+    await Promise.all(pending.splice(0))
+    expect(await tryServeEdgeFastPath({ request: backendRscReq, env, ctx })).toBeNull()
+
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: backendRscReq,
+      env,
+      ctx,
+      response: new Response('0:["$","main",null,{"children":"DashboardScreen"}]', {
+        status: 200,
+        headers: { 'content-type': 'text/x-component; charset=utf-8' },
+      }),
+    })
+    await Promise.all(pending.splice(0))
+    const cleanRscHit = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/backend?_rsc=xyz99', {
+        headers: {
+          cookie: `auth_token=${token}`,
+          rsc: '1',
+          'next-router-state-tree': '%5B%22%22%5D',
+        },
+      }),
+      env,
+      ctx,
+    })
+    expect(cleanRscHit?.slice).toBe('edge-cache')
+    expect(await cleanRscHit!.response.text()).toContain('DashboardScreen')
   })
 })

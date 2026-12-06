@@ -11,6 +11,7 @@ import { runWithCloudflareRequestContext } from '../.open-next/cloudflare/init.j
 import { maybeGetSkewProtectionResponse } from '../.open-next/cloudflare/skew-protection.js'
 import {
   bumpTenantMutationEpoch,
+  isEdgeCacheableMetadataGet,
   maybePopulateEdgeCachesAfterUpstream,
   tryServeEdgeFastPath,
 } from './edge-fast-paths'
@@ -103,6 +104,157 @@ function hydrateProcessEnvFromCloudflare(env: GatewayEnv, origin: string): void 
   } else {
     delete procEnv.OPENAI_BASE_URL
   }
+}
+
+const FALLBACK_FAVICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f172a"/><path d="M8 22V10l8 6 8-6v12h-3v-6.5l-5 3.8-5-3.8V22H8z" fill="#38bdf8"/></svg>'
+
+interface BufferedResponseSnapshot {
+  status: number
+  statusText: string
+  headers: Array<[string, string]>
+  body: ArrayBuffer
+}
+
+// Priority SSR stream gate: keeps speculative Next.js Link _rsc prefetches from
+// stampeding MERCATO_SSR while an interactive page/RSC navigation (e.g. post-login
+// BackendIndex getAuthFromCookies()) is mid-render.
+let activeSsrNavStreams = 0
+let lastSsrNavCompletedAtMs = 0
+let ssrPrefetchQueueTail: Promise<void> = Promise.resolve()
+const inflightSsrPrefetchMap = new Map<string, Promise<BufferedResponseSnapshot>>()
+const inflightReadApiMap = new Map<string, Promise<BufferedResponseSnapshot>>()
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function isSpeculativeSsrPrefetch(request: Request, url: URL): boolean {
+  if (request.method.toUpperCase() !== 'GET') return false
+  if (url.pathname.startsWith('/api/')) return false
+  if (request.headers.get('next-router-prefetch') === '1') return true
+  if (request.headers.has('next-router-segment-prefetch')) return true
+  const purpose = `${request.headers.get('purpose') ?? ''} ${request.headers.get('sec-purpose') ?? ''}`.toLowerCase()
+  return purpose.includes('prefetch')
+}
+
+function snapshotToResponse(snap: BufferedResponseSnapshot): Response {
+  return new Response(snap.body.slice(0), {
+    status: snap.status,
+    statusText: snap.statusText,
+    headers: new Headers(snap.headers),
+  })
+}
+
+async function responseToSnapshot(res: Response): Promise<BufferedResponseSnapshot> {
+  const body = await res.arrayBuffer()
+  const headers: Array<[string, string]> = []
+  res.headers.forEach((value, key) => {
+    headers.push([key, value])
+  })
+  return {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+    body,
+  }
+}
+
+async function waitForInteractiveSsrIdle(maxWaitMs = 3_500): Promise<void> {
+  const deadline = Date.now() + maxWaitMs
+  while (Date.now() < deadline) {
+    if (activeSsrNavStreams <= 0 && Date.now() - lastSsrNavCompletedAtMs >= 250) {
+      return
+    }
+    await sleepMs(40)
+  }
+}
+
+async function runSpeculativeSsrPrefetchSerialized(
+  key: string,
+  task: () => Promise<Response>,
+): Promise<Response> {
+  const existing = inflightSsrPrefetchMap.get(key)
+  if (existing) {
+    return snapshotToResponse(await existing)
+  }
+
+  let releaseSlot!: () => void
+  const prevTail = ssrPrefetchQueueTail
+  ssrPrefetchQueueTail = new Promise<void>((resolve) => {
+    releaseSlot = resolve
+  })
+
+  const runPromise = (async (): Promise<BufferedResponseSnapshot> => {
+    await prevTail
+    try {
+      await waitForInteractiveSsrIdle(3_500)
+      const res = await task()
+      return await responseToSnapshot(res)
+    } finally {
+      releaseSlot()
+    }
+  })()
+
+  inflightSsrPrefetchMap.set(key, runPromise)
+  try {
+    const snap = await runPromise
+    return snapshotToResponse(snap)
+  } finally {
+    inflightSsrPrefetchMap.delete(key)
+  }
+}
+
+async function coalesceReadApiUpstream(
+  key: string,
+  task: () => Promise<Response>,
+): Promise<Response> {
+  const existing = inflightReadApiMap.get(key)
+  if (existing) {
+    return snapshotToResponse(await existing)
+  }
+  const runPromise = (async (): Promise<BufferedResponseSnapshot> => {
+    const res = await task()
+    return responseToSnapshot(res)
+  })()
+  inflightReadApiMap.set(key, runPromise)
+  try {
+    const snap = await runPromise
+    return snapshotToResponse(snap)
+  } finally {
+    inflightReadApiMap.delete(key)
+  }
+}
+
+function trackInteractiveSsrStream(response: Response, ctx: CloudflareExecutionContext): Response {
+  if (!response.body) {
+    activeSsrNavStreams = Math.max(0, activeSsrNavStreams - 1)
+    lastSsrNavCompletedAtMs = Date.now()
+    return response
+  }
+
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    clearTimeout(safetyTimer)
+    activeSsrNavStreams = Math.max(0, activeSsrNavStreams - 1)
+    lastSsrNavCompletedAtMs = Date.now()
+  }
+  const safetyTimer = setTimeout(release, 8_000)
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
+  ctx.waitUntil(
+    response.body
+      .pipeTo(writable)
+      .catch(() => {})
+      .finally(release),
+  )
+
+  return new Response(readable, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: new Headers(response.headers),
+  })
 }
 
 function withSecurityHeaders(response: Response): Response {
@@ -297,6 +449,43 @@ export default {
             return finalize(mcpUpstream, 'mercato-agents')
           }
 
+          if (
+            url.pathname === '/favicon.ico' &&
+            (request.method === 'GET' || request.method === 'HEAD')
+          ) {
+            if (env.ASSETS) {
+              try {
+                const iconAsset = await env.ASSETS.fetch(
+                  new Request(new URL('/open-mercato.svg', url.origin).toString(), { method: 'GET' }),
+                )
+                if (iconAsset.ok) {
+                  return finalize(
+                    new Response(request.method === 'HEAD' ? null : iconAsset.body, {
+                      status: 200,
+                      headers: {
+                        'content-type': 'image/svg+xml',
+                        'cache-control': 'public, max-age=86400',
+                      },
+                    }),
+                    'gateway',
+                  )
+                }
+              } catch {
+                // Fall through to inline SVG icon
+              }
+            }
+            return finalize(
+              new Response(request.method === 'HEAD' ? null : FALLBACK_FAVICON_SVG, {
+                status: 200,
+                headers: {
+                  'content-type': 'image/svg+xml',
+                  'cache-control': 'public, max-age=86400',
+                },
+              }),
+              'gateway',
+            )
+          }
+
           // Edge D1 / Cache / SSE Fast-Paths (< 5ms–50ms, bypassing cold MikroORM DI boot)
           const fastResult = await tryServeEdgeFastPath({ request, env, ctx })
           if (fastResult) {
@@ -310,42 +499,140 @@ export default {
           if (typeof cfTimezone === 'string' && cfTimezone.length > 0 && !forwardHeaders.has('x-cf-timezone')) {
             forwardHeaders.set('x-cf-timezone', cfTimezone)
           }
-          const forwardReq = new Request(request.url, {
-            method: request.method,
-            headers: forwardHeaders,
-            body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
-            redirect: 'manual',
-          })
+          const buildForwardRequest = () =>
+            new Request(request.url, {
+              method: request.method,
+              headers: forwardHeaders,
+              body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+              redirect: 'manual',
+            })
 
           let upstream: Response
           let targetSlice: string
           if (url.pathname.startsWith('/api/')) {
             const apiSeg = url.pathname.split('/').filter(Boolean)[1]?.toLowerCase() ?? ''
-            if (
-              apiSeg === 'healthz' ||
-              apiSeg === 'dev-runtime' ||
-              (apiSeg < 'bu' &&
-                apiSeg !== 'ai_assistant' &&
-                apiSeg !== 'attachments' &&
-                apiSeg !== 'audit_logs')
-            ) {
-              targetSlice = 'mercato-api'
-              upstream = await env.MERCATO_API.fetch(forwardReq)
-            } else if (
-              apiSeg === 'ai_assistant' ||
-              apiSeg === 'attachments' ||
-              apiSeg === 'audit_logs' ||
-              apiSeg < 'p'
-            ) {
-              targetSlice = 'mercato-api-ops'
-              upstream = await env.MERCATO_API_OPS.fetch(forwardReq)
+            const dispatchApiUpstream = async (reqToSend: Request): Promise<{ res: Response; slice: string }> => {
+              if (
+                apiSeg === 'healthz' ||
+                apiSeg === 'dev-runtime' ||
+                (apiSeg < 'bu' &&
+                  apiSeg !== 'ai_assistant' &&
+                  apiSeg !== 'attachments' &&
+                  apiSeg !== 'audit_logs')
+              ) {
+                return { slice: 'mercato-api', res: await env.MERCATO_API.fetch(reqToSend) }
+              }
+              if (
+                apiSeg === 'ai_assistant' ||
+                apiSeg === 'attachments' ||
+                apiSeg === 'audit_logs' ||
+                apiSeg < 'p'
+              ) {
+                return { slice: 'mercato-api-ops', res: await env.MERCATO_API_OPS.fetch(reqToSend) }
+              }
+              return { slice: 'mercato-api-ext', res: await env.MERCATO_API_EXT.fetch(reqToSend) }
+            }
+
+            if (request.method === 'GET' && isEdgeCacheableMetadataGet(url.pathname)) {
+              const coalesceKey = `${request.headers.get('cookie') ?? ''}::${request.headers.get('accept-language') ?? ''}::${request.url}`
+              let resolvedSlice = 'mercato-api-ops'
+              upstream = await coalesceReadApiUpstream(coalesceKey, async () => {
+                const out = await dispatchApiUpstream(buildForwardRequest())
+                resolvedSlice = out.slice
+                return out.res
+              })
+              targetSlice = resolvedSlice
             } else {
-              targetSlice = 'mercato-api-ext'
-              upstream = await env.MERCATO_API_EXT.fetch(forwardReq)
+              const out = await dispatchApiUpstream(buildForwardRequest())
+              targetSlice = out.slice
+              upstream = out.res
             }
           } else {
             targetSlice = 'mercato-ssr'
-            upstream = await env.MERCATO_SSR.fetch(forwardReq)
+            const isPrefetch = isSpeculativeSsrPrefetch(request, url)
+            const isRsc =
+              request.headers.get('rsc') === '1' ||
+              request.headers.has('next-router-state-tree') ||
+              url.searchParams.has('_rsc')
+
+            if (isPrefetch) {
+              const prefetchKey = [
+                request.headers.get('cookie') ?? '',
+                request.headers.get('rsc') ?? '',
+                request.headers.get('next-router-prefetch') ?? '',
+                request.headers.get('next-router-segment-prefetch') ?? '',
+                request.headers.get('next-router-state-tree') ?? '',
+                url.pathname,
+                url.search.replace(/([?&])_rsc=[^&]+(&|$)/, '$1').replace(/[?&]$/, ''),
+              ].join('||')
+
+              let servedFromFastCache: Response | null = null
+              upstream = await runSpeculativeSsrPrefetchSerialized(prefetchKey, async () => {
+                const recheck = await tryServeEdgeFastPath({ request, env, ctx })
+                if (recheck) {
+                  servedFromFastCache = recheck.response
+                  targetSlice = recheck.slice
+                  return recheck.response
+                }
+                return env.MERCATO_SSR.fetch(buildForwardRequest())
+              })
+              if (servedFromFastCache) {
+                return finalize(upstream, targetSlice)
+              }
+            } else {
+              activeSsrNavStreams += 1
+              try {
+                upstream = await env.MERCATO_SSR.fetch(buildForwardRequest())
+                const contentType = upstream.headers.get('content-type') ?? ''
+
+                // Buffer interactive RSC flight payloads (~4–15 KB) before releasing the SSR gate:
+                // 1. Prevents outer BackendLayout chunks from triggering 22 concurrent sidebar Link
+                //    prefetches while BackendIndex is still mid-stream awaiting getAuthFromCookies().
+                // 2. Self-heals if transient D1 contention ever produces an in-stream session/refresh
+                //    redirect when the caller already holds valid auth credentials.
+                if (isRsc && contentType.includes('text/x-component')) {
+                  let rscBuf = await upstream.arrayBuffer()
+                  let rscText = new TextDecoder().decode(rscBuf)
+                  if (
+                    upstream.status === 200 &&
+                    hasCallerCredentials(request) &&
+                    rscText.includes('/api/auth/session/refresh')
+                  ) {
+                    await sleepMs(60)
+                    const retryRes = await env.MERCATO_SSR.fetch(buildForwardRequest())
+                    if (retryRes.status === 200) {
+                      rscBuf = await retryRes.arrayBuffer()
+                      rscText = new TextDecoder().decode(rscBuf)
+                      upstream = new Response(rscBuf, {
+                        status: retryRes.status,
+                        statusText: retryRes.statusText,
+                        headers: new Headers(retryRes.headers),
+                      })
+                    } else {
+                      upstream = new Response(rscBuf, {
+                        status: upstream.status,
+                        statusText: upstream.statusText,
+                        headers: new Headers(upstream.headers),
+                      })
+                    }
+                  } else {
+                    upstream = new Response(rscBuf, {
+                      status: upstream.status,
+                      statusText: upstream.statusText,
+                      headers: new Headers(upstream.headers),
+                    })
+                  }
+                  activeSsrNavStreams = Math.max(0, activeSsrNavStreams - 1)
+                  lastSsrNavCompletedAtMs = Date.now()
+                } else {
+                  upstream = trackInteractiveSsrStream(upstream, ctx)
+                }
+              } catch (err) {
+                activeSsrNavStreams = Math.max(0, activeSsrNavStreams - 1)
+                lastSsrNavCompletedAtMs = Date.now()
+                throw err
+              }
+            }
           }
 
           upstream = await bumpTenantMutationEpoch({
@@ -360,6 +647,51 @@ export default {
             ctx,
             response: upstream,
           })
+
+          // Proactively re-warm the deals list & summary cache in the background on the
+          // already-warm MERCATO_API_OPS isolate right after a successful deal mutation.
+          if (
+            upstream.ok &&
+            request.method !== 'GET' &&
+            request.method !== 'HEAD' &&
+            url.pathname.startsWith('/api/customers/deals') &&
+            hasCallerCredentials(request)
+          ) {
+            const callerCookie = request.headers.get('cookie') ?? ''
+            const callerAcceptLang = request.headers.get('accept-language') ?? 'en-US,en;q=0.9'
+            ctx.waitUntil(
+              (async () => {
+                for (const warmPath of [
+                  '/api/customers/deals?page=1&pageSize=20',
+                  '/api/customers/deals/summary',
+                ]) {
+                  try {
+                    const warmUrl = new URL(warmPath, url.origin).toString()
+                    const warmReq = new Request(warmUrl, {
+                      method: 'GET',
+                      headers: {
+                        cookie: callerCookie,
+                        'accept-language': callerAcceptLang,
+                        'x-om-warmup': '1',
+                        'x-next-url': warmPath.split('?')[0] ?? warmPath,
+                      },
+                    })
+                    const warmRes = await env.MERCATO_API_OPS.fetch(warmReq)
+                    if (warmRes.status === 200) {
+                      await maybePopulateEdgeCachesAfterUpstream({
+                        request: warmReq,
+                        env,
+                        ctx,
+                        response: warmRes,
+                      })
+                    }
+                  } catch {
+                    // Best-effort background re-warm
+                  }
+                }
+              })(),
+            )
+          }
 
           return finalize(upstream, targetSlice)
         }),

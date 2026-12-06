@@ -57,6 +57,7 @@ interface ResolvedEdgePrincipal {
   homeOrgId: string | null
   effectiveTenantId: string | null
   effectiveOrgId: string | null
+  selectedOrgId: string | null
   rawSelectedOrgCookie: string | null
   rawSelectedTenantCookie: string | null
   roles: string[]
@@ -70,26 +71,44 @@ interface ResolvedEdgePrincipal {
   organizations: OrganizationRow[]
 }
 
+export type EdgeCacheDomain =
+  | 'deals'
+  | 'interactions'
+  | 'entities'
+  | 'dictionaries'
+  | 'perspectives'
+  | 'shell'
+  | 'ai_meta'
+
+const ALL_CACHE_DOMAINS: readonly EdgeCacheDomain[] = [
+  'deals',
+  'interactions',
+  'entities',
+  'dictionaries',
+  'perspectives',
+  'shell',
+  'ai_meta',
+]
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const UUID_PATH_SEGMENT_RE = /(?:^|\/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i
 const ALL_ORGS_SENTINEL = '__all__'
 const EPOCH_COOKIE_NAME = 'om_edge_epoch'
+const DOMAIN_EPOCHS_COOKIE_NAME = 'om_edge_epochs'
 const TENANT_COOKIE_NAME = 'om_selected_tenant'
 const ORG_COOKIE_NAME = 'om_selected_org'
 const PRINCIPAL_CACHE_TTL_MS = 60_000
-const AI_METADATA_CACHE_TTL_MS = 600_000
-const METADATA_CACHE_TTL_MS = 600_000
-const AUTH_HTML_SHELL_CACHE_TTL_MS = 180_000
-const PUBLIC_HTML_CACHE_TTL_SEC = 300
+const AI_METADATA_CACHE_TTL_MS = 900_000
+const METADATA_CACHE_TTL_MS = 900_000
+const ENTITIES_CACHE_TTL_MS = 1_800_000
+const AUTH_HTML_SHELL_CACHE_TTL_MS = 600_000
+const PUBLIC_HTML_CACHE_TTL_SEC = 600
 const KV_EPOCH_SYNC_INTERVAL_MS = 5_000
 const SSE_HEARTBEAT_MS = 25_000
 const SSE_MAX_AGE_MS = 55_000
+const RSC_VARY_HEADER = 'RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch'
 
 const PUBLIC_SHELL_PATHS = new Set(['/start', '/login', '/privacy', '/reset', '/terms'])
-const AUTH_HTML_SHELL_PATHS = new Set([
-  '/backend',
-  '/backend/customers/deals',
-  '/backend/customers/deals/pipeline',
-])
 
 function resolveLocaleCacheSegment(request: Request, cookies: Map<string, string>): string {
   const explicit =
@@ -187,9 +206,10 @@ const hmacKeyCache = new Map<
   Promise<{ derivedKey: CryptoKey; rawKey: CryptoKey }>
 >()
 
-// Per-tenant mutation epoch state
-const tenantEpochState = new Map<string, { epoch: number; lastKvCheckMs: number }>()
-let globalFallbackEpoch = 1
+// Per-(tenant, domain) mutation epoch state so mutations only invalidate their affected domain
+const domainEpochState = new Map<string, { epoch: number; lastKvCheckMs: number }>()
+const domainFallbackEpoch = new Map<EdgeCacheDomain, number>()
+let monotonicEpochCounter = 1
 
 // Short-lived in-memory caches (bounded to prevent memory leaks)
 interface CachedEntry<T> {
@@ -209,6 +229,7 @@ interface CachedHttpPayload {
   cacheControl: string
   expiresAtMs: number
   tenantKey: string
+  domain: EdgeCacheDomain
   epoch: number
 }
 
@@ -228,12 +249,13 @@ function pruneMapIfNeeded<K, V>(map: Map<K, V>, maxEntries = 400): void {
 
 export function resetEdgeFastPathCachesForTests(): void {
   hmacKeyCache.clear()
-  tenantEpochState.clear()
+  domainEpochState.clear()
+  domainFallbackEpoch.clear()
   principalMemoCache.clear()
   inflightPrincipalMap.clear()
   edgeResponseMemoryCache.clear()
   publicHtmlMemoryCache.clear()
-  globalFallbackEpoch = 1
+  monotonicEpochCounter = 1
 }
 
 function isValidUuid(value: unknown): value is string {
@@ -534,33 +556,151 @@ function toEpochMs(value: unknown): number | null {
   return null
 }
 
-async function resolveTenantEpoch(
+function parseDomainEpochsCookie(raw: string | undefined): Map<EdgeCacheDomain, number> {
+  const out = new Map<EdgeCacheDomain, number>()
+  if (!raw) return out
+  for (const seg of raw.split('.')) {
+    const eq = seg.indexOf('~')
+    if (eq <= 0) continue
+    const dom = seg.slice(0, eq) as EdgeCacheDomain
+    const val = seg.slice(eq + 1)
+    if ((ALL_CACHE_DOMAINS as readonly string[]).includes(dom) && /^\d+$/.test(val)) {
+      out.set(dom, Number(val))
+    }
+  }
+  return out
+}
+
+function serializeDomainEpochsCookie(map: Map<EdgeCacheDomain, number>): string {
+  const parts: string[] = []
+  for (const dom of ALL_CACHE_DOMAINS) {
+    const val = map.get(dom)
+    if (val && val > 1) {
+      parts.push(`${dom}~${val}`)
+    }
+  }
+  return parts.join('.')
+}
+
+export function resolveMutatedDomainsForPathname(pathname: string): EdgeCacheDomain[] {
+  if (
+    pathname.startsWith('/api/customers/interactions') ||
+    pathname.startsWith('/api/customers/todos') ||
+    pathname.startsWith('/api/customers/activities') ||
+    pathname.startsWith('/api/customers/comments') ||
+    pathname.startsWith('/api/customers/notes')
+  ) {
+    return ['interactions']
+  }
+  if (
+    pathname.startsWith('/api/customers/dictionaries') ||
+    pathname.startsWith('/api/dictionaries')
+  ) {
+    return ['dictionaries']
+  }
+  if (pathname.startsWith('/api/perspectives')) {
+    return ['perspectives']
+  }
+  if (pathname.startsWith('/api/entities')) {
+    return ['entities']
+  }
+  if (
+    pathname.startsWith('/api/customers/deals') ||
+    pathname.startsWith('/api/customers/companies') ||
+    pathname.startsWith('/api/customers/people') ||
+    pathname.startsWith('/api/customers/pipelines') ||
+    pathname.startsWith('/api/customers/pipeline-stages') ||
+    pathname.startsWith('/api/customers/tags')
+  ) {
+    return ['deals']
+  }
+  if (
+    pathname.startsWith('/api/ai_assistant/settings') ||
+    pathname.startsWith('/api/ai_assistant/ai/agents') ||
+    pathname.startsWith('/api/ai_assistant/mcp')
+  ) {
+    return ['ai_meta']
+  }
+  if (pathname.startsWith('/api/ai_assistant/')) {
+    return ['deals', 'interactions']
+  }
+  if (
+    pathname.startsWith('/api/auth/') ||
+    pathname.startsWith('/api/directory/') ||
+    pathname.startsWith('/api/dashboards/')
+  ) {
+    return ['shell']
+  }
+  return ['deals', 'interactions']
+}
+
+export function resolveCacheDomainForReadPathname(pathname: string): EdgeCacheDomain {
+  if (pathname === '/api/entities/definitions' || pathname.startsWith('/api/entities/')) {
+    return 'entities'
+  }
+  if (
+    pathname.startsWith('/api/customers/dictionaries/') ||
+    pathname.startsWith('/api/dictionaries/')
+  ) {
+    return 'dictionaries'
+  }
+  if (pathname.startsWith('/api/perspectives/')) {
+    return 'perspectives'
+  }
+  if (
+    pathname === '/api/auth/admin/nav' ||
+    pathname.startsWith('/api/auth/sidebar/') ||
+    pathname.startsWith('/api/auth/roles')
+  ) {
+    return 'shell'
+  }
+  if (
+    pathname === '/api/ai_assistant/tools' ||
+    pathname === '/api/ai_assistant/ai/agents' ||
+    /^\/api\/ai_assistant\/ai\/agents\/[^/]+\/models$/.test(pathname)
+  ) {
+    return 'ai_meta'
+  }
+  if (pathname === '/backend' || pathname.startsWith('/backend/')) {
+    return UUID_PATH_SEGMENT_RE.test(pathname) ? 'deals' : 'shell'
+  }
+  return 'deals'
+}
+
+async function resolveDomainEpoch(
   tenantId: string | null,
+  domain: EdgeCacheDomain,
   cookies: Map<string, string>,
   kv: CloudflareKvNamespace | undefined,
 ): Promise<number> {
-  const key = tenantId && isValidUuid(tenantId) ? tenantId.toLowerCase() : '__global__'
-  const cookieRaw = cookies.get(EPOCH_COOKIE_NAME)
-  const cookieEpoch = cookieRaw && /^\d+$/.test(cookieRaw) ? Number(cookieRaw) : 0
+  const tenantKey = tenantId && isValidUuid(tenantId) ? tenantId.toLowerCase() : '__global__'
+  const stateKey = `${tenantKey}::${domain}`
+
+  const legacyCookieRaw = cookies.get(EPOCH_COOKIE_NAME)
+  const legacyCookieEpoch =
+    legacyCookieRaw && /^\d+$/.test(legacyCookieRaw) ? Number(legacyCookieRaw) : 0
+  const domainCookies = parseDomainEpochsCookie(cookies.get(DOMAIN_EPOCHS_COOKIE_NAME))
+  const domainCookieEpoch = domainCookies.get(domain) ?? 0
+  const fallback = domainFallbackEpoch.get(domain) ?? 1
 
   const now = Date.now()
-  let entry = tenantEpochState.get(key)
+  let entry = domainEpochState.get(stateKey)
   if (!entry) {
-    entry = { epoch: Math.max(globalFallbackEpoch, cookieEpoch, 1), lastKvCheckMs: 0 }
-    tenantEpochState.set(key, entry)
+    entry = {
+      epoch: Math.max(fallback, domainCookieEpoch, legacyCookieEpoch, 1),
+      lastKvCheckMs: 0,
+    }
+    domainEpochState.set(stateKey, entry)
   }
 
-  if (cookieEpoch > entry.epoch) {
-    entry.epoch = cookieEpoch
-  }
-  if (globalFallbackEpoch > entry.epoch) {
-    entry.epoch = globalFallbackEpoch
-  }
+  if (domainCookieEpoch > entry.epoch) entry.epoch = domainCookieEpoch
+  if (legacyCookieEpoch > entry.epoch) entry.epoch = legacyCookieEpoch
+  if (fallback > entry.epoch) entry.epoch = fallback
 
   if (kv && now - entry.lastKvCheckMs > KV_EPOCH_SYNC_INTERVAL_MS) {
     entry.lastKvCheckMs = now
     try {
-      const kvVal = await kv.get(`_om:epoch:v1:${key}`)
+      const kvVal = await kv.get(`_om:epoch:v2:${tenantKey}:${domain}`)
       if (kvVal && /^\d+$/.test(kvVal)) {
         const parsedKv = Number(kvVal)
         if (parsedKv > entry.epoch) {
@@ -609,8 +749,11 @@ export async function bumpTenantMutationEpoch(params: {
   const jwtToken = extractBearerOrCookieJwt(params.request, cookies)
   const claims = jwtToken ? await verifyEdgeStaffJwt(jwtToken, params.env.JWT_SECRET) : null
 
-  const nextEpoch = Date.now()
-  globalFallbackEpoch = Math.max(globalFallbackEpoch + 1, nextEpoch)
+  const now = Date.now()
+  monotonicEpochCounter = Math.max(monotonicEpochCounter + 1, now)
+  const nextEpoch = monotonicEpochCounter
+  const mutatedDomains = resolveMutatedDomainsForPathname(url.pathname)
+  const mutatedSet = new Set<EdgeCacheDomain>(mutatedDomains)
 
   const candidateTenants = new Set<string>(['__global__'])
   if (claims?.tenantId) candidateTenants.add(claims.tenantId.toLowerCase())
@@ -619,24 +762,36 @@ export async function bumpTenantMutationEpoch(params: {
     candidateTenants.add(cookieTenant.trim().toLowerCase())
   }
 
-  for (const tKey of candidateTenants) {
-    tenantEpochState.set(tKey, { epoch: globalFallbackEpoch, lastKvCheckMs: nextEpoch })
-    if (params.env.CACHE_KV) {
-      const kv = params.env.CACHE_KV
-      params.ctx.waitUntil(
-        kv.put(`_om:epoch:v1:${tKey}`, String(globalFallbackEpoch), { expirationTtl: 3600 }).catch(() => {}),
-      )
+  for (const dom of mutatedDomains) {
+    domainFallbackEpoch.set(dom, nextEpoch)
+    for (const tKey of candidateTenants) {
+      domainEpochState.set(`${tKey}::${dom}`, { epoch: nextEpoch, lastKvCheckMs: now })
+      if (params.env.CACHE_KV) {
+        const kv = params.env.CACHE_KV
+        params.ctx.waitUntil(
+          kv
+            .put(`_om:epoch:v2:${tKey}:${dom}`, String(nextEpoch), { expirationTtl: 3600 })
+            .catch(() => {}),
+        )
+      }
     }
   }
 
-  // Evict in-memory caches immediately for affected tenants
-  for (const [k, v] of principalMemoCache.entries()) {
-    if (candidateTenants.has(v.tenantKey) || candidateTenants.has('__global__')) {
-      principalMemoCache.delete(k)
+  // Only evict principal memoization when auth/directory/role/dashboard shell state changes
+  if (mutatedSet.has('shell')) {
+    for (const [k, v] of principalMemoCache.entries()) {
+      if (candidateTenants.has(v.tenantKey) || candidateTenants.has('__global__')) {
+        principalMemoCache.delete(k)
+      }
     }
   }
+
+  // Evict ONLY in-memory cache entries matching the mutated domain(s)
   for (const [k, v] of edgeResponseMemoryCache.entries()) {
-    if (candidateTenants.has(v.tenantKey) || candidateTenants.has('__global__')) {
+    if (
+      mutatedSet.has(v.domain) &&
+      (candidateTenants.has(v.tenantKey) || candidateTenants.has('__global__'))
+    ) {
       edgeResponseMemoryCache.delete(k)
     }
   }
@@ -646,12 +801,21 @@ export async function bumpTenantMutationEpoch(params: {
     return params.response
   }
 
+  const mergedDomainCookie = parseDomainEpochsCookie(cookies.get(DOMAIN_EPOCHS_COOKIE_NAME))
+  for (const dom of mutatedDomains) {
+    mergedDomainCookie.set(dom, nextEpoch)
+  }
+  const serializedDomains = serializeDomainEpochsCookie(mergedDomainCookie)
+
   const headers = new Headers(params.response.headers)
-  headers.append(
-    'Set-Cookie',
-    `${EPOCH_COOKIE_NAME}=${globalFallbackEpoch}; Path=/; Max-Age=300; SameSite=Lax`,
-  )
-  headers.set('X-OM-Tenant-Epoch', String(globalFallbackEpoch))
+  if (serializedDomains) {
+    headers.append(
+      'Set-Cookie',
+      `${DOMAIN_EPOCHS_COOKIE_NAME}=${serializedDomains}; Path=/; Max-Age=600; SameSite=Lax`,
+    )
+  }
+  headers.set('X-OM-Tenant-Epoch', String(nextEpoch))
+  headers.set('X-OM-Mutated-Domains', mutatedDomains.join(','))
   return new Response(params.response.body, {
     status: params.response.status,
     statusText: params.response.statusText,
@@ -742,12 +906,12 @@ async function resolveEdgePrincipal(params: {
 
   const rawToken = extractBearerOrCookieJwt(params.request, params.cookies)
   if (!rawToken) {
-    return { principal: null, epoch: globalFallbackEpoch }
+    return { principal: null, epoch: domainFallbackEpoch.get('shell') ?? 1 }
   }
 
   const claims = await verifyEdgeStaffJwt(rawToken, params.env.JWT_SECRET)
   if (!claims) {
-    return { principal: null, epoch: globalFallbackEpoch }
+    return { principal: null, epoch: domainFallbackEpoch.get('shell') ?? 1 }
   }
 
   const rawSelectedOrgCookie = params.cookies.has(ORG_COOKIE_NAME)
@@ -765,14 +929,14 @@ async function resolveEdgePrincipal(params: {
   // Fast local epoch read if synced within KV_EPOCH_SYNC_INTERVAL_MS; otherwise sync concurrently with D1 batch
   const tenantStateKey =
     epochHintTenant && isValidUuid(epochHintTenant) ? epochHintTenant.toLowerCase() : '__global__'
-  const existingEpochEntry = tenantEpochState.get(tenantStateKey)
+  const existingEpochEntry = domainEpochState.get(`${tenantStateKey}::shell`)
   const needsKvEpochSync =
     Boolean(params.env.CACHE_KV) &&
     (!existingEpochEntry || Date.now() - existingEpochEntry.lastKvCheckMs > KV_EPOCH_SYNC_INTERVAL_MS)
 
   const epoch = needsKvEpochSync
-    ? await resolveTenantEpoch(epochHintTenant, params.cookies, undefined)
-    : await resolveTenantEpoch(epochHintTenant, params.cookies, params.env.CACHE_KV)
+    ? await resolveDomainEpoch(epochHintTenant, 'shell', params.cookies, undefined)
+    : await resolveDomainEpoch(epochHintTenant, 'shell', params.cookies, params.env.CACHE_KV)
 
   const memoKey = [
     claims.sub,
@@ -854,7 +1018,7 @@ async function resolveEdgePrincipal(params: {
     const [batchAll] = await Promise.all([
       d1.batch<Record<string, unknown>>(stmts),
       needsKvEpochSync
-        ? resolveTenantEpoch(epochHintTenant, params.cookies, params.env.CACHE_KV)
+        ? resolveDomainEpoch(epochHintTenant, 'shell', params.cookies, params.env.CACHE_KV)
         : Promise.resolve(epoch),
     ])
 
@@ -1100,6 +1264,7 @@ async function resolveEdgePrincipal(params: {
       homeOrgId,
       effectiveTenantId,
       effectiveOrgId,
+      selectedOrgId,
       rawSelectedOrgCookie,
       rawSelectedTenantCookie,
       roles: combinedRoles,
@@ -2099,6 +2264,7 @@ async function handleCustomerTodosWidgetFastPath(
 async function handleDashboardLayoutFastPath(
   d1: CloudflareD1Database,
   principal: ResolvedEdgePrincipal | null,
+  shellEpoch: number,
 ): Promise<Response | null> {
   if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
   if (!hasAllFeatures(principal.features, ['dashboards.view'], principal.isSuperAdmin)) {
@@ -2108,6 +2274,18 @@ async function handleDashboardLayoutFastPath(
   const userId = principal.sub
   const tenantId = principal.effectiveTenantId
   const organizationId = principal.effectiveOrgId
+  const layoutMemoKey = `__d1_layout_v1:${userId}:${tenantId ?? 'none'}:${organizationId ?? 'none'}:${shellEpoch}`
+  const layoutMemHit = edgeResponseMemoryCache.get(layoutMemoKey)
+  if (layoutMemHit && layoutMemHit.expiresAtMs > Date.now() && layoutMemHit.epoch === shellEpoch) {
+    return new Response(layoutMemHit.bodyText, {
+      status: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'private, no-store',
+        'x-om-fast-path': 'd1-edge',
+      },
+    })
+  }
 
   const layoutSql = `SELECT id, layout_json FROM dashboard_layouts
     WHERE user_id = ?
@@ -2222,7 +2400,7 @@ async function handleDashboardLayoutFastPath(
     (principal.userName && principal.userName.length > 0 ? principal.userName : principal.email) ??
     userId
 
-  return fastJsonResponse({
+  const payload = {
     layout: { items },
     allowedWidgetIds: allowedIds,
     canConfigure,
@@ -2247,6 +2425,26 @@ async function handleDashboardLayoutFastPath(
       loaderKey: w.key,
       supportsRefresh: w.supportsRefresh,
     })),
+  }
+  const bodyText = JSON.stringify(payload)
+  pruneMapIfNeeded(edgeResponseMemoryCache, 400)
+  edgeResponseMemoryCache.set(layoutMemoKey, {
+    status: 200,
+    contentType: 'application/json; charset=utf-8',
+    bodyText,
+    cacheControl: 'private, no-store',
+    expiresAtMs: Date.now() + 60_000,
+    tenantKey: (tenantId ?? '__global__').toLowerCase(),
+    domain: 'shell',
+    epoch: shellEpoch,
+  })
+  return new Response(bodyText, {
+    status: 200,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'private, no-store',
+      'x-om-fast-path': 'd1-edge',
+    },
   })
 }
 
@@ -2573,6 +2771,1015 @@ async function handleAiConversationsFastPath(
   })
 }
 
+function isExplicitlyEmptyOrgScope(principal: ResolvedEdgePrincipal): boolean {
+  return (
+    (Array.isArray(principal.filterOrgIds) && principal.filterOrgIds.length === 0) ||
+    (Array.isArray(principal.allowedOrgIds) && principal.allowedOrgIds.length === 0)
+  )
+}
+
+function resolveScopeFilterOrgIds(principal: ResolvedEdgePrincipal): string[] | null {
+  if (principal.selectedOrgId) return [principal.selectedOrgId]
+  return principal.filterOrgIds
+}
+
+function sanitizeSafeRedirectTarget(raw: string | null): string {
+  if (!raw) return '/'
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '/'
+  }
+  return trimmed
+}
+
+async function handleRootRouterFastPath(
+  request: Request,
+  url: URL,
+  env: EdgeFastPathEnv,
+  cookies: Map<string, string>,
+): Promise<Response | null> {
+  const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+  if (procEnv?.OM_AUTOLOGIN_EMAIL || procEnv?.OM_AUTOLOGIN_ENABLED === 'true') {
+    return null
+  }
+  const dismissed = cookies.get('start_page_dismissed') === '1'
+  if (!dismissed) {
+    return new Response(null, {
+      status: 307,
+      headers: {
+        location: new URL('/start', url.origin).toString(),
+        'cache-control': 'private, no-store',
+        'x-om-fast-path': 'd1-edge',
+      },
+    })
+  }
+
+  const rawToken = extractBearerOrCookieJwt(request, cookies)
+  if (!rawToken) {
+    return new Response(null, {
+      status: 307,
+      headers: {
+        location: new URL('/login', url.origin).toString(),
+        'cache-control': 'private, no-store',
+        'x-om-fast-path': 'd1-edge',
+      },
+    })
+  }
+
+  const resolved = await resolveEdgePrincipal({ request, env, cookies })
+  if (resolved === 'unsupported') return null
+  const target = resolved.principal ? '/backend' : '/login'
+  return new Response(null, {
+    status: 307,
+    headers: {
+      location: new URL(target, url.origin).toString(),
+      'cache-control': 'private, no-store',
+      'x-om-fast-path': 'd1-edge',
+    },
+  })
+}
+
+async function handleSessionRefreshFastPath(
+  request: Request,
+  url: URL,
+  env: EdgeFastPathEnv,
+  cookies: Map<string, string>,
+): Promise<Response | null> {
+  const sessionCookie = cookies.get('session_token')
+  if (!sessionCookie || sessionCookie.trim().length === 0) {
+    return null
+  }
+  const rawToken = extractBearerOrCookieJwt(request, cookies)
+  if (!rawToken) return null
+
+  const claims = await verifyEdgeStaffJwt(rawToken, env.JWT_SECRET)
+  if (!claims || !claims.sid) return null
+  const nowSec = Math.floor(Date.now() / 1000)
+  // Only short-circuit when auth_token still has > 5 minutes before expiry;
+  // otherwise let upstream mint a fresh 8h JWT from session_token.
+  if (claims.exp !== null && claims.exp - nowSec <= 300) {
+    return null
+  }
+
+  const resolved = await resolveEdgePrincipal({ request, env, cookies })
+  if (resolved === 'unsupported' || !resolved.principal) {
+    return null
+  }
+
+  const redirectTo = sanitizeSafeRedirectTarget(url.searchParams.get('redirect'))
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: new URL(redirectTo, url.origin).toString(),
+      'cache-control': 'private, no-store',
+      'x-om-fast-path': 'd1-edge',
+    },
+  })
+}
+
+async function handleCustomersPipelinesFastPath(
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  if (!hasAllFeatures(principal.features, ['customers.pipelines.view'], principal.isSuperAdmin)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (!principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Organization and tenant context required' }, 400)
+  }
+
+  for (const key of url.searchParams.keys()) {
+    if (key !== 'isDefault') return null
+  }
+
+  const orgIds = resolveScopeFilterOrgIds(principal)
+  const orgClause = buildOrgWhereClause('organization_id', orgIds)
+  const isDefaultParam = url.searchParams.get('isDefault')
+  let defaultSql = ''
+  const defaultBinds: unknown[] = []
+  if (isDefaultParam === 'true') {
+    defaultSql = ' AND is_default = 1'
+  } else if (isDefaultParam === 'false') {
+    defaultSql = ' AND is_default = 0'
+  } else if (isDefaultParam !== null) {
+    return null
+  }
+
+  const rows = await d1
+    .prepare(
+      `SELECT id, name, is_default, stage_probabilities_enabled, organization_id, tenant_id, created_at, updated_at
+       FROM customer_pipelines
+       WHERE tenant_id = ?${orgClause.sql}${defaultSql}
+       ORDER BY created_at ASC`,
+    )
+    .bind(principal.effectiveTenantId, ...orgClause.params, ...defaultBinds)
+    .all<Record<string, unknown>>()
+
+  for (const r of rows.results) {
+    if (looksEncrypted(r.name)) return null
+  }
+
+  const items = rows.results.map((r) => ({
+    id: String(r.id),
+    name: String(r.name ?? ''),
+    isDefault: r.is_default === 1 || r.is_default === true,
+    stageProbabilitiesEnabled:
+      r.stage_probabilities_enabled === 1 || r.stage_probabilities_enabled === true,
+    organizationId: String(r.organization_id),
+    tenantId: String(r.tenant_id),
+    createdAt: toIsoTimestamp(r.created_at),
+    updatedAt: toIsoTimestamp(r.updated_at),
+  }))
+
+  return fastJsonResponse({ items, total: items.length })
+}
+
+async function handleCustomersPipelineStagesFastPath(
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  if (!hasAllFeatures(principal.features, ['customers.pipelines.view'], principal.isSuperAdmin)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (!principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Organization and tenant context required' }, 400)
+  }
+
+  for (const key of url.searchParams.keys()) {
+    if (key !== 'pipelineId') return null
+  }
+  const pipelineId = url.searchParams.get('pipelineId')
+  if (pipelineId !== null && !isValidUuid(pipelineId)) {
+    return null
+  }
+
+  const orgIds = resolveScopeFilterOrgIds(principal)
+  const orgClause = buildOrgWhereClause('organization_id', orgIds)
+  const pipelineSql = pipelineId ? ' AND pipeline_id = ?' : ''
+  const stageBinds: unknown[] = [
+    principal.effectiveTenantId,
+    ...orgClause.params,
+    ...(pipelineId ? [pipelineId] : []),
+  ]
+
+  const [stagesRes, dictRes] = await d1.batch<Record<string, unknown>>([
+    d1
+      .prepare(
+        `SELECT id, pipeline_id, name, position, default_probability, organization_id, tenant_id, created_at, updated_at
+         FROM customer_pipeline_stages
+         WHERE tenant_id = ?${orgClause.sql}${pipelineSql}
+         ORDER BY position ASC`,
+      )
+      .bind(...stageBinds),
+    d1
+      .prepare(
+        `SELECT normalized_value, color, icon
+         FROM customer_dictionary_entries
+         WHERE tenant_id = ? AND kind = 'pipeline_stage'${orgClause.sql}`,
+      )
+      .bind(principal.effectiveTenantId, ...orgClause.params),
+  ])
+
+  const stageRows = stagesRes?.results ?? []
+  for (const s of stageRows) {
+    if (looksEncrypted(s.name)) return null
+  }
+
+  const dictByNorm = new Map<string, { color: string | null; icon: string | null }>()
+  for (const d of dictRes?.results ?? []) {
+    const norm = typeof d.normalized_value === 'string' ? d.normalized_value.trim().toLowerCase() : ''
+    if (norm) {
+      dictByNorm.set(norm, {
+        color: typeof d.color === 'string' ? d.color : null,
+        icon: typeof d.icon === 'string' ? d.icon : null,
+      })
+    }
+  }
+
+  const items = stageRows.map((s) => {
+    const label = String(s.name ?? '')
+    const dict = dictByNorm.get(label.trim().toLowerCase())
+    return {
+      id: String(s.id),
+      pipelineId: String(s.pipeline_id),
+      label,
+      order: Number(s.position ?? 0),
+      defaultProbability: s.default_probability == null ? null : Number(s.default_probability),
+      color: dict?.color ?? null,
+      icon: dict?.icon ?? null,
+      organizationId: String(s.organization_id),
+      tenantId: String(s.tenant_id),
+      createdAt: toIsoTimestamp(s.created_at),
+      updatedAt: toIsoTimestamp(s.updated_at),
+    }
+  })
+
+  return fastJsonResponse({ items, total: items.length })
+}
+
+const DICTIONARY_KIND_MAP: Readonly<Record<string, string>> = {
+  statuses: 'status',
+  sources: 'source',
+  'lifecycle-stages': 'lifecycle_stage',
+  'address-types': 'address_type',
+  'activity-types': 'activity_type',
+  'deal-statuses': 'deal_status',
+  'pipeline-stages': 'pipeline_stage',
+  'job-titles': 'job_title',
+  industries: 'industry',
+  temperature: 'temperature',
+  'renewal-quarters': 'renewal_quarter',
+  'person-company-roles': 'person_company_role',
+  'interaction-statuses': 'interaction_status',
+}
+
+const EXTRA_DICT_KIND_READ_FEATURES: Readonly<Record<string, readonly string[]>> = {
+  activity_type: ['customers.activities.view', 'customers.interactions.view'],
+  interaction_status: ['customers.interactions.view', 'customers.activities.view'],
+  pipeline_stage: ['customers.pipelines.view'],
+  person_company_role: ['customers.roles.view'],
+}
+
+function hasCustomerDictionaryReadAccess(
+  principal: ResolvedEdgePrincipal,
+  mappedKind?: string,
+): { ok: true } | { ok: false; requiredFeatures: string[] } {
+  const extra =
+    mappedKind && Object.prototype.hasOwnProperty.call(EXTRA_DICT_KIND_READ_FEATURES, mappedKind)
+      ? (EXTRA_DICT_KIND_READ_FEATURES[mappedKind] ?? [])
+      : []
+  const requiredFeatures = Array.from(
+    new Set([
+      'customers.people.view',
+      'customers.companies.view',
+      'customers.deals.view',
+      'customers.settings.manage',
+      ...extra,
+    ]),
+  )
+  if (principal.isSuperAdmin) return { ok: true }
+  for (const feat of requiredFeatures) {
+    if (matchSingleFeature(principal.features, feat)) {
+      return { ok: true }
+    }
+  }
+  return { ok: false, requiredFeatures }
+}
+
+function resolveReadableOrganizationIdsForPrincipal(
+  principal: ResolvedEdgePrincipal,
+  organizationId: string | null,
+): string[] {
+  const hierarchy = buildHierarchyFromOrgRows(principal.organizations)
+  const candidates = new Set<string>()
+  const addId = (v: string | null | undefined) => {
+    if (v && v.trim().length > 0) candidates.add(v.trim())
+  }
+  addId(organizationId)
+  addId(principal.effectiveOrgId)
+  if (Array.isArray(principal.filterOrgIds)) {
+    for (const id of principal.filterOrgIds) addId(id)
+  }
+  if (Array.isArray(principal.allowedOrgIds)) {
+    for (const id of principal.allowedOrgIds) addId(id)
+  }
+
+  const readable = new Set<string>()
+  if (candidates.size === 0) {
+    for (const node of hierarchy.ordered) {
+      readable.add(node.id)
+      for (const anc of node.ancestorIds) readable.add(anc)
+    }
+  } else {
+    for (const id of candidates) {
+      const node = hierarchy.map.get(id)
+      if (node) {
+        readable.add(node.id)
+        for (const anc of node.ancestorIds) readable.add(anc)
+      }
+    }
+    if (readable.size === 0) {
+      for (const id of candidates) readable.add(id)
+    }
+  }
+  return Array.from(readable)
+}
+
+function sortEdgeDictionaryItems<
+  T extends { id: string; value: string; label: string; createdAt: string },
+>(items: T[], sortMode: string): T[] {
+  const cmpText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' })
+  return items.slice().sort((left, right) => {
+    let primary = 0
+    switch (sortMode) {
+      case 'label_desc':
+        primary = cmpText(right.label || right.value, left.label || left.value)
+        break
+      case 'value_asc':
+        primary = cmpText(left.value, right.value)
+        break
+      case 'value_desc':
+        primary = cmpText(right.value, left.value)
+        break
+      case 'created_at_asc':
+        primary = Date.parse(left.createdAt) - Date.parse(right.createdAt)
+        break
+      case 'created_at_desc':
+        primary = Date.parse(right.createdAt) - Date.parse(left.createdAt)
+        break
+      case 'label_asc':
+      default:
+        primary = cmpText(left.label || left.value, right.label || right.value)
+        break
+    }
+    return primary !== 0 ? primary : cmpText(left.id, right.id)
+  })
+}
+
+async function handleCustomerCurrencyDictionaryFastPath(
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if ([...url.searchParams.keys()].length > 0) return null
+  if (!principal || !principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  const access = hasCustomerDictionaryReadAccess(principal)
+  if (!access.ok) {
+    return fastJsonResponse({ error: 'Forbidden', requiredFeatures: access.requiredFeatures }, 403)
+  }
+
+  const organizationId = principal.selectedOrgId ?? principal.effectiveOrgId
+  const readableOrgIds = resolveReadableOrganizationIdsForPrincipal(principal, organizationId)
+  const orgClause =
+    readableOrgIds.length > 0 ? buildOrgWhereClause('organization_id', readableOrgIds) : { sql: '', params: [] }
+
+  const dictRes = await d1
+    .prepare(
+      `SELECT id, organization_id
+       FROM dictionaries
+       WHERE tenant_id = ?
+         AND key IN ('currency', 'currencies')
+         AND deleted_at IS NULL
+         AND is_active = 1${orgClause.sql}
+       ORDER BY organization_id ASC, created_at ASC`,
+    )
+    .bind(principal.effectiveTenantId, ...orgClause.params)
+    .all<{ id: string; organization_id: string }>()
+
+  const chosen =
+    dictRes.results.find((d) => d.organization_id === organizationId) ?? dictRes.results[0] ?? null
+  if (!chosen) {
+    return fastJsonResponse({ error: 'Currency dictionary is not configured yet.' }, 404)
+  }
+
+  const entriesRes = await d1
+    .prepare(
+      `SELECT id, value, label
+       FROM dictionary_entries
+       WHERE dictionary_id = ? AND tenant_id = ? AND organization_id = ?
+       ORDER BY label ASC`,
+    )
+    .bind(chosen.id, principal.effectiveTenantId, chosen.organization_id)
+    .all<{ id: string; value: string; label: string }>()
+
+  for (const e of entriesRes.results) {
+    if (looksEncrypted(e.label) || looksEncrypted(e.value)) return null
+  }
+
+  return fastJsonResponse({
+    id: String(chosen.id),
+    entries: entriesRes.results.map((e) => ({
+      id: String(e.id),
+      value: String(e.value),
+      label: e.label ?? null,
+    })),
+  })
+}
+
+async function handleCustomerDictionariesFastPath(
+  request: Request,
+  url: URL,
+  rawKind: string,
+  d1: CloudflareD1Database,
+  cookies: Map<string, string>,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawKind)) return null
+  for (const key of url.searchParams.keys()) {
+    if (key !== 'organizationId' && key !== 'labels') return null
+  }
+  const labelsParam = url.searchParams.get('labels')
+  if (labelsParam !== null && labelsParam !== 'localized' && labelsParam !== 'base') {
+    return null
+  }
+  const orgParam = url.searchParams.get('organizationId')
+  if (orgParam !== null && !isValidUuid(orgParam)) {
+    return null
+  }
+
+  if (!principal || !principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (orgParam && principal.selectionRejected) {
+    return null
+  }
+
+  const mappedKind = Object.prototype.hasOwnProperty.call(DICTIONARY_KIND_MAP, rawKind)
+    ? DICTIONARY_KIND_MAP[rawKind]!
+    : rawKind
+
+  const access = hasCustomerDictionaryReadAccess(principal, mappedKind)
+  if (!access.ok) {
+    return fastJsonResponse({ error: 'Forbidden', requiredFeatures: access.requiredFeatures }, 403)
+  }
+
+  const organizationId = principal.selectedOrgId ?? principal.effectiveOrgId
+  if (!organizationId) {
+    return null
+  }
+
+  const hierarchy = buildHierarchyFromOrgRows(principal.organizations)
+  let scopedOrgIds: string[]
+  if (mappedKind === 'activity_type') {
+    const node = hierarchy.map.get(organizationId)
+    if (!node) return null
+    scopedOrgIds = Array.from(new Set([organizationId, ...node.ancestorIds.slice().reverse()]))
+  } else {
+    const readable = resolveReadableOrganizationIdsForPrincipal(principal, organizationId)
+    scopedOrgIds = readable.length > 0 ? readable : [organizationId]
+  }
+
+  const orgPh = scopedOrgIds.map(() => '?').join(', ')
+  const [settingsRes, entriesRes] = await d1.batch<Record<string, unknown>>([
+    d1
+      .prepare(
+        `SELECT dictionary_sort_modes
+         FROM customer_settings
+         WHERE tenant_id = ? AND organization_id = ?
+         LIMIT 1`,
+      )
+      .bind(principal.effectiveTenantId, organizationId),
+    d1
+      .prepare(
+        `SELECT id, value, normalized_value, label, color, icon, activity_type_behavior, organization_id, created_at, updated_at
+         FROM customer_dictionary_entries
+         WHERE tenant_id = ? AND kind = ? AND organization_id IN (${orgPh})
+         ORDER BY label ASC`,
+      )
+      .bind(principal.effectiveTenantId, mappedKind, ...scopedOrgIds),
+  ])
+
+  const modesObj = parseJsonUnknown<Record<string, unknown> | null>(
+    settingsRes?.results?.[0]?.dictionary_sort_modes,
+    null,
+  )
+  const rawMode = modesObj?.[rawKind]
+  const validModes = new Set([
+    'label_asc',
+    'label_desc',
+    'value_asc',
+    'value_desc',
+    'created_at_asc',
+    'created_at_desc',
+  ])
+  const sortMode = typeof rawMode === 'string' && validModes.has(rawMode) ? rawMode : 'label_asc'
+
+  const rows = entriesRes?.results ?? []
+  if (rows.length === 0) {
+    return fastJsonResponse({ sortMode, items: [] })
+  }
+
+  // Delegate person_company_role usageCount or non-English localized overlays to edge-cache / upstream
+  if (mappedKind === 'person_company_role') return null
+  if (labelsParam !== 'base') {
+    const localeSeg = resolveLocaleCacheSegment(request, cookies)
+    if (localeSeg !== 'en' && localeSeg !== 'default') {
+      return null
+    }
+  }
+
+  for (const r of rows) {
+    if (looksEncrypted(r.label) || looksEncrypted(r.value)) return null
+  }
+
+  const inheritedPriority = new Map(scopedOrgIds.map((id, idx) => [id, idx]))
+  const cmpLabel = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+    String(a.label ?? '').localeCompare(String(b.label ?? ''), undefined, { sensitivity: 'base' })
+
+  const localRows = rows.filter((r) => String(r.organization_id) === organizationId).sort(cmpLabel)
+  const inheritedRows = rows
+    .filter((r) => String(r.organization_id) !== organizationId)
+    .sort((a, b) => {
+      const pa = inheritedPriority.get(String(a.organization_id)) ?? Number.MAX_SAFE_INTEGER
+      const pb = inheritedPriority.get(String(b.organization_id)) ?? Number.MAX_SAFE_INTEGER
+      return pa !== pb ? pa - pb : cmpLabel(a, b)
+    })
+
+  const preferred = new Map<string, Record<string, unknown>>()
+  for (const r of [...localRows, ...inheritedRows]) {
+    const norm =
+      (typeof r.normalized_value === 'string' && r.normalized_value.trim()) ||
+      String(r.value ?? '').trim().toLowerCase()
+    if (!norm || preferred.has(norm)) continue
+    preferred.set(norm, r)
+  }
+
+  const items = sortEdgeDictionaryItems(
+    Array.from(preferred.values()).map((r) => ({
+      id: String(r.id),
+      value: String(r.value ?? ''),
+      label: String(r.label ?? ''),
+      color: typeof r.color === 'string' ? r.color : null,
+      icon: typeof r.icon === 'string' ? r.icon : null,
+      ...(mappedKind === 'activity_type'
+        ? { behavior: parseJsonUnknown(r.activity_type_behavior, null) }
+        : {}),
+      organizationId: String(r.organization_id),
+      isInherited: String(r.organization_id) !== organizationId,
+      createdAt: toIsoTimestamp(r.created_at),
+      updatedAt: toIsoTimestamp(r.updated_at),
+    })),
+    sortMode,
+  )
+
+  return fastJsonResponse({ sortMode, items })
+}
+
+async function handlePerspectivesTableFastPath(
+  rawTableId: string,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  let tableId = ''
+  try {
+    tableId = decodeURIComponent(rawTableId).trim()
+  } catch {
+    tableId = rawTableId.trim()
+  }
+  if (!tableId) return fastJsonResponse({ error: 'Invalid table id' }, 400)
+  if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  if (!hasAllFeatures(principal.features, ['perspectives.use'], principal.isSuperAdmin)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+
+  const tenantId = principal.effectiveTenantId
+  const orgId = principal.effectiveOrgId
+  const canApplyToRoles = hasAllFeatures(
+    principal.features,
+    ['perspectives.role_defaults'],
+    principal.isSuperAdmin,
+  )
+
+  const rolesStmt = tenantId
+    ? d1
+        .prepare(
+          `SELECT id, name, tenant_id
+           FROM roles
+           WHERE deleted_at IS NULL AND (tenant_id = ? OR tenant_id IS NULL)
+           ORDER BY name ASC`,
+        )
+        .bind(tenantId)
+    : d1.prepare(
+        `SELECT id, name, tenant_id
+         FROM roles
+         WHERE deleted_at IS NULL AND tenant_id IS NULL
+         ORDER BY name ASC`,
+      )
+
+  const personalStmt = d1
+    .prepare(
+      `SELECT id, name, table_id, settings_json, is_default, created_at, updated_at
+       FROM perspectives
+       WHERE user_id = ?
+         AND ${tenantId ? 'tenant_id = ?' : 'tenant_id IS NULL'}
+         AND ${orgId ? 'organization_id = ?' : 'organization_id IS NULL'}
+         AND table_id = ?
+         AND deleted_at IS NULL
+       ORDER BY updated_at DESC`,
+    )
+    .bind(
+      principal.sub,
+      ...(tenantId ? [tenantId] : []),
+      ...(orgId ? [orgId] : []),
+      tableId,
+    )
+
+  const rolePerspStmt = d1
+    .prepare(
+      `SELECT id, role_id, table_id, name, settings_json, is_default, tenant_id, organization_id, created_at, updated_at
+       FROM role_perspectives
+       WHERE table_id = ?
+         AND deleted_at IS NULL
+         AND (${tenantId ? 'tenant_id = ? OR tenant_id IS NULL' : 'tenant_id IS NULL'})
+         AND (${orgId ? 'organization_id = ? OR organization_id IS NULL' : 'organization_id IS NULL'})
+       ORDER BY updated_at DESC`,
+    )
+    .bind(tableId, ...(tenantId ? [tenantId] : []), ...(orgId ? [orgId] : []))
+
+  const [rolesRes, personalRes, rolePerspRes] = await d1.batch<Record<string, unknown>>([
+    rolesStmt,
+    personalStmt,
+    rolePerspStmt,
+  ])
+
+  const allRoles = (rolesRes?.results ?? []).map((r) => ({
+    id: String(r.id),
+    name: String(r.name ?? ''),
+    tenantId: r.tenant_id == null ? null : String(r.tenant_id),
+  }))
+
+  const assignedRoleNameSet = new Set(principal.roles)
+  const assignedRoles = tenantId
+    ? allRoles.filter((r) => r.tenantId === tenantId && assignedRoleNameSet.has(r.name))
+    : []
+  const assignedRoleIds = new Set(assignedRoles.map((r) => r.id))
+  const availableRoles = canApplyToRoles ? allRoles : assignedRoles
+  const manageableRoleIds = new Set(availableRoles.map((r) => r.id))
+
+  const roleNameById = new Map<string, string>()
+  for (const r of [...availableRoles, ...assignedRoles]) {
+    roleNameById.set(r.id, r.name)
+  }
+
+  const personalRows = personalRes?.results ?? []
+  for (const p of personalRows) {
+    if (looksEncrypted(p.name)) return null
+  }
+  const perspectives = personalRows.map((p) => ({
+    id: String(p.id),
+    name: String(p.name ?? ''),
+    tableId: String(p.table_id ?? tableId),
+    isDefault: p.is_default === 1 || p.is_default === true,
+    settings: parseJsonUnknown<Record<string, unknown>>(p.settings_json, {}),
+    createdAt: toIsoTimestamp(p.created_at),
+    updatedAt: toOptionalIsoTimestamp(p.updated_at),
+  }))
+  const defaultPerspectiveId = perspectives.find((p) => p.isDefault)?.id ?? null
+
+  const allRolePerspRows = rolePerspRes?.results ?? []
+  for (const rp of allRolePerspRows) {
+    if (looksEncrypted(rp.name)) return null
+  }
+  const formatRolePersp = (rp: Record<string, unknown>) => {
+    const roleId = String(rp.role_id)
+    return {
+      id: String(rp.id),
+      roleId,
+      tableId: String(rp.table_id ?? tableId),
+      name: String(rp.name ?? ''),
+      isDefault: rp.is_default === 1 || rp.is_default === true,
+      settings: parseJsonUnknown<Record<string, unknown>>(rp.settings_json, {}),
+      tenantId: rp.tenant_id == null ? null : String(rp.tenant_id),
+      organizationId: rp.organization_id == null ? null : String(rp.organization_id),
+      createdAt: toIsoTimestamp(rp.created_at),
+      updatedAt: toOptionalIsoTimestamp(rp.updated_at),
+      roleName: roleNameById.get(roleId) ?? null,
+    }
+  }
+
+  const rolePerspectives = allRolePerspRows
+    .filter((rp) => assignedRoleIds.has(String(rp.role_id)))
+    .map(formatRolePersp)
+  const manageableRolePerspectives = allRolePerspRows
+    .filter((rp) => manageableRoleIds.has(String(rp.role_id)))
+    .map(formatRolePersp)
+
+  const statsByRole = new Map<string, { count: number; hasDefault: boolean }>()
+  for (const item of manageableRolePerspectives) {
+    const cur = statsByRole.get(item.roleId) ?? { count: 0, hasDefault: false }
+    cur.count += 1
+    cur.hasDefault = cur.hasDefault || item.isDefault
+    statsByRole.set(item.roleId, cur)
+  }
+
+  return fastJsonResponse({
+    tableId,
+    perspectives,
+    defaultPerspectiveId,
+    rolePerspectives,
+    manageableRolePerspectives,
+    roles: availableRoles.map((r) => {
+      const st = statsByRole.get(r.id)
+      return {
+        id: r.id,
+        name: r.name,
+        hasPerspective: Boolean(st?.count),
+        hasDefault: Boolean(st?.hasDefault),
+      }
+    }),
+    canApplyToRoles,
+  })
+}
+
+async function handleAuthUsersFastPath(
+  request: Request,
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  if (!hasAllFeatures(principal.features, ['auth.users.list'], principal.isSuperAdmin)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+
+  const supportedKeys = new Set([
+    'id',
+    'ids',
+    'page',
+    'pageSize',
+    'organizationId',
+    'scopeToActiveOrganization',
+  ])
+  for (const key of url.searchParams.keys()) {
+    if (!supportedKeys.has(key)) return null
+  }
+
+  const singleIdRaw = url.searchParams.get('id')
+  const singleId = singleIdRaw && singleIdRaw.trim().length > 0 ? singleIdRaw.trim() : null
+  if (singleId !== null && !isValidUuid(singleId)) {
+    return fastJsonResponse({ items: [], total: 0, totalPages: 1 })
+  }
+
+  const rawIdsList = url.searchParams.getAll('ids')
+  const idsProvided = rawIdsList.some((s) => s.trim().length > 0)
+  let idFilter: string[] | null = null
+  if (idsProvided) {
+    const parsedIds = Array.from(
+      new Set(
+        rawIdsList
+          .join(',')
+          .split(',')
+          .map((t) => t.trim())
+          .filter((t) => isValidUuid(t)),
+      ),
+    ).slice(0, 100)
+    const intersected = singleId ? parsedIds.filter((v) => v === singleId) : parsedIds
+    if (intersected.length === 0) {
+      return fastJsonResponse({
+        items: [],
+        total: 0,
+        totalPages: 1,
+        isSuperAdmin: principal.isSuperAdmin,
+      })
+    }
+    idFilter = intersected
+  } else if (singleId) {
+    idFilter = [singleId]
+  }
+
+  const rawPage = url.searchParams.get('page')
+  const defaultPageSize = idsProvided && idFilter ? Math.min(idFilter.length, 100) : 50
+  const rawPageSize = url.searchParams.get('pageSize')
+  const page = rawPage ? Number(rawPage) : 1
+  const pageSize = rawPageSize ? Number(rawPageSize) : defaultPageSize
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    return fastJsonResponse({ items: [], total: 0, totalPages: 1 })
+  }
+
+  const orgParam = url.searchParams.get('organizationId')
+  if (orgParam !== null && orgParam.trim().length > 0 && !isValidUuid(orgParam.trim())) {
+    return fastJsonResponse({ items: [], total: 0, totalPages: 1 })
+  }
+  const rawScopeActive = url.searchParams.get('scopeToActiveOrganization')
+  const scopeToActiveOrg =
+    rawScopeActive === 'true' || rawScopeActive === '1' || rawScopeActive === 'yes'
+
+  const whereParts: string[] = ['u.deleted_at IS NULL']
+  const binds: unknown[] = []
+  let effectiveTenantForList: string | null = null
+
+  if (!principal.isSuperAdmin) {
+    if (!principal.homeTenantId) {
+      return fastJsonResponse({ items: [], total: 0, totalPages: 1, isSuperAdmin: false })
+    }
+    effectiveTenantForList = principal.homeTenantId
+    whereParts.push('u.tenant_id = ?')
+    binds.push(effectiveTenantForList)
+    // Non-superadmins never see superadmin user accounts
+    whereParts.push(
+      `u.id NOT IN (
+         SELECT ua.user_id FROM user_acls ua
+         WHERE ua.tenant_id = ? AND ua.is_super_admin = 1 AND ua.deleted_at IS NULL
+         UNION
+         SELECT ur2.user_id FROM user_roles ur2
+         INNER JOIN role_acls ra2 ON ra2.role_id = ur2.role_id AND ra2.deleted_at IS NULL
+         WHERE ur2.deleted_at IS NULL AND ra2.tenant_id = ? AND ra2.is_super_admin = 1
+       )`,
+    )
+    binds.push(effectiveTenantForList, effectiveTenantForList)
+
+    if (!idFilter && principal.filterOrgIds !== null) {
+      if (principal.filterOrgIds.length === 0) {
+        return fastJsonResponse({ items: [], total: 0, totalPages: 1, isSuperAdmin: false })
+      }
+      const ph = principal.filterOrgIds.map(() => '?').join(', ')
+      whereParts.push(`u.organization_id IN (${ph})`)
+      binds.push(...principal.filterOrgIds)
+    }
+  } else {
+    const headerTenant = request.headers.get('x-om-selected-tenant')?.trim() ?? null
+    const selectedTenantRaw = headerTenant || principal.rawSelectedTenantCookie
+    if (selectedTenantRaw && selectedTenantRaw.trim().length > 0) {
+      if (!principal.effectiveTenantId || !isValidUuid(selectedTenantRaw.trim())) {
+        return fastJsonResponse({ items: [], total: 0, totalPages: 1, isSuperAdmin: true })
+      }
+      effectiveTenantForList = principal.effectiveTenantId
+      whereParts.push('u.tenant_id = ?')
+      binds.push(effectiveTenantForList)
+      if (principal.filterOrgIds !== null) {
+        if (principal.filterOrgIds.length === 0) {
+          return fastJsonResponse({ items: [], total: 0, totalPages: 1, isSuperAdmin: true })
+        }
+        const ph = principal.filterOrgIds.map(() => '?').join(', ')
+        whereParts.push(`u.organization_id IN (${ph})`)
+        binds.push(...principal.filterOrgIds)
+      }
+    }
+  }
+
+  if (orgParam && orgParam.trim().length > 0) {
+    whereParts.push('u.organization_id = ?')
+    binds.push(orgParam.trim())
+  }
+  if (scopeToActiveOrg) {
+    if (principal.effectiveOrgId) {
+      whereParts.push('u.organization_id = ?')
+      binds.push(principal.effectiveOrgId)
+    } else {
+      whereParts.push('u.organization_id IS NULL')
+    }
+  }
+  if (idFilter && idFilter.length > 0) {
+    const ph = idFilter.map(() => '?').join(', ')
+    whereParts.push(`u.id IN (${ph})`)
+    binds.push(...idFilter)
+  }
+
+  const whereSql = whereParts.join(' AND ')
+  const offset = (page - 1) * pageSize
+
+  const [cfRes, countRes, rowsRes, rolesRes] = await d1.batch<Record<string, unknown>>([
+    d1.prepare(
+      `SELECT COUNT(*) AS cnt FROM custom_field_values WHERE entity_id = 'auth:user' AND deleted_at IS NULL`,
+    ),
+    d1.prepare(`SELECT COUNT(*) AS cnt FROM users u WHERE ${whereSql}`).bind(...binds),
+    d1
+      .prepare(
+        `SELECT u.id, u.email, u.name, u.organization_id, o.name AS org_name,
+                u.tenant_id, t.name AS tenant_name, u.password_hash, u.is_confirmed, u.updated_at
+         FROM users u
+         LEFT JOIN organizations o ON o.id = u.organization_id AND o.deleted_at IS NULL
+         LEFT JOIN tenants t ON t.id = u.tenant_id AND t.deleted_at IS NULL
+         WHERE ${whereSql}
+         LIMIT ? OFFSET ?`,
+      )
+      .bind(...binds, pageSize, offset),
+    effectiveTenantForList
+      ? d1
+          .prepare(
+            `SELECT ur.user_id, r.id AS role_id, r.name AS role_name
+             FROM user_roles ur
+             INNER JOIN roles r ON r.id = ur.role_id AND r.deleted_at IS NULL
+             WHERE ur.deleted_at IS NULL
+               AND ur.user_id IN (SELECT id FROM users WHERE tenant_id = ? AND deleted_at IS NULL)`,
+          )
+          .bind(effectiveTenantForList)
+      : d1.prepare(
+          `SELECT ur.user_id, r.id AS role_id, r.name AS role_name
+           FROM user_roles ur
+           INNER JOIN roles r ON r.id = ur.role_id AND r.deleted_at IS NULL
+           WHERE ur.deleted_at IS NULL`,
+        ),
+  ])
+
+  if (Number(cfRes?.results?.[0]?.cnt ?? 0) > 0) {
+    return null
+  }
+
+  const rows = rowsRes?.results ?? []
+  for (const r of rows) {
+    if (looksEncrypted(r.email) || looksEncrypted(r.name)) return null
+  }
+
+  const roleNamesByUser = new Map<string, string[]>()
+  const roleIdsByUser = new Map<string, string[]>()
+  for (const l of rolesRes?.results ?? []) {
+    const uid = String(l.user_id ?? '')
+    const rid = String(l.role_id ?? '')
+    const rname = String(l.role_name ?? '')
+    if (!uid) continue
+    if (rname) {
+      const arr = roleNamesByUser.get(uid) ?? []
+      arr.push(rname)
+      roleNamesByUser.set(uid, arr)
+    }
+    if (rid) {
+      const arr = roleIdsByUser.get(uid) ?? []
+      arr.push(rid)
+      roleIdsByUser.set(uid, arr)
+    }
+  }
+
+  const total = Number(countRes?.results?.[0]?.cnt ?? 0)
+  const items = rows.map((r) => {
+    const uid = String(r.id)
+    const orgId = r.organization_id ? String(r.organization_id) : null
+    const tenId = r.tenant_id ? String(r.tenant_id) : null
+    const orgName =
+      orgId != null
+        ? typeof r.org_name === 'string' && r.org_name.length > 0
+          ? r.org_name
+          : orgId
+        : null
+    const tenName =
+      tenId != null
+        ? typeof r.tenant_name === 'string' && r.tenant_name.length > 0
+          ? r.tenant_name
+          : tenId
+        : null
+
+    return {
+      id: uid,
+      email: String(r.email ?? ''),
+      name: r.name ? String(r.name) : null,
+      organizationId: orgId,
+      organizationName: orgName,
+      tenantId: tenId,
+      tenantName: tenName,
+      roles: roleNamesByUser.get(uid) ?? [],
+      roleIds: roleIdsByUser.get(uid) ?? [],
+      ...(singleId ? { hasPassword: Boolean(r.password_hash) } : {}),
+      isConfirmed: r.is_confirmed !== 0 && r.is_confirmed !== false,
+      updatedAt: r.updated_at == null ? null : toIsoTimestamp(r.updated_at),
+    }
+  })
+
+  return fastJsonResponse({
+    items,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    isSuperAdmin: principal.isSuperAdmin,
+  })
+}
+
 async function handleEventsStreamSseFastPath(
   request: Request,
   env: EdgeFastPathEnv,
@@ -2665,11 +3872,15 @@ export function isEdgeCacheableMetadataGet(pathname: string): 'ai' | 'meta' | nu
   }
   if (
     pathname === '/api/auth/admin/nav' ||
+    pathname === '/api/auth/sidebar/preferences' ||
+    pathname === '/api/auth/sidebar/variants' ||
+    pathname === '/api/auth/roles' ||
     pathname === '/api/entities/definitions' ||
     pathname === '/api/customers/pipelines' ||
     pathname === '/api/customers/pipeline-stages' ||
     pathname === '/api/customers/deals' ||
     pathname === '/api/customers/deals/summary' ||
+    pathname === '/api/customers/deals/aggregate' ||
     pathname === '/api/customers/companies' ||
     pathname === '/api/customers/people' ||
     pathname.startsWith('/api/customers/dictionaries/') ||
@@ -2683,6 +3894,70 @@ export function isEdgeCacheableMetadataGet(pathname: string): 'ai' | 'meta' | nu
 function getDefaultEdgeCache(): Cache | null {
   const cachesObj = (globalThis as unknown as { caches?: { default?: Cache } }).caches
   return cachesObj?.default ?? null
+}
+
+function fnv1aHex(input: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i)
+    h1 ^= c
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= c ^ (i & 0xff)
+    h2 = Math.imul(h2, 0x01000193)
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0')
+}
+
+function computeRscVariantKey(request: Request, url: URL): string | null {
+  const isRsc =
+    request.headers.get('rsc') === '1' ||
+    request.headers.has('next-router-state-tree') ||
+    url.searchParams.has('_rsc')
+  if (!isRsc) return null
+  const prefetch = request.headers.get('next-router-prefetch') === '1' ? '1' : '0'
+  const segPrefetch = request.headers.get('next-router-segment-prefetch') ?? ''
+  const stateTree = request.headers.get('next-router-state-tree') ?? ''
+  return `rsc_p${prefetch}_${fnv1aHex(`${segPrefetch}|${stateTree}`)}`
+}
+
+function normalizePublicShellSearch(_pathname: string, url: URL): string {
+  const sp = new URLSearchParams(url.searchParams)
+  sp.delete('_rsc')
+  sp.sort()
+  const str = sp.toString()
+  return str ? `?${str}` : ''
+}
+
+function normalizeBackendSearchWithoutRsc(url: URL): string {
+  const sp = new URLSearchParams(url.searchParams)
+  sp.delete('_rsc')
+  const str = sp.toString()
+  return str ? `?${str}` : ''
+}
+
+function isSafeRscPayloadToCache(response: Response, bodyText: string): boolean {
+  if (response.status !== 200) return false
+  if (response.headers.has('set-cookie')) return false
+  if (response.headers.has('x-nextjs-redirect')) return false
+  if (response.headers.has('location')) return false
+  if (!bodyText || bodyText.length === 0) return false
+  if (bodyText.includes('NEXT_REDIRECT')) return false
+  if (bodyText.includes('/api/auth/session/refresh')) return false
+  if (bodyText.includes('AuthResolutionUnavailable')) return false
+  return true
+}
+
+function withVaryHeader(response: Response, varyValue: string): Response {
+  const headers = new Headers(response.headers)
+  if (!headers.has('Vary')) {
+    headers.set('Vary', varyValue)
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
 }
 
 export async function tryServeEdgeFastPath(params: {
@@ -2702,16 +3977,34 @@ export async function tryServeEdgeFastPath(params: {
 
   const cookies = readCookieMap(request.headers.get('cookie'))
 
-  // 1. Unauthenticated Public HTML Shells (/start, /login, /privacy, /reset, /terms)
+  // 0. Root `/` Pure Router Redirect (< 2ms instead of 2.5s cold SSR)
+  if (method === 'GET' && pathname === '/' && !hasApiKeyHeader(request)) {
+    const rscVariant = computeRscVariantKey(request, url)
+    if (!rscVariant) {
+      try {
+        const rootRes = await handleRootRouterFastPath(request, url, env, cookies)
+        if (rootRes) return { response: rootRes, slice: 'mercato-edge' }
+      } catch {
+        // Fallback to upstream SSR
+      }
+    }
+  }
+
+  // 1. Unauthenticated Public HTML & RSC Shells (/start, /login, /privacy, /reset, /terms)
   if (method === 'GET' && PUBLIC_SHELL_PATHS.has(pathname)) {
     const hasAuth =
       Boolean(extractBearerOrCookieJwt(request, cookies)) || hasApiKeyHeader(request)
-    const isRsc =
-      request.headers.has('rsc') ||
-      request.headers.has('next-router-state-tree') ||
-      url.searchParams.has('_rsc')
-    if (!hasAuth && !isRsc) {
-      const memKey = `${url.origin}${pathname}${url.search}`
+    if (!hasAuth) {
+      const locale = resolveLocaleCacheSegment(request, cookies)
+      const publicVary = `${RSC_VARY_HEADER}, Accept-Language`
+      const rscVariant = computeRscVariantKey(request, url)
+      const normSearch = normalizePublicShellSearch(pathname, url)
+      const modeTag = rscVariant ?? 'html'
+      const defaultContentType = rscVariant
+        ? 'text/x-component; charset=utf-8'
+        : 'text/html; charset=utf-8'
+      const memKey = `${url.origin}/__pub_v4/${locale}/${modeTag}${pathname}${normSearch}`
+
       const memHit = publicHtmlMemoryCache.get(memKey)
       if (memHit && memHit.expiresAtMs > Date.now()) {
         return {
@@ -2720,22 +4013,29 @@ export async function tryServeEdgeFastPath(params: {
             status: 200,
             headers: {
               'content-type': memHit.contentType,
-              'cache-control': `public, max-age=60, s-maxage=${PUBLIC_HTML_CACHE_TTL_SEC}`,
+              'cache-control': rscVariant
+                ? 'private, no-store'
+                : `public, max-age=60, s-maxage=${PUBLIC_HTML_CACHE_TTL_SEC}`,
+              vary: publicVary,
               'x-om-fast-path': 'edge-cache',
             },
           }),
         }
       }
+
       const cfCache = getDefaultEdgeCache()
       if (cfCache) {
         try {
-          const cacheKeyReq = new Request(`${url.origin}/__om_edge_html_v1${pathname}${url.search}`, {
-            method: 'GET',
-          })
+          const cacheKeyReq = new Request(
+            `${url.origin}/__om_edge_pub_v4/${locale}/${modeTag}${pathname}${normSearch}`,
+            { method: 'GET' },
+          )
           const cachedRes = await cfCache.match(cacheKeyReq)
           if (cachedRes) {
             const headers = new Headers(cachedRes.headers)
+            headers.set('vary', publicVary)
             headers.set('x-om-fast-path', 'edge-cache')
+            if (rscVariant) headers.set('cache-control', 'private, no-store')
             return {
               slice: 'edge-cache',
               response: new Response(cachedRes.body, { status: cachedRes.status, headers }),
@@ -2745,22 +4045,28 @@ export async function tryServeEdgeFastPath(params: {
           // Ignore Cache API errors
         }
       }
+
       if (env.CACHE_KV) {
         try {
-          const kvHtml = await env.CACHE_KV.get(`_om:html:v1:${pathname}${url.search}`)
-          if (kvHtml) {
+          const kvBody = await env.CACHE_KV.get(
+            `_om:pub:v4:${locale}:${modeTag}:${pathname}${normSearch}`,
+          )
+          if (kvBody) {
             publicHtmlMemoryCache.set(memKey, {
-              bodyText: kvHtml,
-              contentType: 'text/html; charset=utf-8',
+              bodyText: kvBody,
+              contentType: defaultContentType,
               expiresAtMs: Date.now() + PUBLIC_HTML_CACHE_TTL_SEC * 1000,
             })
             return {
               slice: 'edge-cache',
-              response: new Response(kvHtml, {
+              response: new Response(kvBody, {
                 status: 200,
                 headers: {
-                  'content-type': 'text/html; charset=utf-8',
-                  'cache-control': `public, max-age=60, s-maxage=${PUBLIC_HTML_CACHE_TTL_SEC}`,
+                  'content-type': defaultContentType,
+                  'cache-control': rscVariant
+                    ? 'private, no-store'
+                    : `public, max-age=60, s-maxage=${PUBLIC_HTML_CACHE_TTL_SEC}`,
+                  vary: publicVary,
                   'x-om-fast-path': 'edge-cache',
                 },
               }),
@@ -2794,7 +4100,25 @@ export async function tryServeEdgeFastPath(params: {
     }
   }
 
-  // 4. Direct D1 Fast-Path GET Endpoints
+  // 3b. Fast Session Refresh Short-Circuit when caller already holds a valid live staff JWT + session
+  if (method === 'GET' && pathname === '/api/auth/session/refresh' && !hasApiKeyHeader(request)) {
+    try {
+      const refreshRes = await handleSessionRefreshFastPath(request, url, env, cookies)
+      if (refreshRes) return { response: refreshRes, slice: 'mercato-edge' }
+    } catch {
+      // Fallback to upstream refresh route
+    }
+  }
+
+  // 4. Direct D1 Fast-Path GET Endpoints (< 15ms–45ms, zero cold starts, 100% live D1 reads)
+  const dictMatch = /^\/api\/customers\/dictionaries\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(pathname)
+  const dictKindParam =
+    dictMatch && dictMatch[1] !== 'kind-settings' && dictMatch[1] !== 'currency'
+      ? dictMatch[1]
+      : null
+  const perspMatch = /^\/api\/perspectives\/([^/]+)$/.exec(pathname)
+  const perspTableIdParam = perspMatch?.[1] ?? null
+
   const isDirectD1Target =
     pathname === '/api/directory/organization-switcher' ||
     pathname === '/api/notifications/unread-count' ||
@@ -2807,13 +4131,21 @@ export async function tryServeEdgeFastPath(params: {
     pathname === '/api/customers/dashboard/widgets/new-deals' ||
     pathname === '/api/customers/dashboard/widgets/next-interactions' ||
     pathname === '/api/customers/dashboard/widgets/customer-todos' ||
+    pathname === '/api/customers/pipelines' ||
+    pathname === '/api/customers/pipeline-stages' ||
+    pathname === '/api/customers/dictionaries/currency' ||
+    pathname === '/api/auth/users' ||
     pathname === '/api/ai_assistant/ai/actions' ||
-    pathname === '/api/ai_assistant/ai/conversations'
+    pathname === '/api/ai_assistant/ai/conversations' ||
+    dictKindParam !== null ||
+    perspTableIdParam !== null
 
   if (isDirectD1Target && env.CRM_DB) {
     try {
       const tenantOverride = url.searchParams.get('tenantId')
-      const orgOverride = url.searchParams.get('organizationId')
+      // Note: /api/auth/users uses ?organizationId as a target list filter, not a caller scope override
+      const orgOverride =
+        pathname === '/api/auth/users' ? null : url.searchParams.get('organizationId')
       const resolved = await resolveEdgePrincipal({
         request,
         env,
@@ -2826,46 +4158,71 @@ export async function tryServeEdgeFastPath(params: {
         const d1 = env.CRM_DB
         let res: Response | null = null
 
-        switch (pathname) {
-          case '/api/directory/organization-switcher':
-            res = await handleOrganizationSwitcherFastPath(url, principal)
-            break
-          case '/api/notifications/unread-count':
-            res = await handleNotificationsUnreadCountFastPath(d1, principal)
-            break
-          case '/api/notifications':
-            res = await handleNotificationsListFastPath(url, d1, principal)
-            break
-          case '/api/messages/unread-count':
-            res = await handleMessagesUnreadCountFastPath(d1, principal)
-            break
-          case '/api/messages':
-            res = await handleMessagesListFastPath(url, d1, principal)
-            break
-          case '/api/progress/active':
-            res = await handleProgressActiveFastPath(d1, principal)
-            break
-          case '/api/dashboards/layout':
-            res = await handleDashboardLayoutFastPath(d1, principal)
-            break
-          case '/api/customers/dashboard/widgets/new-customers':
-            res = await handleNewCustomersWidgetFastPath(url, d1, principal)
-            break
-          case '/api/customers/dashboard/widgets/new-deals':
-            res = await handleNewDealsWidgetFastPath(url, d1, principal)
-            break
-          case '/api/customers/dashboard/widgets/next-interactions':
-            res = await handleNextInteractionsWidgetFastPath(url, d1, principal)
-            break
-          case '/api/customers/dashboard/widgets/customer-todos':
-            res = await handleCustomerTodosWidgetFastPath(url, d1, principal)
-            break
-          case '/api/ai_assistant/ai/actions':
-            res = await handleAiActionsFastPath(url, d1, principal)
-            break
-          case '/api/ai_assistant/ai/conversations':
-            res = await handleAiConversationsFastPath(url, d1, principal)
-            break
+        if (dictKindParam !== null) {
+          res = await handleCustomerDictionariesFastPath(
+            request,
+            url,
+            dictKindParam,
+            d1,
+            cookies,
+            principal,
+          )
+        } else if (perspTableIdParam !== null) {
+          res = await handlePerspectivesTableFastPath(perspTableIdParam, d1, principal)
+        } else {
+          switch (pathname) {
+            case '/api/directory/organization-switcher':
+              res = await handleOrganizationSwitcherFastPath(url, principal)
+              break
+            case '/api/notifications/unread-count':
+              res = await handleNotificationsUnreadCountFastPath(d1, principal)
+              break
+            case '/api/notifications':
+              res = await handleNotificationsListFastPath(url, d1, principal)
+              break
+            case '/api/messages/unread-count':
+              res = await handleMessagesUnreadCountFastPath(d1, principal)
+              break
+            case '/api/messages':
+              res = await handleMessagesListFastPath(url, d1, principal)
+              break
+            case '/api/progress/active':
+              res = await handleProgressActiveFastPath(d1, principal)
+              break
+            case '/api/dashboards/layout':
+              res = await handleDashboardLayoutFastPath(d1, principal, resolved.epoch)
+              break
+            case '/api/customers/dashboard/widgets/new-customers':
+              res = await handleNewCustomersWidgetFastPath(url, d1, principal)
+              break
+            case '/api/customers/dashboard/widgets/new-deals':
+              res = await handleNewDealsWidgetFastPath(url, d1, principal)
+              break
+            case '/api/customers/dashboard/widgets/next-interactions':
+              res = await handleNextInteractionsWidgetFastPath(url, d1, principal)
+              break
+            case '/api/customers/dashboard/widgets/customer-todos':
+              res = await handleCustomerTodosWidgetFastPath(url, d1, principal)
+              break
+            case '/api/customers/pipelines':
+              res = await handleCustomersPipelinesFastPath(url, d1, principal)
+              break
+            case '/api/customers/pipeline-stages':
+              res = await handleCustomersPipelineStagesFastPath(url, d1, principal)
+              break
+            case '/api/customers/dictionaries/currency':
+              res = await handleCustomerCurrencyDictionaryFastPath(url, d1, principal)
+              break
+            case '/api/auth/users':
+              res = await handleAuthUsersFastPath(request, url, d1, principal)
+              break
+            case '/api/ai_assistant/ai/actions':
+              res = await handleAiActionsFastPath(url, d1, principal)
+              break
+            case '/api/ai_assistant/ai/conversations':
+              res = await handleAiConversationsFastPath(url, d1, principal)
+              break
+          }
         }
 
         if (res) {
@@ -2877,87 +4234,106 @@ export async function tryServeEdgeFastPath(params: {
     }
   }
 
-  // 5. Authenticated Backend HTML Shell Cache (/backend, /backend/customers/deals, /backend/customers/deals/pipeline)
-  if (method === 'GET' && AUTH_HTML_SHELL_PATHS.has(pathname) && !hasApiKeyHeader(request)) {
-    const isRsc =
-      request.headers.has('rsc') ||
-      request.headers.has('next-router-state-tree') ||
-      request.headers.get('next-router-prefetch') === '1' ||
-      url.searchParams.has('_rsc')
-    if (!isRsc && env.CRM_DB) {
-      const resolved = await resolveEdgePrincipal({ request, env, cookies })
-      if (resolved !== 'unsupported' && resolved.principal && resolved.principal.effectiveTenantId) {
-        const p = resolved.principal
-        const locale = resolveLocaleCacheSegment(request, cookies)
-        const collapsed = cookies.get('om_sidebar_collapsed') ?? '0'
-        const epoch = resolved.epoch
-        const shellKey = `${url.origin}/__om_auth_html_v1/${p.sub}/${p.effectiveTenantId}/${p.effectiveOrgId ?? 'all'}/${locale}/${collapsed}/${epoch}${pathname}${url.search}`
-        const memHit = edgeResponseMemoryCache.get(shellKey)
-        if (memHit && memHit.expiresAtMs > Date.now() && memHit.epoch === epoch) {
-          return {
-            slice: 'edge-cache',
-            response: new Response(memHit.bodyText, {
+  // 5. Authenticated Backend HTML & RSC Shell Cache (/backend and /backend/*)
+  const isBackendPageRoute = pathname === '/backend' || pathname.startsWith('/backend/')
+  if (method === 'GET' && isBackendPageRoute && !hasApiKeyHeader(request) && env.CRM_DB) {
+    const resolved = await resolveEdgePrincipal({ request, env, cookies })
+    if (
+      resolved !== 'unsupported' &&
+      resolved.principal &&
+      resolved.principal.effectiveTenantId &&
+      !resolved.principal.selectionRejected
+    ) {
+      const p = resolved.principal
+      const locale = resolveLocaleCacheSegment(request, cookies)
+      const collapsed = cookies.get('om_sidebar_collapsed') ?? '0'
+      const domain = resolveCacheDomainForReadPathname(pathname)
+      const domainEpoch =
+        domain === 'shell'
+          ? resolved.epoch
+          : Math.max(
+              resolved.epoch,
+              await resolveDomainEpoch(p.effectiveTenantId, domain, cookies, env.CACHE_KV),
+            )
+      const rscVariant = computeRscVariantKey(request, url)
+      const modeTag = rscVariant ?? 'html'
+      const defaultContentType = rscVariant
+        ? 'text/x-component; charset=utf-8'
+        : 'text/html; charset=utf-8'
+      const normSearch = normalizeBackendSearchWithoutRsc(url)
+      const shellKey = `${url.origin}/__om_auth_shell_v2/${modeTag}/${p.sub}/${p.effectiveTenantId}/${p.effectiveOrgId ?? 'all'}/${locale}/${collapsed}/${domainEpoch}${pathname}${normSearch}`
+
+      const memHit = edgeResponseMemoryCache.get(shellKey)
+      if (memHit && memHit.expiresAtMs > Date.now() && memHit.epoch === domainEpoch) {
+        return {
+          slice: 'edge-cache',
+          response: new Response(memHit.bodyText, {
+            status: 200,
+            headers: {
+              'content-type': memHit.contentType,
+              'cache-control': 'private, no-store',
+              vary: `${RSC_VARY_HEADER}, Cookie`,
+              'x-om-fast-path': 'edge-cache',
+            },
+          }),
+        }
+      }
+
+      const cfCache = getDefaultEdgeCache()
+      if (cfCache) {
+        try {
+          const cfHit = await cfCache.match(new Request(shellKey, { method: 'GET' }))
+          if (cfHit) {
+            const headers = new Headers(cfHit.headers)
+            headers.set('cache-control', 'private, no-store')
+            headers.set('vary', `${RSC_VARY_HEADER}, Cookie`)
+            headers.set('x-om-fast-path', 'edge-cache')
+            return {
+              slice: 'edge-cache',
+              response: new Response(cfHit.body, { status: cfHit.status, headers }),
+            }
+          }
+        } catch {
+          // Ignore Cache API errors
+        }
+      }
+
+      if (env.CACHE_KV) {
+        try {
+          const kvKey = `_om:auth_shell:v2:${modeTag}:${p.sub}:${p.effectiveTenantId}:${p.effectiveOrgId ?? 'all'}:${locale}:${collapsed}:${domainEpoch}:${pathname}${normSearch}`
+          const kvBody = await env.CACHE_KV.get(kvKey)
+          if (kvBody && (!rscVariant || !kvBody.includes('NEXT_REDIRECT'))) {
+            edgeResponseMemoryCache.set(shellKey, {
               status: 200,
-              headers: {
-                'content-type': memHit.contentType,
-                'cache-control': 'private, no-store',
-                'x-om-fast-path': 'edge-cache',
-              },
-            }),
-          }
-        }
-        const cfCache = getDefaultEdgeCache()
-        if (cfCache) {
-          try {
-            const cfHit = await cfCache.match(new Request(shellKey, { method: 'GET' }))
-            if (cfHit) {
-              const headers = new Headers(cfHit.headers)
-              headers.set('cache-control', 'private, no-store')
-              headers.set('x-om-fast-path', 'edge-cache')
-              return {
-                slice: 'edge-cache',
-                response: new Response(cfHit.body, { status: cfHit.status, headers }),
-              }
-            }
-          } catch {
-            // Ignore Cache API errors
-          }
-        }
-        if (env.CACHE_KV) {
-          try {
-            const kvKey = `_om:auth_html:v1:${p.sub}:${p.effectiveTenantId}:${p.effectiveOrgId ?? 'all'}:${locale}:${collapsed}:${epoch}:${pathname}${url.search}`
-            const kvHtml = await env.CACHE_KV.get(kvKey)
-            if (kvHtml) {
-              edgeResponseMemoryCache.set(shellKey, {
+              contentType: defaultContentType,
+              bodyText: kvBody,
+              cacheControl: 'private, no-store',
+              expiresAtMs: Date.now() + AUTH_HTML_SHELL_CACHE_TTL_MS,
+              tenantKey: p.effectiveTenantId.toLowerCase(),
+              domain,
+              epoch: domainEpoch,
+            })
+            return {
+              slice: 'edge-cache',
+              response: new Response(kvBody, {
                 status: 200,
-                contentType: 'text/html; charset=utf-8',
-                bodyText: kvHtml,
-                cacheControl: 'private, no-store',
-                expiresAtMs: Date.now() + AUTH_HTML_SHELL_CACHE_TTL_MS,
-                tenantKey: p.effectiveTenantId.toLowerCase(),
-                epoch,
-              })
-              return {
-                slice: 'edge-cache',
-                response: new Response(kvHtml, {
-                  status: 200,
-                  headers: {
-                    'content-type': 'text/html; charset=utf-8',
-                    'cache-control': 'private, no-store',
-                    'x-om-fast-path': 'edge-cache',
-                  },
-                }),
-              }
+                headers: {
+                  'content-type': defaultContentType,
+                  'cache-control': 'private, no-store',
+                  vary: `${RSC_VARY_HEADER}, Cookie`,
+                  'x-om-fast-path': 'edge-cache',
+                },
+              }),
             }
-          } catch {
-            // Ignore KV read errors
           }
+        } catch {
+          // Ignore KV read errors
         }
       }
     }
   }
 
-  // 6. Per-(userId, tenantId, orgId, epoch) Edge Cache for Read-Only AI & CRM Metadata Routes
+  // 6. Per-(userId, tenantId, orgId, domainEpoch) Edge Cache for Read-Only AI & CRM Metadata Routes
   const cacheCategory = isEdgeCacheableMetadataGet(pathname)
   if (cacheCategory && !hasApiKeyHeader(request)) {
     const rawToken = extractBearerOrCookieJwt(request, cookies)
@@ -2966,12 +4342,14 @@ export async function tryServeEdgeFastPath(params: {
       const selectedTenant = cookies.get(TENANT_COOKIE_NAME) ?? claims.tenantId ?? 'none'
       const selectedOrg = cookies.get(ORG_COOKIE_NAME) ?? claims.orgId ?? 'none'
       const locale = resolveLocaleCacheSegment(request, cookies)
-      const epoch = await resolveTenantEpoch(
+      const domain = resolveCacheDomainForReadPathname(pathname)
+      const epoch = await resolveDomainEpoch(
         isValidUuid(selectedTenant) ? selectedTenant : claims.tenantId,
+        domain,
         cookies,
         env.CACHE_KV,
       )
-      const cacheKey = `${url.origin}/__om_meta_v1/${claims.sub}/${selectedTenant}/${selectedOrg}/${locale}/${epoch}${pathname}${url.search}`
+      const cacheKey = `${url.origin}/__om_meta_v2/${domain}/${claims.sub}/${selectedTenant}/${selectedOrg}/${locale}/${epoch}${pathname}${url.search}`
 
       const memHit = edgeResponseMemoryCache.get(cacheKey)
       if (memHit && memHit.expiresAtMs > Date.now() && memHit.epoch === epoch) {
@@ -3007,11 +4385,18 @@ export async function tryServeEdgeFastPath(params: {
 
       if (env.CACHE_KV) {
         try {
-          const kvKey = `_om:meta:v1:${claims.sub}:${selectedTenant}:${selectedOrg}:${locale}:${epoch}:${pathname}${url.search}`
+          const kvKey = `_om:meta:v2:${domain}:${claims.sub}:${selectedTenant}:${selectedOrg}:${locale}:${epoch}:${pathname}${url.search}`
           const kvJson = await env.CACHE_KV.get(kvKey)
           if (kvJson) {
-            const ttlMs = cacheCategory === 'ai' ? AI_METADATA_CACHE_TTL_MS : METADATA_CACHE_TTL_MS
-            const tenantKey = (isValidUuid(selectedTenant) ? selectedTenant : claims.tenantId ?? '__global__').toLowerCase()
+            const ttlMs =
+              domain === 'entities'
+                ? ENTITIES_CACHE_TTL_MS
+                : cacheCategory === 'ai'
+                  ? AI_METADATA_CACHE_TTL_MS
+                  : METADATA_CACHE_TTL_MS
+            const tenantKey = (
+              isValidUuid(selectedTenant) ? selectedTenant : claims.tenantId ?? '__global__'
+            ).toLowerCase()
             edgeResponseMemoryCache.set(cacheKey, {
               status: 200,
               contentType: 'application/json; charset=utf-8',
@@ -3019,6 +4404,7 @@ export async function tryServeEdgeFastPath(params: {
               cacheControl: 'private, no-store',
               expiresAtMs: Date.now() + ttlMs,
               tenantKey,
+              domain,
               epoch,
             })
             return {
@@ -3061,23 +4447,29 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
   const { pathname } = url
   const cookies = readCookieMap(request.headers.get('cookie'))
 
-  // 1. Store clean 200 text/html public shell responses
+  // 1. Store clean 200 text/html & RSC public shell responses
   if (PUBLIC_SHELL_PATHS.has(pathname)) {
     const hasAuth =
       Boolean(extractBearerOrCookieJwt(request, cookies)) || hasApiKeyHeader(request)
-    const isRsc =
-      request.headers.has('rsc') ||
-      request.headers.has('next-router-state-tree') ||
-      url.searchParams.has('_rsc')
     const contentType = response.headers.get('content-type') ?? ''
-    if (!hasAuth && !isRsc && contentType.includes('text/html')) {
+    const rscVariant = computeRscVariantKey(request, url)
+    const isHtml = !rscVariant && contentType.includes('text/html')
+    const isRsc = Boolean(rscVariant) && contentType.includes('text/x-component')
+
+    if (!hasAuth && (isHtml || isRsc)) {
+      const locale = resolveLocaleCacheSegment(request, cookies)
+      const publicVary = `${RSC_VARY_HEADER}, Accept-Language`
+      const modeTag = rscVariant ?? 'html'
+      const normSearch = normalizePublicShellSearch(pathname, url)
+      const memKey = `${url.origin}/__pub_v4/${locale}/${modeTag}${pathname}${normSearch}`
       const cloned = response.clone()
       ctx.waitUntil(
         (async () => {
           try {
             const bodyText = await cloned.text()
-            const memKey = `${url.origin}${pathname}${url.search}`
-            pruneMapIfNeeded(publicHtmlMemoryCache, 50)
+            if (isRsc && !isSafeRscPayloadToCache(response, bodyText)) return
+            if (!bodyText) return
+            pruneMapIfNeeded(publicHtmlMemoryCache, 160)
             publicHtmlMemoryCache.set(memKey, {
               bodyText,
               contentType,
@@ -3086,7 +4478,7 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
             const cfCache = getDefaultEdgeCache()
             if (cfCache) {
               const cacheKeyReq = new Request(
-                `${url.origin}/__om_edge_html_v1${pathname}${url.search}`,
+                `${url.origin}/__om_edge_pub_v4/${locale}/${modeTag}${pathname}${normSearch}`,
                 { method: 'GET' },
               )
               await cfCache.put(
@@ -3096,47 +4488,67 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
                   headers: {
                     'content-type': contentType,
                     'cache-control': `public, max-age=${PUBLIC_HTML_CACHE_TTL_SEC}`,
+                    vary: publicVary,
                   },
                 }),
               )
             }
             if (env.CACHE_KV) {
-              await env.CACHE_KV.put(`_om:html:v1:${pathname}${url.search}`, bodyText, {
-                expirationTtl: PUBLIC_HTML_CACHE_TTL_SEC,
-              })
+              await env.CACHE_KV.put(
+                `_om:pub:v4:${locale}:${modeTag}:${pathname}${normSearch}`,
+                bodyText,
+                { expirationTtl: PUBLIC_HTML_CACHE_TTL_SEC },
+              )
             }
           } catch {
             // Best-effort cache write
           }
         })(),
       )
+      return withVaryHeader(response, publicVary)
     }
     return response
   }
 
-  // 1b. Store clean 200 text/html authenticated backend shell responses
-  if (AUTH_HTML_SHELL_PATHS.has(pathname) && !hasApiKeyHeader(request)) {
-    const isRsc =
-      request.headers.has('rsc') ||
-      request.headers.has('next-router-state-tree') ||
-      request.headers.get('next-router-prefetch') === '1' ||
-      url.searchParams.has('_rsc')
+  // 1b. Store clean 200 text/html & RSC authenticated backend shell responses
+  const isBackendPageRoute = pathname === '/backend' || pathname.startsWith('/backend/')
+  if (isBackendPageRoute && !hasApiKeyHeader(request)) {
     const contentType = response.headers.get('content-type') ?? ''
-    if (!isRsc && contentType.includes('text/html') && env.CRM_DB) {
+    const rscVariant = computeRscVariantKey(request, url)
+    const isHtml = !rscVariant && contentType.includes('text/html')
+    const isRsc = Boolean(rscVariant) && contentType.includes('text/x-component')
+
+    if ((isHtml || isRsc) && env.CRM_DB) {
       const resolved = await resolveEdgePrincipal({ request, env, cookies })
-      if (resolved !== 'unsupported' && resolved.principal && resolved.principal.effectiveTenantId) {
+      if (
+        resolved !== 'unsupported' &&
+        resolved.principal &&
+        resolved.principal.effectiveTenantId &&
+        !resolved.principal.selectionRejected
+      ) {
         const p = resolved.principal
         const locale = resolveLocaleCacheSegment(request, cookies)
         const collapsed = cookies.get('om_sidebar_collapsed') ?? '0'
-        const epoch = resolved.epoch
-        const shellKey = `${url.origin}/__om_auth_html_v1/${p.sub}/${p.effectiveTenantId}/${p.effectiveOrgId ?? 'all'}/${locale}/${collapsed}/${epoch}${pathname}${url.search}`
-        const kvKey = `_om:auth_html:v1:${p.sub}:${p.effectiveTenantId}:${p.effectiveOrgId ?? 'all'}:${locale}:${collapsed}:${epoch}:${pathname}${url.search}`
+        const domain = resolveCacheDomainForReadPathname(pathname)
+        const domainEpoch =
+          domain === 'shell'
+            ? resolved.epoch
+            : Math.max(
+                resolved.epoch,
+                await resolveDomainEpoch(p.effectiveTenantId, domain, cookies, env.CACHE_KV),
+              )
+        const modeTag = rscVariant ?? 'html'
+        const normSearch = normalizeBackendSearchWithoutRsc(url)
+        const shellKey = `${url.origin}/__om_auth_shell_v2/${modeTag}/${p.sub}/${p.effectiveTenantId}/${p.effectiveOrgId ?? 'all'}/${locale}/${collapsed}/${domainEpoch}${pathname}${normSearch}`
+        const kvKey = `_om:auth_shell:v2:${modeTag}:${p.sub}:${p.effectiveTenantId}:${p.effectiveOrgId ?? 'all'}:${locale}:${collapsed}:${domainEpoch}:${pathname}${normSearch}`
         const cloned = response.clone()
         ctx.waitUntil(
           (async () => {
             try {
               const bodyText = await cloned.text()
-              pruneMapIfNeeded(edgeResponseMemoryCache, 300)
+              if (isRsc && !isSafeRscPayloadToCache(response, bodyText)) return
+              if (!bodyText) return
+              pruneMapIfNeeded(edgeResponseMemoryCache, 400)
               edgeResponseMemoryCache.set(shellKey, {
                 status: 200,
                 contentType,
@@ -3144,7 +4556,8 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
                 cacheControl: 'private, no-store',
                 expiresAtMs: Date.now() + AUTH_HTML_SHELL_CACHE_TTL_MS,
                 tenantKey: p.effectiveTenantId!.toLowerCase(),
-                epoch,
+                domain,
+                epoch: domainEpoch,
               })
               const cfCache = getDefaultEdgeCache()
               if (cfCache) {
@@ -3155,6 +4568,7 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
                     headers: {
                       'content-type': contentType,
                       'cache-control': `public, max-age=${Math.floor(AUTH_HTML_SHELL_CACHE_TTL_MS / 1000)}`,
+                      vary: `${RSC_VARY_HEADER}, Cookie`,
                     },
                   }),
                 )
@@ -3169,12 +4583,13 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
             }
           })(),
         )
+        return withVaryHeader(response, `${RSC_VARY_HEADER}, Cookie`)
       }
     }
     return response
   }
 
-  // 2. Store authenticated read-only AI & CRM metadata responses keyed by epoch
+  // 2. Store authenticated read-only AI & CRM metadata responses keyed by domainEpoch
   const cacheCategory = isEdgeCacheableMetadataGet(pathname)
   if (cacheCategory && !hasApiKeyHeader(request)) {
     const contentType = response.headers.get('content-type') ?? ''
@@ -3185,21 +4600,30 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
       const selectedTenant = cookies.get(TENANT_COOKIE_NAME) ?? claims.tenantId ?? 'none'
       const selectedOrg = cookies.get(ORG_COOKIE_NAME) ?? claims.orgId ?? 'none'
       const locale = resolveLocaleCacheSegment(request, cookies)
-      const tenantKey = (isValidUuid(selectedTenant) ? selectedTenant : claims.tenantId ?? '__global__').toLowerCase()
-      const epoch = await resolveTenantEpoch(
+      const tenantKey = (
+        isValidUuid(selectedTenant) ? selectedTenant : claims.tenantId ?? '__global__'
+      ).toLowerCase()
+      const domain = resolveCacheDomainForReadPathname(pathname)
+      const epoch = await resolveDomainEpoch(
         isValidUuid(selectedTenant) ? selectedTenant : claims.tenantId,
+        domain,
         cookies,
         env.CACHE_KV,
       )
-      const ttlMs = cacheCategory === 'ai' ? AI_METADATA_CACHE_TTL_MS : METADATA_CACHE_TTL_MS
-      const cacheKey = `${url.origin}/__om_meta_v1/${claims.sub}/${selectedTenant}/${selectedOrg}/${locale}/${epoch}${pathname}${url.search}`
+      const ttlMs =
+        domain === 'entities'
+          ? ENTITIES_CACHE_TTL_MS
+          : cacheCategory === 'ai'
+            ? AI_METADATA_CACHE_TTL_MS
+            : METADATA_CACHE_TTL_MS
+      const cacheKey = `${url.origin}/__om_meta_v2/${domain}/${claims.sub}/${selectedTenant}/${selectedOrg}/${locale}/${epoch}${pathname}${url.search}`
 
       const cloned = response.clone()
       ctx.waitUntil(
         (async () => {
           try {
             const bodyText = await cloned.text()
-            pruneMapIfNeeded(edgeResponseMemoryCache, 300)
+            pruneMapIfNeeded(edgeResponseMemoryCache, 400)
             edgeResponseMemoryCache.set(cacheKey, {
               status: 200,
               contentType,
@@ -3207,6 +4631,7 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
               cacheControl: 'private, no-store',
               expiresAtMs: Date.now() + ttlMs,
               tenantKey,
+              domain,
               epoch,
             })
             const cfCache = getDefaultEdgeCache()
@@ -3223,7 +4648,7 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
               )
             }
             if (env.CACHE_KV) {
-              const kvKey = `_om:meta:v1:${claims.sub}:${selectedTenant}:${selectedOrg}:${locale}:${epoch}:${pathname}${url.search}`
+              const kvKey = `_om:meta:v2:${domain}:${claims.sub}:${selectedTenant}:${selectedOrg}:${locale}:${epoch}:${pathname}${url.search}`
               await env.CACHE_KV.put(kvKey, bodyText, {
                 expirationTtl: Math.max(60, Math.floor(ttlMs / 1000)),
               })
