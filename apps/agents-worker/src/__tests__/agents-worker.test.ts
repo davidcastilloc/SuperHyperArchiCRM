@@ -66,9 +66,25 @@ function createInMemoryAgentState(): AgentSqlStateContext & {
             const row = ensureKv('agent_state').get(String(bindings[0] ?? 'singleton'))
             return (row ? [row] : []) as unknown as Iterable<TRow>
           }
+          if (normalized.startsWith('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM copilot_stream_chunks')) {
+            const streamId = String(bindings[0] ?? '')
+            const matching = ensureList('copilot_stream_chunks').filter(
+              (item) => item.stream_id === streamId,
+            )
+            const maxSeq = matching.reduce((max, item) => Math.max(max, Number(item.seq)), 0)
+            return [{ max_seq: maxSeq }] as unknown as Iterable<TRow>
+          }
           if (normalized.startsWith('INSERT INTO copilot_stream_chunks')) {
             const [streamId, seq, delta] = bindings
-            ensureList('copilot_stream_chunks').push({
+            const list = ensureList('copilot_stream_chunks')
+            if (
+              list.some(
+                (item) => item.stream_id === String(streamId) && Number(item.seq) === Number(seq),
+              )
+            ) {
+              throw new Error('[internal] UNIQUE constraint failed: copilot_stream_chunks.stream_id, copilot_stream_chunks.seq')
+            }
+            list.push({
               stream_id: String(streamId),
               seq: Number(seq),
               delta: String(delta),
@@ -85,9 +101,20 @@ function createInMemoryAgentState(): AgentSqlStateContext & {
               .sort((left, right) => Number(left.seq) - Number(right.seq))
             return rows as unknown as Iterable<TRow>
           }
+          if (normalized.startsWith('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM collab_updates')) {
+            const maxSeq = ensureList('collab_updates').reduce(
+              (max, item) => Math.max(max, Number(item.seq)),
+              0,
+            )
+            return [{ max_seq: maxSeq }] as unknown as Iterable<TRow>
+          }
           if (normalized.startsWith('INSERT INTO collab_updates')) {
             const [seq, senderId, updateBase64, createdAt] = bindings
-            ensureList('collab_updates').push({
+            const list = ensureList('collab_updates')
+            if (list.some((item) => Number(item.seq) === Number(seq))) {
+              throw new Error('[internal] UNIQUE constraint failed: collab_updates.seq')
+            }
+            list.push({
               seq: Number(seq),
               sender_id: String(senderId),
               update_base64: String(updateBase64),
@@ -181,7 +208,8 @@ describe('@open-mercato/agents-worker (Cloudflare Agents SDK + Durable Objects +
     const toolsJson = (await toolsResponse.json()) as { result: string[] }
     expect(toolsJson.result).toEqual(['customers_search'])
 
-    await copilot.appendStreamChunks('stream-1', ['Hola ', 'ejecutivo, ', 'tienes 3 leads calientes.'])
+    await copilot.appendStreamChunks('stream-1', ['Hola ', 'ejecutivo, '])
+    await copilot.appendStreamChunks('stream-1', ['tienes 3 leads calientes.'])
     const resumed = await copilot.fetch(
       new Request('https://agents.internal/rpc', {
         method: 'POST',
@@ -290,7 +318,9 @@ describe('@open-mercato/agents-worker (Cloudflare Agents SDK + Durable Objects +
         body: JSON.stringify({ senderId: 'user-1', updateBase64: 'AQIDBA==' }),
       }),
     )
-    await collab.fetch(
+    // Simulate Durable Object eviction and re-instantiation over persistent SQLite storage
+    const wokenCollab = new DocumentCollabDO(state, {})
+    await wokenCollab.fetch(
       new Request('https://collab.internal/updates', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -298,7 +328,7 @@ describe('@open-mercato/agents-worker (Cloudflare Agents SDK + Durable Objects +
       }),
     )
 
-    const replayRes = await collab.fetch(new Request('https://collab.internal/updates?afterSeq=1'))
+    const replayRes = await wokenCollab.fetch(new Request('https://collab.internal/updates?afterSeq=1'))
     const replayJson = (await replayRes.json()) as {
       updates: Array<{ seq: number; senderId: string; updateBase64: string }>
     }

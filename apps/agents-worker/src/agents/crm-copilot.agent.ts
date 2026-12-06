@@ -49,7 +49,13 @@ export class CrmCopilotAgent extends StatefulCrmAgent<CrmCopilotState> {
   }
 
   async appendStreamChunks(streamId: string, deltas: readonly string[]): Promise<void> {
-    let seq = 1
+    const maxRows = [
+      ...this.ctx.storage.sql.exec<{ max_seq: number }>(
+        'SELECT COALESCE(MAX(seq), 0) AS max_seq FROM copilot_stream_chunks WHERE stream_id = ?',
+        streamId,
+      ),
+    ]
+    let seq = Number(maxRows[0]?.max_seq ?? 0) + 1
     for (const delta of deltas) {
       this.ctx.storage.sql.exec(
         'INSERT INTO copilot_stream_chunks (stream_id, seq, delta) VALUES (?, ?, ?)',

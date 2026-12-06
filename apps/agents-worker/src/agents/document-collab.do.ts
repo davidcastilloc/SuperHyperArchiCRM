@@ -9,8 +9,6 @@ export interface StoredCollabUpdate {
 }
 
 export class DocumentCollabDO {
-  private nextSeq = 1
-
   constructor(
     private readonly ctx: AgentSqlStateContext,
     private readonly env: OpenMercatoCloudflareEnv,
@@ -38,8 +36,12 @@ export class DocumentCollabDO {
       if (!senderId || !updateBase64) {
         return Response.json({ error: 'Missing senderId or updateBase64' }, { status: 400 })
       }
-      const seq = this.nextSeq
-      this.nextSeq += 1
+      const maxRows = [
+        ...this.ctx.storage.sql.exec<{ max_seq: number }>(
+          'SELECT COALESCE(MAX(seq), 0) AS max_seq FROM collab_updates',
+        ),
+      ]
+      const seq = Number(maxRows[0]?.max_seq ?? 0) + 1
       const createdAt = new Date().toISOString()
       this.ctx.storage.sql.exec(
         'INSERT INTO collab_updates (seq, sender_id, update_base64, created_at) VALUES (?, ?, ?, ?)',
