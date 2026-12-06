@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import {
   type Configuration,
+  type EntityMetadata,
+  EntitySchema,
   MemoryCacheAdapter,
   MikroORM,
+  ReferenceKind,
+  Utils,
   type EventSubscriber,
 } from '@mikro-orm/core'
 import { ReflectMetadataProvider } from '@mikro-orm/decorators/legacy'
@@ -513,6 +517,246 @@ export class CloudflareD1Driver extends AbstractSqlDriver<CloudflareD1Connection
 const GLOBAL_D1_COMPILED_FUNCTIONS_SYMBOL = Symbol.for(
   '@open-mercato/shared.d1CompiledFunctions.v1',
 )
+const GLOBAL_D1_ENTITY_METADATA_SYMBOL = Symbol.for(
+  '@open-mercato/shared.d1EntityMetadata.v1',
+)
+
+export interface StaticEntityMetadataEntry {
+  readonly className: string
+  readonly tableName?: string
+  readonly primaryKeys?: string[]
+  readonly embeddable?: boolean
+  readonly abstract?: boolean
+  readonly properties: Record<string, Record<string, unknown>>
+  readonly indexes?: Array<Record<string, unknown>>
+  readonly uniques?: Array<Record<string, unknown>>
+}
+
+export type StaticEntityMetadataManifest = Record<string, StaticEntityMetadataEntry>
+
+const DRIVER_OPTIONS_STATIC_METADATA = new WeakMap<object, StaticEntityMetadataManifest>()
+
+const SCALAR_RUNTIME_CONSTRUCTORS: Record<string, unknown> = {
+  string: String,
+  String,
+  number: Number,
+  Number,
+  boolean: Boolean,
+  Boolean,
+  array: Array,
+  Array,
+  object: Object,
+  Object,
+  Date,
+  date: Date,
+}
+
+function toJsonSafePrimitiveArray(items: unknown): unknown[] | undefined {
+  if (!Array.isArray(items)) return undefined
+  return items.filter(
+    (item) =>
+      item === null ||
+      typeof item === 'string' ||
+      typeof item === 'number' ||
+      typeof item === 'boolean',
+  )
+}
+
+function serializeStaticProperty(prop: Record<string, any>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (typeof prop.name === 'string') out.name = prop.name
+  if (prop.kind !== undefined) out.kind = prop.kind
+  if (typeof prop.type === 'string') out.type = prop.type
+  if (typeof prop.runtimeType === 'string') out.runtimeType = prop.runtimeType
+  if (Array.isArray(prop.fieldNames)) out.fieldNames = [...prop.fieldNames]
+  if (Array.isArray(prop.columnTypes)) out.columnTypes = [...prop.columnTypes]
+  for (const flag of [
+    'primary',
+    'serializedPrimaryKey',
+    'nullable',
+    'optional',
+    'unsigned',
+    'enum',
+    'array',
+    'object',
+    'hidden',
+    'lazy',
+    'persist',
+    'trackChanges',
+    'version',
+    'concurrencyCheck',
+    'autoincrement',
+  ] as const) {
+    if (prop[flag] !== undefined) out[flag] = prop[flag]
+  }
+  if (Array.isArray(prop.embedded)) out.embedded = [...prop.embedded]
+  const safeItems = toJsonSafePrimitiveArray(prop.items)
+  if (safeItems) out.items = safeItems
+  if (
+    prop.default === null ||
+    typeof prop.default === 'string' ||
+    typeof prop.default === 'number' ||
+    typeof prop.default === 'boolean'
+  ) {
+    out.default = prop.default
+  }
+  if (typeof prop.defaultRaw === 'string') out.defaultRaw = prop.defaultRaw
+  if (typeof prop.target === 'function' && prop.target.name) {
+    out.targetName = prop.target.name
+  }
+  return out
+}
+
+function sanitizeIndexEntries(
+  entries: ReadonlyArray<Record<string, unknown>> | undefined,
+): Array<Record<string, unknown>> | undefined {
+  if (!entries || entries.length === 0) return undefined
+  return entries.map((entry) => {
+    const clean: Record<string, unknown> = {}
+    if (typeof entry.name === 'string') clean.name = entry.name
+    if (Array.isArray(entry.properties)) clean.properties = [...entry.properties]
+    if (typeof entry.type === 'string') clean.type = entry.type
+    if (typeof entry.expression === 'string') clean.expression = entry.expression
+    return clean
+  })
+}
+
+export function extractStaticEntityMetadataManifest(
+  orm: MikroORM<any>,
+): StaticEntityMetadataManifest {
+  const manifest: StaticEntityMetadataManifest = {}
+  const allMeta = Array.from(orm.getMetadata().getAll().values()).sort((a, b) =>
+    a.className.localeCompare(b.className),
+  )
+  for (const meta of allMeta) {
+    if (!meta.className) continue
+    const properties: Record<string, Record<string, unknown>> = {}
+    for (const [propName, prop] of Object.entries(meta.properties ?? {})) {
+      properties[propName] = serializeStaticProperty(prop as Record<string, any>)
+    }
+    const indexes = sanitizeIndexEntries(meta.indexes as Array<Record<string, unknown>> | undefined)
+    const uniques = sanitizeIndexEntries(meta.uniques as Array<Record<string, unknown>> | undefined)
+    manifest[meta.className] = {
+      className: meta.className,
+      ...(meta.tableName ? { tableName: meta.tableName } : {}),
+      ...(meta.primaryKeys?.length ? { primaryKeys: [...meta.primaryKeys] } : {}),
+      ...(meta.embeddable !== undefined ? { embeddable: Boolean(meta.embeddable) } : {}),
+      ...(meta.abstract !== undefined ? { abstract: Boolean(meta.abstract) } : {}),
+      properties,
+      ...(indexes ? { indexes } : {}),
+      ...(uniques ? { uniques } : {}),
+    }
+  }
+  return manifest
+}
+
+export function registerGlobalD1EntityMetadata(
+  manifest: StaticEntityMetadataManifest | undefined,
+): void {
+  const globals = globalThis as Record<symbol, unknown>
+  if (manifest === undefined) {
+    delete globals[GLOBAL_D1_ENTITY_METADATA_SYMBOL]
+    return
+  }
+  globals[GLOBAL_D1_ENTITY_METADATA_SYMBOL] = manifest
+}
+
+export function getGlobalD1EntityMetadata(): StaticEntityMetadataManifest | undefined {
+  const globals = globalThis as Record<symbol, unknown>
+  return globals[GLOBAL_D1_ENTITY_METADATA_SYMBOL] as StaticEntityMetadataManifest | undefined
+}
+
+export class StaticD1MetadataProvider extends ReflectMetadataProvider {
+  private resolveManifest(): StaticEntityMetadataManifest | undefined {
+    const driverOptions = this.config.get('driverOptions') as object | undefined
+    if (driverOptions && DRIVER_OPTIONS_STATIC_METADATA.has(driverOptions)) {
+      return DRIVER_OPTIONS_STATIC_METADATA.get(driverOptions)
+    }
+    return getGlobalD1EntityMetadata()
+  }
+
+  override loadEntityMetadata(meta: EntityMetadata): void {
+    const manifest = this.resolveManifest()
+    const entry = manifest?.[meta.className]
+    if (!entry) {
+      super.loadEntityMetadata(meta)
+      return
+    }
+
+    if (entry.tableName && !meta.tableName) {
+      meta.tableName = entry.tableName
+    }
+    if (entry.primaryKeys?.length && (!meta.primaryKeys || meta.primaryKeys.length === 0)) {
+      meta.primaryKeys = [...entry.primaryKeys]
+    }
+
+    for (const prop of meta.props) {
+      if (typeof prop.entity === 'string') {
+        throw new Error(
+          `Relation target needs to be an entity class or EntitySchema instance, '${prop.entity}' given instead for ${meta.className}.${prop.name}.`,
+        )
+      }
+      if (prop.entity) {
+        const tmp = prop.entity()
+        prop.type = Array.isArray(tmp)
+          ? tmp
+              .map((t) => Utils.className(t))
+              .sort()
+              .join(' | ')
+          : Utils.className(tmp)
+        prop.target = (EntitySchema.is(tmp) ? tmp.meta.class : tmp) as never
+        continue
+      }
+
+      const cachedProp = entry.properties?.[prop.name]
+      if (!cachedProp) {
+        this.initPropertyType(meta, prop)
+        continue
+      }
+
+      if (!prop.type && typeof cachedProp.type === 'string') {
+        prop.type = cachedProp.type
+      }
+      if (!prop.runtimeType && typeof cachedProp.runtimeType === 'string') {
+        prop.runtimeType = cachedProp.runtimeType
+      }
+      if (!prop.fieldNames && Array.isArray(cachedProp.fieldNames)) {
+        prop.fieldNames = [...cachedProp.fieldNames] as string[]
+      }
+      if (!prop.columnTypes && Array.isArray(cachedProp.columnTypes)) {
+        prop.columnTypes = [...cachedProp.columnTypes] as string[]
+      }
+      if (prop.nullable === undefined && typeof cachedProp.nullable === 'boolean') {
+        prop.nullable = cachedProp.nullable
+      }
+      if (prop.primary === undefined && typeof cachedProp.primary === 'boolean') {
+        prop.primary = cachedProp.primary
+      }
+      if (prop.enum === undefined && typeof cachedProp.enum === 'boolean') {
+        prop.enum = cachedProp.enum
+      }
+      if (!prop.items && Array.isArray(cachedProp.items)) {
+        prop.items = [...cachedProp.items] as never
+      }
+      if (!prop.target) {
+        const targetKey =
+          (typeof cachedProp.targetName === 'string' && cachedProp.targetName) ||
+          (typeof prop.runtimeType === 'string' && prop.runtimeType) ||
+          prop.type
+        if (targetKey && targetKey in SCALAR_RUNTIME_CONSTRUCTORS) {
+          prop.target = SCALAR_RUNTIME_CONSTRUCTORS[targetKey] as never
+        }
+      }
+      if (
+        !prop.type &&
+        !(prop.enum && (prop.items?.length ?? 0) > 0) &&
+        prop.kind !== ReferenceKind.SCALAR
+      ) {
+        this.initPropertyType(meta, prop)
+      }
+    }
+  }
+}
 
 export function registerGlobalD1CompiledFunctions(compiled: Record<string, unknown>): void {
   const globals = globalThis as Record<symbol, unknown>
@@ -549,20 +793,26 @@ export interface CreateCloudflareD1MikroOrmOptions {
   readonly subscribers?: EventSubscriber[]
   readonly dbName?: string
   readonly compiledFunctions?: Record<string, unknown>
+  readonly staticMetadata?: StaticEntityMetadataManifest
 }
 
 export async function createCloudflareD1MikroOrm(
   options: CreateCloudflareD1MikroOrmOptions,
 ): Promise<MikroORM<CloudflareD1Driver>> {
   const activeCompiled = options.compiledFunctions ?? getGlobalD1CompiledFunctions()
+  const activeStaticMetadata = options.staticMetadata ?? getGlobalD1EntityMetadata()
+  const driverOptions = new CloudflareD1KyselyDialect(options.d1)
+  if (activeStaticMetadata) {
+    DRIVER_OPTIONS_STATIC_METADATA.set(driverOptions, activeStaticMetadata)
+  }
   return MikroORM.init<CloudflareD1Driver>({
     driver: CloudflareD1Driver,
     dbName: options.dbName ?? 'open-mercato-d1',
-    driverOptions: new CloudflareD1KyselyDialect(options.d1) as unknown as Record<string, unknown>,
+    driverOptions: driverOptions as unknown as Record<string, unknown>,
     entities: options.entities,
     subscribers: options.subscribers ?? [],
     debug: false,
-    metadataProvider: ReflectMetadataProvider,
+    metadataProvider: activeStaticMetadata ? StaticD1MetadataProvider : ReflectMetadataProvider,
     metadataCache: {
       enabled: false,
       adapter: MemoryCacheAdapter,

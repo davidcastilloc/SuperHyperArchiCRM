@@ -25,7 +25,7 @@ function walkEntityFiles(dir, out = []) {
 const { MetadataStorage, Utils } = await import(
   pathToFileURL(path.join(REPO_ROOT, 'node_modules/@mikro-orm/core/index.js')).href
 )
-const { createCloudflareD1MikroOrm } = await import(
+const { createCloudflareD1MikroOrm, extractStaticEntityMetadataManifest } = await import(
   pathToFileURL(path.join(REPO_ROOT, 'packages/shared/dist/lib/db/d1.js')).href
 )
 
@@ -102,6 +102,7 @@ for (const meta of orm.getMetadata().getAll().values()) {
     }
   }
 }
+const staticMetadataManifest = extractStaticEntityMetadataManifest(orm)
 await orm.close(true)
 
 const entries = [`  __version: ${JSON.stringify(Utils.getORMVersion())},`]
@@ -126,4 +127,18 @@ fs.writeFileSync(
   `export declare const d1AllEntitiesCompiledFunctions: Record<string, unknown>\n`,
   'utf8',
 )
-console.log(`[d1-aot] Emitted ${captured.size} AOT functions across ${entityClasses.length} entities -> ${mjsPath}`)
+const metaMjsPath = path.join(outDir, 'd1-entity-metadata.generated.mjs')
+const metaDtsPath = path.join(outDir, 'd1-entity-metadata.generated.d.ts')
+fs.writeFileSync(
+  metaMjsPath,
+  `// Auto-generated static MikroORM entity metadata manifest for Cloudflare Workers (zero Reflect.getMetadata)\nexport const d1EntityMetadataManifest = ${JSON.stringify(staticMetadataManifest)}\n`,
+  'utf8',
+)
+fs.writeFileSync(
+  metaDtsPath,
+  `import type { StaticEntityMetadataManifest } from '@open-mercato/shared/lib/db/d1'\nexport declare const d1EntityMetadataManifest: StaticEntityMetadataManifest\n`,
+  'utf8',
+)
+console.log(
+  `[d1-aot] Emitted ${captured.size} AOT functions and ${Object.keys(staticMetadataManifest).length} entity manifests across ${entityClasses.length} entities -> ${mjsPath}`,
+)

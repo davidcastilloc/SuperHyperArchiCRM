@@ -326,7 +326,7 @@ git commit -m "feat(cloudflare): add workerd-native Resend and SEND_EMAIL outbou
   // CreateCloudflareD1MikroOrmOptions addition: readonly staticMetadata?: StaticEntityMetadataManifest
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `packages/shared/src/lib/db/__tests__/d1StaticMetadata.test.ts`:
 
@@ -372,23 +372,23 @@ describe('StaticD1MetadataProvider build-time metadata hydration', () => {
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd packages/shared test src/lib/db/__tests__/d1StaticMetadata.test.ts`
 Expected: FAIL with `extractStaticEntityMetadataManifest is not a function`.
 
-- [ ] **Step 3: Implement `StaticD1MetadataProvider` and AOT metadata emitter**
+- [x] **Step 3: Implement `StaticD1MetadataProvider` and AOT metadata emitter**
 
 1. In `packages/shared/src/lib/db/d1.ts:513-572`, implement `extractStaticEntityMetadataManifest`, `registerGlobalD1EntityMetadata`, `getGlobalD1EntityMetadata`, and `StaticD1MetadataProvider.loadEntityMetadata(meta, name)` (hydrating properties/relations/keys directly from the manifest without `Reflect.getMetadata`, falling back to `super.loadEntityMetadata` for unknown test entities).
 2. Update `apps/mercato/cloudflare/generate-d1-aot.mjs:88-129` to emit `apps/mercato/.mercato/generated/d1-entity-metadata.generated.mjs` (`export const d1EntityMetadataManifest = ...`) + `.d.ts`.
 3. Register `d1EntityMetadataManifest` via `registerGlobalD1EntityMetadata` in `api-entry.ts`, `api-ops-entry.ts`, `api-ext-entry.ts`, `ssr-entry.ts`, and `deploy-ext-and-web.mjs`.
 
-- [ ] **Step 4: Run tests, regenerate AOT manifest, and run repo guards**
+- [x] **Step 4: Run tests, regenerate AOT manifest, and run repo guards**
 
 Run: `yarn --cwd packages/shared build && yarn --cwd packages/shared test src/lib/db/__tests__/d1StaticMetadata.test.ts src/lib/db/__tests__/d1Driver.test.ts && node apps/mercato/cloudflare/generate-d1-aot.mjs && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`0` `Reflect.getMetadata` calls, static manifest generated for all registered entities).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"
