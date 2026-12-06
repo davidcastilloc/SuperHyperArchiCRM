@@ -1,4 +1,6 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import type {
   CloudflareD1Database,
   CloudflareD1PreparedStatement,
@@ -8,8 +10,10 @@ import type {
 } from '@open-mercato/cloudflare-runtime'
 import {
   bumpTenantMutationEpoch,
+  isEdgeCacheableMetadataGet,
   maybePopulateEdgeCachesAfterUpstream,
   resetEdgeFastPathCachesForTests,
+  resolveCacheDomainForReadPathname,
   tryServeEdgeFastPath,
   verifyEdgeStaffJwt,
   type EdgeFastPathEnv,
@@ -1439,5 +1443,155 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
         ctx,
       }),
     ).toBeNull()
+  })
+})
+
+describe('shell cfCache Vary invariant and work-inbox / AI settings metadata cache', () => {
+  const jwtSecret = 'unit-test-edge-fast-path-secret-0123456789'
+
+  beforeEach(() => {
+    resetEdgeFastPathCachesForTests()
+  })
+
+  it('caches /api/ai_assistant/settings and /api/workflows/work-inbox with scoped invalidation', async () => {
+    expect(isEdgeCacheableMetadataGet('/api/ai_assistant/settings')).toBe('ai')
+    expect(resolveCacheDomainForReadPathname('/api/ai_assistant/settings')).toBe('ai_meta')
+    expect(isEdgeCacheableMetadataGet('/api/workflows/work-inbox')).toBe('meta')
+
+    const { db, ids } = createMockCrmD1()
+    const pending: Promise<unknown>[] = []
+    const ctx: CloudflareExecutionContext = {
+      waitUntil(p) {
+        pending.push(p)
+      },
+      passThroughOnException() {},
+    }
+    const env: EdgeFastPathEnv = { CRM_DB: db, JWT_SECRET: jwtSecret }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const aiSettingsReq = new Request('https://crm.pc911itglobal.com/api/ai_assistant/settings', {
+      headers: { cookie: `auth_token=${token}` },
+    })
+    const workInboxReq = new Request(
+      'https://crm.pc911itglobal.com/api/workflows/work-inbox?limit=50&offset=0&myWork=true',
+      { headers: { cookie: `auth_token=${token}` } },
+    )
+
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: aiSettingsReq,
+      env,
+      ctx,
+      response: Response.json(
+        { enabled: true, model: 'workers-ai' },
+        { status: 200, headers: { 'cache-control': 'private, no-store' } },
+      ),
+    })
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: workInboxReq,
+      env,
+      ctx,
+      response: Response.json(
+        { items: [], total: 0 },
+        { status: 200, headers: { 'cache-control': 'private, no-store' } },
+      ),
+    })
+    await Promise.all(pending.splice(0))
+
+    const aiHit = await tryServeEdgeFastPath({ request: aiSettingsReq, env, ctx })
+    expect(aiHit?.slice).toBe('edge-cache')
+    expect(aiHit?.response.headers.get('x-om-fast-path')).toBe('edge-cache')
+    expect(aiHit?.response.headers.get('cache-control')).toBe('private, no-store')
+
+    const inboxHit = await tryServeEdgeFastPath({ request: workInboxReq, env, ctx })
+    expect(inboxHit?.slice).toBe('edge-cache')
+    expect(inboxHit?.response.headers.get('x-om-fast-path')).toBe('edge-cache')
+    expect(inboxHit?.response.headers.get('cache-control')).toBe('private, no-store')
+
+    const aiMut = await bumpTenantMutationEpoch({
+      request: new Request('https://crm.pc911itglobal.com/api/ai_assistant/settings', {
+        method: 'POST',
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+      response: Response.json({ ok: true }, { status: 200 }),
+    })
+    await Promise.all(pending.splice(0))
+    expect(aiMut.headers.get('x-om-mutated-domains')).toBe('ai_meta')
+    expect(await tryServeEdgeFastPath({ request: aiSettingsReq, env, ctx })).toBeNull()
+    expect((await tryServeEdgeFastPath({ request: workInboxReq, env, ctx }))?.slice).toBe(
+      'edge-cache',
+    )
+  })
+
+  it('omits Vary headers from internal cfCache.put responses while preserving Vary on client responses', async () => {
+    const sourcePath = path.resolve(__dirname, '../../cloudflare/edge-fast-paths.ts')
+    const source = fs.readFileSync(sourcePath, 'utf8')
+    const putBlocks = source.match(/await cfCache\.put\([\s\S]*?\n\s*\)/g) ?? []
+    expect(putBlocks.length).toBeGreaterThanOrEqual(3)
+    for (const block of putBlocks) {
+      expect(block).not.toMatch(/\bvary\s*:/i)
+    }
+
+    const { db, ids } = createMockCrmD1()
+    const pending: Promise<unknown>[] = []
+    const ctx: CloudflareExecutionContext = {
+      waitUntil(p) {
+        pending.push(p)
+      },
+      passThroughOnException() {},
+    }
+    const env: EdgeFastPathEnv = { CRM_DB: db, JWT_SECRET: jwtSecret }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const loginClientRes = await maybePopulateEdgeCachesAfterUpstream({
+      request: new Request('https://crm.pc911itglobal.com/login', {
+        headers: { 'accept-language': 'en-US,en;q=0.9' },
+      }),
+      env,
+      ctx,
+      response: new Response('<!doctype html><html><body>Login</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }),
+    })
+    const loginVary = loginClientRes.headers.get('vary') ?? ''
+    expect(loginVary).toContain('RSC')
+    expect(loginVary).toContain('Accept-Language')
+
+    const backendClientRes = await maybePopulateEdgeCachesAfterUpstream({
+      request: new Request('https://crm.pc911itglobal.com/backend', {
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+      response: new Response('<!doctype html><html><body>Backend</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }),
+    })
+    const backendVary = backendClientRes.headers.get('vary') ?? ''
+    expect(backendVary).toContain('RSC')
+    expect(backendVary).toContain('Cookie')
+
+    await Promise.all(pending.splice(0))
   })
 })

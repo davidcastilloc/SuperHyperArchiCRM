@@ -655,6 +655,7 @@ export function resolveCacheDomainForReadPathname(pathname: string): EdgeCacheDo
     return 'shell'
   }
   if (
+    pathname === '/api/ai_assistant/settings' ||
     pathname === '/api/ai_assistant/tools' ||
     pathname === '/api/ai_assistant/ai/agents' ||
     /^\/api\/ai_assistant\/ai\/agents\/[^/]+\/models$/.test(pathname)
@@ -4499,6 +4500,7 @@ async function handleEventsStreamSseFastPath(
 
 export function isEdgeCacheableMetadataGet(pathname: string): 'ai' | 'meta' | null {
   if (
+    pathname === '/api/ai_assistant/settings' ||
     pathname === '/api/ai_assistant/tools' ||
     pathname === '/api/ai_assistant/ai/agents' ||
     pathname === '/api/ai_assistant/ai/actions' ||
@@ -4513,6 +4515,7 @@ export function isEdgeCacheableMetadataGet(pathname: string): 'ai' | 'meta' | nu
     pathname === '/api/auth/sidebar/variants' ||
     pathname === '/api/auth/roles' ||
     pathname === '/api/entities/definitions' ||
+    pathname === '/api/workflows/work-inbox' ||
     pathname === '/api/customers/pipelines' ||
     pathname === '/api/customers/pipeline-stages' ||
     pathname === '/api/customers/deals' ||
@@ -5035,6 +5038,7 @@ export async function tryServeEdgeFastPath(params: {
           const hit = await cfCache.match(new Request(cacheKey, { method: 'GET' }))
           if (hit) {
             const headers = new Headers(hit.headers)
+            headers.set('cache-control', 'private, no-store')
             headers.set('x-om-fast-path', 'edge-cache')
             return {
               slice: 'edge-cache',
@@ -5151,7 +5155,6 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
                   headers: {
                     'content-type': contentType,
                     'cache-control': `public, max-age=${PUBLIC_HTML_CACHE_TTL_SEC}`,
-                    vary: publicVary,
                   },
                 }),
               )
@@ -5231,7 +5234,6 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
                     headers: {
                       'content-type': contentType,
                       'cache-control': `public, max-age=${Math.floor(AUTH_HTML_SHELL_CACHE_TTL_MS / 1000)}`,
-                      vary: `${RSC_VARY_HEADER}, Cookie`,
                     },
                   }),
                 )
