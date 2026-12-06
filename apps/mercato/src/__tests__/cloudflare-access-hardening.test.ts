@@ -228,4 +228,23 @@ describe('Production /start gate and credential rotation guard', () => {
     expect(result?.response.status).toBe(307)
     expect(result?.response.headers.get('location')).toBe(`${origin}/login`)
   })
+
+  it('bootstraps DI and ORM at module scope in BackendIndex (and template mirror) for cold SSR isolates', () => {
+    const appBackendIndex = path.resolve(__dirname, '../app/(backend)/backend/page.tsx')
+    const templateBackendIndex = path.resolve(
+      __dirname,
+      '../../../../packages/create-app/template/src/app/(backend)/backend/page.tsx',
+    )
+    for (const filePath of [appBackendIndex, templateBackendIndex]) {
+      const source = fs.readFileSync(filePath, 'utf8')
+      const importMatch = source.match(/^import \{ bootstrap \} from '@\/bootstrap'$/m)
+      const callMatch = source.match(/^bootstrap\(\)$/m)
+      const handlerIdx = source.indexOf('export default async function BackendIndex')
+      expect(importMatch).not.toBeNull()
+      expect(callMatch).not.toBeNull()
+      expect(handlerIdx).toBeGreaterThan(-1)
+      expect(importMatch!.index!).toBeLessThan(callMatch!.index!)
+      expect(callMatch!.index!).toBeLessThan(handlerIdx)
+    }
+  })
 })
