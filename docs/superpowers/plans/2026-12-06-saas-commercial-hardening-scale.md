@@ -214,7 +214,7 @@ git commit -m "feat(security): gate /start in production and add credential rota
   export function registerCloudflareEdgeEmailTransport(resolveEnv?: () => OpenMercatoCloudflareEnv | null | undefined): EmailTransport
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `apps/mercato/src/__tests__/cloudflare-edge-email-transport.test.ts`:
 
@@ -270,23 +270,23 @@ describe('Cloudflare Edge outbound transactional email transport', () => {
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-edge-email-transport.test.ts`
 Expected: FAIL with `Cannot find module '../../cloudflare/edge-email-transport'`.
 
-- [ ] **Step 3: Implement `edge-email-transport.ts` and register across Worker slices**
+- [x] **Step 3: Implement `edge-email-transport.ts` and register across Worker slices**
 
 1. Add `CloudflareSendEmailBinding`, `SEND_EMAIL`, `RESEND_API_KEY`, `EMAIL_FROM`, and `NOTIFICATIONS_EMAIL_FROM` to `packages/cloudflare-runtime/src/bindings.ts:294-313`.
 2. Create `apps/mercato/cloudflare/edge-email-transport.ts`: reject `/[\r\n\0]/` across `to`, `from`, `replyTo`, `subject`, and `headers`; lazily render `payload.react` via `import('react-dom/server')`; send via `https://api.resend.com/emails` with `AbortSignal.timeout(timeoutMs ?? 8_000)` when `RESEND_API_KEY` resolves, scrubbing credential substrings on failure; otherwise build an RFC-5322 MIME message and invoke `env.SEND_EMAIL.send(...)`.
 3. Call `registerCloudflareEdgeEmailTransport` inside `ensureInitialized()` and hydrate `procEnv.EMAIL_FROM` / `procEnv.NOTIFICATIONS_EMAIL_FROM` from `env.EMAIL_FROM` / `env.NOTIFICATIONS_EMAIL_FROM` inside `hydrateProcessEnv()` (so `isEmailDeliveryConfigured()` returns `true`) across `apps/mercato/cloudflare/api-entry.ts:11-83`, `api-ops-entry.ts:11-83`, `api-ext-entry.ts:11-83`, `ssr-entry.ts:11-121`, and `deploy-ext-and-web.mjs:28-159`.
 
-- [ ] **Step 4: Run tests and repo guards to verify they pass**
+- [x] **Step 4: Run tests and repo guards to verify they pass**
 
 Run: `yarn --cwd packages/cloudflare-runtime build && yarn --cwd apps/mercato test src/__tests__/cloudflare-edge-email-transport.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`2/2` tests green, `0` coupling/version errors).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"

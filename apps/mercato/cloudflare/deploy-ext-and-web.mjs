@@ -32,6 +32,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
       "import 'reflect-metadata'",
       "import { registerGlobalD1CompiledFunctions } from '@open-mercato/shared/lib/db/d1'",
       "import { registerCloudflareDefaultAsyncQueueProvider } from '@open-mercato/queue-provider-cloudflare'",
+      "import { registerCloudflareEdgeEmailTransport } from './edge-email-transport'",
       "import { d1AllEntitiesCompiledFunctions } from '../.mercato/generated/d1-compiled-functions.generated.mjs'",
       '// @ts-expect-error',
       "import { runWithCloudflareRequestContext } from '../.open-next/cloudflare/init.js'",
@@ -39,6 +40,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
       `import { handler } from '../.open-next/split/${handlerFile}'`,
       'registerGlobalD1CompiledFunctions(d1AllEntitiesCompiledFunctions)',
       'registerCloudflareDefaultAsyncQueueProvider()',
+      'registerCloudflareEdgeEmailTransport()',
       'export { handler, runWithCloudflareRequestContext }',
       '',
     ].join('\n'),
@@ -155,6 +157,12 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
             procEnv.OPENAI_BASE_URL = env.OPENAI_BASE_URL.trim()
           } else {
             delete procEnv.OPENAI_BASE_URL
+          }
+          if (typeof env.EMAIL_FROM === 'string' && env.EMAIL_FROM.trim().length > 0) {
+            procEnv.EMAIL_FROM = env.EMAIL_FROM.trim()
+          }
+          if (typeof env.NOTIFICATIONS_EMAIL_FROM === 'string' && env.NOTIFICATIONS_EMAIL_FROM.trim().length > 0) {
+            procEnv.NOTIFICATIONS_EMAIL_FROM = env.NOTIFICATIONS_EMAIL_FROM.trim()
           }
         }
         export default {

@@ -285,6 +285,10 @@ export interface CloudflareDurableObjectNamespace<
   getByName?(name: string, options?: { readonly locationHint?: string }): TStub
 }
 
+export interface CloudflareSendEmailBinding {
+  send(message: unknown): Promise<void>
+}
+
 export interface CloudflareSecretsStoreSecret {
   get(): Promise<string>
 }
@@ -311,5 +315,9 @@ export interface OpenMercatoCloudflareEnv {
   readonly OPEN_MERCATO_RUNTIME?: 'cloudflare' | 'node'
   readonly OM_ENABLE_START_PAGE?: string
   readonly OM_FORCE_CREDENTIAL_ROTATION?: string
+  readonly SEND_EMAIL?: CloudflareSendEmailBinding
+  readonly RESEND_API_KEY?: CloudflareSecretInput
+  readonly EMAIL_FROM?: string
+  readonly NOTIFICATIONS_EMAIL_FROM?: string
   readonly [bindingKey: string]: unknown
 }
