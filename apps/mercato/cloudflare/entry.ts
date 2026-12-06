@@ -15,6 +15,7 @@ import {
   maybePopulateEdgeCachesAfterUpstream,
   tryServeEdgeFastPath,
 } from './edge-fast-paths'
+import { tryServeEdgeWriteFastPath } from './edge-write-fast-paths'
 import { enforceStartAndRotationGates } from './credential-rotation-guard'
 import {
   handleOpsRoute,
@@ -498,6 +499,10 @@ export default {
           const fastResult = await tryServeEdgeFastPath({ request, env, ctx })
           if (fastResult) {
             return finalize(fastResult.response, fastResult.slice)
+          }
+          const fastWriteResult = await tryServeEdgeWriteFastPath({ request, env, ctx })
+          if (fastWriteResult) {
+            return finalize(fastWriteResult.response, fastWriteResult.slice)
           }
 
           // Propagate x-next-url and client timezone headers expected by Open Mercato SSR layouts

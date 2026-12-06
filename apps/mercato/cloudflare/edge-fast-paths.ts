@@ -50,7 +50,7 @@ interface TenantRow {
   is_active: number | boolean
 }
 
-interface ResolvedEdgePrincipal {
+export interface ResolvedEdgePrincipal {
   sub: string
   sid: string | null
   email: string | null
@@ -260,7 +260,7 @@ export function resetEdgeFastPathCachesForTests(): void {
   monotonicEpochCounter = 1
 }
 
-function isValidUuid(value: unknown): value is string {
+export function isValidUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value.trim())
 }
 
@@ -894,13 +894,13 @@ function buildHierarchyFromOrgRows(rows: OrganizationRow[]): {
   return { ordered, map }
 }
 
-async function resolveEdgePrincipal(params: {
+export async function resolveEdgePrincipal(params: {
   request: Request
   env: EdgeFastPathEnv
   cookies: Map<string, string>
   tenantOverride?: string | null
   orgOverride?: string | null
-}): Promise<{ principal: ResolvedEdgePrincipal | null; epoch: number } | 'unsupported'> {
+}): Promise<{ principal: ResolvedEdgePrincipal | null; epoch: number; tenantDb?: CloudflareD1Database } | 'unsupported'> {
   if (params.env.TENANT_DATA_ENCRYPTION === 'true') return 'unsupported'
   if (hasApiKeyHeader(params.request)) return 'unsupported'
   const d1 = params.env.CRM_DB
@@ -1314,7 +1314,7 @@ function fastJsonResponse(
   return new Response(JSON.stringify(body), { status, headers })
 }
 
-function buildOrgWhereClause(
+export function buildOrgWhereClause(
   column: string,
   orgIds: string[] | null,
 ): { sql: string; params: unknown[] } {
@@ -2773,14 +2773,14 @@ async function handleAiConversationsFastPath(
   })
 }
 
-function isExplicitlyEmptyOrgScope(principal: ResolvedEdgePrincipal): boolean {
+export function isExplicitlyEmptyOrgScope(principal: ResolvedEdgePrincipal): boolean {
   return (
     (Array.isArray(principal.filterOrgIds) && principal.filterOrgIds.length === 0) ||
     (Array.isArray(principal.allowedOrgIds) && principal.allowedOrgIds.length === 0)
   )
 }
 
-function resolveScopeFilterOrgIds(principal: ResolvedEdgePrincipal): string[] | null {
+export function resolveScopeFilterOrgIds(principal: ResolvedEdgePrincipal): string[] | null {
   if (principal.selectedOrgId) return [principal.selectedOrgId]
   return principal.filterOrgIds
 }

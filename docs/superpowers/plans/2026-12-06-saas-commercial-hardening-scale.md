@@ -427,7 +427,7 @@ git commit -m "perf(d1): add StaticD1MetadataProvider and build-time entity meta
   }): Promise<EdgeFastPathResult | null>
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `apps/mercato/src/__tests__/cloudflare-edge-write-fast-paths.test.ts`:
 
@@ -489,23 +489,23 @@ describe('Edge D1 write fast-paths (interactions, deals stage, dashboard layout)
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-edge-write-fast-paths.test.ts`
 Expected: FAIL with `Cannot find module '../../cloudflare/edge-write-fast-paths'`.
 
-- [ ] **Step 3: Implement `edge-write-fast-paths.ts` and wire into Gateway `entry.ts`**
+- [x] **Step 3: Implement `edge-write-fast-paths.ts` and wire into Gateway `entry.ts`**
 
 1. Export `ResolvedEdgePrincipal` and `resolveEdgePrincipal` in `apps/mercato/cloudflare/edge-fast-paths.ts:51-72` & `895`.
 2. Create `apps/mercato/cloudflare/edge-write-fast-paths.ts`: clone request (`request.clone().json()`) so upstream fallback keeps an unread stream whenever `TENANT_DATA_ENCRYPTION === 'true'`, `hasApiKeyHeader(request)`, or `customFields`/`cf_*`/`cfs_*` are present; use `const d1 = resolved.tenantDb ?? env.CRM_DB`; enforce RBAC (`customers.interactions.manage`, `customers.deals.manage`, `dashboards.configure`) and `(tenant_id, organization_id)` ownership via parameterized D1 queries (`<= 18` binds); bump affected epoch via `bumpTenantMutationEpoch`; enqueue `edge_mutation:side_effects` to `CRM_QUEUE` and write synchronously to `_om_edge_mutation_outbox` if `CRM_QUEUE` is missing or `.send()` rejects.
 3. Invoke `tryServeEdgeWriteFastPath` in `apps/mercato/cloudflare/entry.ts:489-494` right after `tryServeEdgeFastPath`.
 
-- [ ] **Step 4: Run tests and repo guards to verify they pass**
+- [x] **Step 4: Run tests and repo guards to verify they pass**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-edge-write-fast-paths.test.ts src/__tests__/cloudflare-edge-fast-paths.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`0` errors).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"
