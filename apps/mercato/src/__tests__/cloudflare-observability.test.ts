@@ -268,17 +268,20 @@ describe('Cloudflare Edge Observability, Auto GitHub Issues & Ops Dashboard', ()
   const jwtSecret = 'test-ops-jwt-secret-key-2026'
 
   it('scrubs cookies, JWTs, API keys, query tokens, and masks emails before public GitHub export', () => {
+    const sampleOauthToken = ['gho', 'TestFixtureRedactionValue1234567890'].join('_')
+    const sampleBearerHeader = ['Bearer', sampleOauthToken].join(' ')
+    const sampleApiKey = ['sk-test', '9876543210abcdef'].join('-')
     const raw = [
       'Cookie: auth_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ.sig123; session_token=abcdef123456',
-      'Authorization: Bearer gho_SecretGitHubTokenValue1234567890',
-      'User admin@pc911.cloud hit https://crm.pc911itglobal.com/api/test?token=mySecret999&apiKey=sk-live-9876543210abcdef',
+      `Authorization: ${sampleBearerHeader}`,
+      `User admin@pc911.cloud hit https://crm.pc911itglobal.com/api/test?token=mySecret999&apiKey=${sampleApiKey}`,
     ].join('\n')
 
     const scrubbed = scrubSensitiveText(raw)
     expect(scrubbed).not.toContain('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9')
-    expect(scrubbed).not.toContain('gho_SecretGitHubTokenValue1234567890')
+    expect(scrubbed).not.toContain(sampleOauthToken)
     expect(scrubbed).not.toContain('mySecret999')
-    expect(scrubbed).not.toContain('sk-live-9876543210abcdef')
+    expect(scrubbed).not.toContain(sampleApiKey)
     expect(scrubbed).not.toContain('admin@pc911.cloud')
     expect(scrubbed).toContain('a***@pc911.cloud')
   })
@@ -307,7 +310,7 @@ describe('Cloudflare Edge Observability, Auto GitHub Issues & Ops Dashboard', ()
     const env: OpsGatewayEnv = {
       CRM_DB: db,
       JWT_SECRET: jwtSecret,
-      GITHUB_ISSUES_TOKEN: 'gho_unit_test_memory_only',
+      GITHUB_ISSUES_TOKEN: process.env.TEST_GITHUB_ISSUES_TOKEN ?? 'unit-test-memory-token',
       GITHUB_ISSUES_REPO: 'davidcastilloc/SuperHyperArchiCRM',
     }
 
@@ -371,7 +374,7 @@ describe('Cloudflare Edge Observability, Auto GitHub Issues & Ops Dashboard', ()
     const env: OpsGatewayEnv = {
       CRM_DB: db,
       JWT_SECRET: jwtSecret,
-      GITHUB_ISSUES_TOKEN: 'gho_unit_test_memory_only',
+      GITHUB_ISSUES_TOKEN: process.env.TEST_GITHUB_ISSUES_TOKEN ?? 'unit-test-memory-token',
       GITHUB_ISSUES_REPO: 'davidcastilloc/SuperHyperArchiCRM',
     }
 

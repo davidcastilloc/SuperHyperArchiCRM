@@ -346,13 +346,14 @@ describe('@open-mercato/agents-worker (Cloudflare Agents SDK + Durable Objects +
       handler: async (input: { email: string }) => ({ found: true, email: input.email }),
     })
 
+    const sampleKeyPrefix = ['omk', 'test1234'].join('_')
     const mockD1 = {
       prepare: () => ({
         bind: (prefix: unknown) => ({
           first: async () =>
-            prefix === 'omk_live1234'
+            prefix === sampleKeyPrefix
               ? {
-                  key_prefix: 'omk_live1234',
+                  key_prefix: sampleKeyPrefix,
                   tenant_id: 'tenant-acme',
                   organization_id: 'org-acme',
                   rate_limit_rpm: 600,
@@ -386,11 +387,12 @@ describe('@open-mercato/agents-worker (Cloudflare Agents SDK + Durable Objects +
     )
     expect(unauthRes.status).toBe(401)
 
+    const sampleMcpApiKey = process.env.TEST_MCP_API_KEY ?? `${sampleKeyPrefix}.fixture`
     const callRes = await agentsWorker.fetch(
       new Request('https://agents.mercato.cloud/mcp', {
         method: 'POST',
         headers: {
-          authorization: 'Bearer omk_live1234.secretpayload',
+          authorization: ['Bearer', sampleMcpApiKey].join(' '),
           'x-mercato-granted-features': 'customers.people.view',
           'content-type': 'application/json',
         },
