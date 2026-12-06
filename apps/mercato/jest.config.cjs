@@ -6,6 +6,7 @@ module.exports = {
   testEnvironment: 'node',
   watchman: false,
   rootDir: '.',
+  modulePathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/.open-next/'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   moduleNameMapper: {
     '^@/\\.mercato/generated/(.*)$': '<rootDir>/.mercato/generated/$1',
@@ -48,8 +49,8 @@ module.exports = {
   ],
   setupFilesAfterEnv: ['<rootDir>/../../jest.dom.setup.ts'],
   transformIgnorePatterns: [
-    '/node_modules/(?!(sanitize-html|htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities|@mikro-orm|kysely|meilisearch|ai|@ai-sdk|ai-sdk-ollama|@workflow|@standard-schema|@tanstack/react-table|@tanstack/table-core|@tanstack/react-store|@tanstack/store)/)',
-    '\\.pnp\\.[^\\/]+$',
+    '[\\\\/]node_modules[\\\\/](?!(sanitize-html|htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities|@mikro-orm|@opennextjs|kysely|meilisearch|ai|@ai-sdk|ai-sdk-ollama|@workflow|@standard-schema|@tanstack[\\\\/]react-table|@tanstack[\\\\/]table-core|@tanstack[\\\\/]react-store|@tanstack[\\\\/]store)[\\\\/])',
+    '\\.pnp\\.[^\\\\/]+$',
   ],
   testMatch: ['<rootDir>/src/**/__tests__/**/*.test.(ts|tsx)'],
   passWithNoTests: true,

@@ -435,13 +435,19 @@ export function recordGatewayTelemetryAndErrors(params: {
   const url = new URL(params.request.url)
   if (
     url.pathname === '/api/ops/collect' ||
+    url.pathname === '/api/ops/summary' ||
+    url.pathname === '/ops' ||
     url.pathname === '/ops/beacon.js' ||
+    params.request.headers.get('next-router-prefetch') === '1' ||
+    params.request.headers.get('purpose') === 'prefetch' ||
+    (params.request.headers.get('x-om-warmup') === '1' && params.status < 500) ||
     STATIC_ASSET_PATH_RE.test(url.pathname)
   ) {
     return
   }
 
   const normalizedPath = normalizePathname(url.pathname)
+  const eventKind = normalizedPath === '/api/events/stream' ? 'gateway_sse' : 'gateway_request'
   const colo =
     typeof (params.request as Request & { cf?: { colo?: unknown } }).cf?.colo === 'string'
       ? ((params.request as Request & { cf?: { colo?: string } }).cf?.colo ?? null)
@@ -459,11 +465,12 @@ export function recordGatewayTelemetryAndErrors(params: {
           .prepare(
             `INSERT INTO _om_ops_telemetry_events (
               id, ts_ms, kind, method, pathname, slice, status, duration_ms, colo, cf_ray, lcp_ms, cls, user_role
-            ) VALUES (?, ?, 'gateway_request', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
           )
           .bind(
             crypto.randomUUID(),
             Date.now(),
+            eventKind,
             params.request.method.toUpperCase(),
             normalizedPath,
             params.slice,
@@ -808,13 +815,17 @@ function renderOpsDashboardHtml(repo: string): string {
     h1 { margin: 0 0 4px; font-size: 24px; color: #f8fafc; }
     .sub { font-size: 13px; color: #94a3b8; }
     .sub a { color: #38bdf8; text-decoration: none; }
-    .actions { display: flex; gap: 10px; align-items: center; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .win-pills { display: inline-flex; background: #020617; border: 1px solid #334155; border-radius: 9px; padding: 3px; gap: 3px; }
+    .win-pill { padding: 5px 11px; border-radius: 6px; border: none; background: transparent; color: #94a3b8; font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s; }
+    .win-pill:hover { color: #f8fafc; }
+    .win-pill.active { background: #0284c7; color: #fff; box-shadow: 0 2px 8px rgba(2,132,199,.35); }
     .btn { padding: 8px 14px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
     .btn-primary { background: #0284c7; border-color: #0284c7; color: #fff; }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 24px; }
     .kpi { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 14px 16px; }
     .kpi-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: .04em; }
-    .kpi-val { font-size: 24px; font-weight: 700; color: #f8fafc; margin-top: 6px; }
+    .kpi-val { font-size: 22px; font-weight: 700; color: #f8fafc; margin-top: 6px; }
     .kpi-val.accent { color: #38bdf8; }
     .kpi-val.warn { color: #fbbf24; }
     .kpi-val.danger { color: #f87171; }
@@ -826,11 +837,12 @@ function renderOpsDashboardHtml(repo: string): string {
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #1e293b; vertical-align: middle; }
     th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #94a3b8; font-weight: 600; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #020617; padding: 2px 6px; border-radius: 5px; color: #cbd5e1; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
     .b-ok { background: rgba(16,185,129,.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,.35); }
     .b-amber { background: rgba(245,158,11,.16); color: #fcd34d; border: 1px solid rgba(245,158,11,.4); }
     .b-red { background: rgba(239,68,68,.16); color: #fca5a5; border: 1px solid rgba(239,68,68,.4); }
     .b-blue { background: rgba(56,189,248,.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,.35); }
+    .b-edge { background: rgba(16,185,129,.18); color: #34d399; border: 1px solid rgba(16,185,129,.45); }
     .gh-link { color: #38bdf8; font-weight: 600; text-decoration: none; }
     .gh-link:hover { text-decoration: underline; }
     .resolve-btn { padding: 4px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; font-size: 12px; cursor: pointer; }
@@ -848,13 +860,19 @@ function renderOpsDashboardHtml(repo: string): string {
         </div>
       </div>
       <div class="actions">
+        <div class="win-pills" role="group" aria-label="Ventana de tiempo">
+          <button type="button" class="win-pill" data-win="15m">15m (En vivo)</button>
+          <button type="button" class="win-pill" data-win="1h">1h</button>
+          <button type="button" class="win-pill" data-win="24h">24h (Histórico)</button>
+        </div>
         <a class="btn" href="/backend">← Volver al CRM</a>
         <button class="btn btn-primary" id="btn-refresh">Actualizar métricas</button>
       </div>
     </div>
 
     <div class="kpis">
-      <div class="kpi"><div class="kpi-label">Requests (24h)</div><div class="kpi-val accent" id="k-reqs">-</div></div>
+      <div class="kpi"><div class="kpi-label" id="lbl-reqs">Requests (15m)</div><div class="kpi-val accent" id="k-reqs">-</div></div>
+      <div class="kpi"><div class="kpi-label">Fast-Path Edge %</div><div class="kpi-val ok" id="k-fast-pct">-</div></div>
       <div class="kpi"><div class="kpi-label">Error Rate 5xx</div><div class="kpi-val" id="k-err-rate">-</div></div>
       <div class="kpi"><div class="kpi-label">Latencia P50 / P95 / P99</div><div class="kpi-val" id="k-lat">-</div></div>
       <div class="kpi"><div class="kpi-label">Requests Lentos (&gt;1s)</div><div class="kpi-val warn" id="k-slow">-</div></div>
@@ -864,8 +882,8 @@ function renderOpsDashboardHtml(repo: string): string {
     </div>
 
     <div class="panel">
-      <h2>Puntos de Mejora — Cuellos de Botella por Ruta & Worker Slice (24h)</h2>
-      <p class="hint">Ordenado por latencia P95 y errores 5xx. Umbrales: &gt;800ms ámbar, &gt;1500ms rojo.</p>
+      <h2 id="lbl-panel-routes">Latencia por Ruta & Worker Slice (15m — Tiempo Real)</h2>
+      <p class="hint">Ordenado por latencia P95. Umbrales: ≤200ms verde (SLO Edge), 200–800ms azul, &gt;800ms ámbar, &gt;1500ms rojo. SSE mide handshake de cabeceras.</p>
       <table>
         <thead>
           <tr>
@@ -909,6 +927,23 @@ function renderOpsDashboardHtml(repo: string): string {
   </div>
 
   <script>
+    var activeWindow = (function(){
+      var p = new URLSearchParams(location.search).get('window');
+      return (p === '15m' || p === '1h' || p === '24h') ? p : '15m';
+    })();
+
+    function syncWindowPills() {
+      var pills = document.querySelectorAll('.win-pill');
+      for (var i = 0; i < pills.length; i++) {
+        var w = pills[i].getAttribute('data-win');
+        if (w === activeWindow) pills[i].classList.add('active');
+        else pills[i].classList.remove('active');
+      }
+      document.getElementById('lbl-reqs').textContent = 'Requests (' + activeWindow + ')';
+      var winDesc = activeWindow === '15m' ? '15m — Post-Optimización En Vivo' : (activeWindow === '1h' ? 'Última 1h' : '24h — Histórico Completo');
+      document.getElementById('lbl-panel-routes').textContent = 'Latencia por Ruta & Worker Slice (' + winDesc + ')';
+    }
+
     function esc(s) {
       return String(s == null ? '' : s)
         .replace(/&/g, '&amp;')
@@ -921,35 +956,50 @@ function renderOpsDashboardHtml(repo: string): string {
       var v = Number(ms || 0).toFixed(1) + ' ms';
       if (ms > 1500) return '<span class="badge b-red">' + v + '</span>';
       if (ms > 800) return '<span class="badge b-amber">' + v + '</span>';
+      if (ms > 200) return '<span class="badge b-blue">' + v + '</span>';
       return '<span class="badge b-ok">' + v + '</span>';
     }
 
+    function sliceBadge(slice) {
+      var s = String(slice || '');
+      if (s === 'mercato-edge' || s === 'edge-cache' || s === 'edge-sse' || s === 'edge-d1' || s === 'gateway') {
+        return '<span class="badge b-edge">⚡ ' + esc(s) + '</span>';
+      }
+      return '<span class="badge b-blue">' + esc(s) + '</span>';
+    }
+
     async function loadSummary() {
-      var res = await fetch('/api/ops/summary', { credentials: 'same-origin' });
+      syncWindowPills();
+      var res = await fetch('/api/ops/summary?window=' + encodeURIComponent(activeWindow), { credentials: 'same-origin' });
       if (res.status === 401) {
         location.href = '/login?redirect=%2Fops';
         return;
       }
       var data = await res.json();
       var k = data.kpis;
-      document.getElementById('k-reqs').textContent = String(k.totalRequests24h);
+      document.getElementById('k-reqs').textContent = String(k.totalRequests != null ? k.totalRequests : k.totalRequests24h);
+      document.getElementById('k-fast-pct').textContent = (typeof k.fastPathPct === 'number' ? k.fastPathPct.toFixed(1) : '0.0') + '%';
       var errEl = document.getElementById('k-err-rate');
       errEl.textContent = k.errorRatePct.toFixed(2) + '%';
       errEl.className = 'kpi-val ' + (k.errorRatePct > 2 ? 'danger' : 'ok');
-      document.getElementById('k-lat').textContent = k.p50Ms + ' / ' + k.p95Ms + ' / ' + k.p99Ms + ' ms';
-      document.getElementById('k-slow').textContent = String(k.slowRequestsOver1000Ms);
+      var latEl = document.getElementById('k-lat');
+      latEl.textContent = k.p50Ms + ' / ' + k.p95Ms + ' / ' + k.p99Ms + ' ms';
+      latEl.className = 'kpi-val ' + (k.p95Ms <= 200 ? 'ok' : (k.p95Ms > 1000 ? 'warn' : 'accent'));
+      var slowEl = document.getElementById('k-slow');
+      slowEl.textContent = String(k.slowRequestsOver1000Ms);
+      slowEl.className = 'kpi-val ' + (k.slowRequestsOver1000Ms === 0 ? 'ok' : 'warn');
       document.getElementById('k-open').textContent = String(k.openErrorsCount);
       document.getElementById('k-fb').textContent = String(k.userFeedbackCount);
       document.getElementById('k-gh').textContent = String(k.githubIssuesCount);
 
       var tbB = document.getElementById('tb-bottlenecks');
       if (!data.bottlenecks.length) {
-        tbB.innerHTML = '<tr><td colspan="8">Sin eventos registrados aún en las últimas 24h.</td></tr>';
+        tbB.innerHTML = '<tr><td colspan="8">Sin eventos registrados aún en la ventana ' + esc(activeWindow) + '.</td></tr>';
       } else {
         tbB.innerHTML = data.bottlenecks.map(function(b){
           return '<tr>' +
             '<td><code>' + esc(b.pathname) + '</code></td>' +
-            '<td><span class="badge b-blue">' + esc(b.slice) + '</span></td>' +
+            '<td>' + sliceBadge(b.slice) + '</td>' +
             '<td>' + b.count + '</td>' +
             '<td>' + b.avg_ms.toFixed(1) + '</td>' +
             '<td>' + latBadge(b.p95_ms) + '</td>' +
@@ -992,6 +1042,17 @@ function renderOpsDashboardHtml(repo: string): string {
       }
     }
 
+    document.querySelector('.win-pills').addEventListener('click', function(e){
+      var t = e.target;
+      if (t && t.classList && t.classList.contains('win-pill')) {
+        var w = t.getAttribute('data-win');
+        if (w && w !== activeWindow) {
+          activeWindow = w;
+          history.replaceState(null, '', '/ops?window=' + encodeURIComponent(w));
+          loadSummary();
+        }
+      }
+    });
     document.getElementById('btn-refresh').addEventListener('click', loadSummary);
     document.getElementById('tb-issues').addEventListener('click', async function(e){
       var t = e.target;
@@ -1237,7 +1298,12 @@ export async function handleOpsRoute(
     }
 
     await ensureOpsSchema(d1)
-    const cutoff24h = Date.now() - 86_400_000
+    const rawWindow = url.searchParams.get('window')
+    const activeWindow: '15m' | '1h' | '24h' =
+      rawWindow === '15m' ? '15m' : rawWindow === '1h' ? '1h' : '24h'
+    const windowMs =
+      activeWindow === '15m' ? 900_000 : activeWindow === '1h' ? 3_600_000 : 86_400_000
+    const cutoffMs = Date.now() - windowMs
 
     const [eventsRes, issuesRes] = await Promise.all([
       d1
@@ -1248,7 +1314,7 @@ export async function handleOpsRoute(
            ORDER BY ts_ms DESC
            LIMIT 5000`,
         )
-        .bind(cutoff24h)
+        .bind(cutoffMs)
         .all<{
           kind: string
           method: string
@@ -1286,17 +1352,35 @@ export async function handleOpsRoute(
         }>(),
     ])
 
-    const gatewayEvents = eventsRes.results.filter((e) => e.kind === 'gateway_request')
+    const routeEvents = eventsRes.results.filter(
+      (e) =>
+        (e.kind === 'gateway_request' || e.kind === 'gateway_sse') &&
+        e.pathname !== '/ops' &&
+        e.pathname !== '/api/ops/summary',
+    )
+    const httpLatencyEvents = routeEvents.filter(
+      (e) => !(e.pathname === '/api/events/stream' && e.slice !== 'edge-sse'),
+    )
     const vitalsEvents = eventsRes.results.filter((e) => e.kind === 'page_vitals')
 
-    const durationsAsc = gatewayEvents
+    const durationsAsc = httpLatencyEvents
       .map((e) => Number(e.duration_ms ?? 0))
       .filter((n) => Number.isFinite(n) && n >= 0)
       .sort((a, b) => a - b)
 
-    const totalRequests24h = gatewayEvents.length
-    const errorCount5xx = gatewayEvents.filter((e) => Number(e.status) >= 500).length
-    const errorRatePct = totalRequests24h > 0 ? (errorCount5xx / totalRequests24h) * 100 : 0
+    const totalRequests = routeEvents.length
+    const fastPathSlices = new Set([
+      'mercato-edge',
+      'edge-cache',
+      'edge-sse',
+      'edge-d1',
+      'gateway',
+      'gateway-docs',
+    ])
+    const fastPathCount = routeEvents.filter((e) => fastPathSlices.has(e.slice)).length
+    const fastPathPct = totalRequests > 0 ? Math.round((fastPathCount / totalRequests) * 1000) / 10 : 0
+    const errorCount5xx = routeEvents.filter((e) => Number(e.status) >= 500).length
+    const errorRatePct = totalRequests > 0 ? (errorCount5xx / totalRequests) * 100 : 0
     const slowRequestsOver1000Ms = durationsAsc.filter((d) => d > 1000).length
 
     const lcpValues = vitalsEvents
@@ -1318,15 +1402,21 @@ export async function handleOpsRoute(
 
     const groups = new Map<
       string,
-      { pathname: string; slice: string; durations: number[]; errors5xx: number }
+      {
+        pathname: string
+        sliceCounts: Map<string, number>
+        durations: number[]
+        errors5xx: number
+      }
     >()
-    for (const ev of gatewayEvents) {
-      const key = `${ev.pathname}||${ev.slice}`
+    for (const ev of routeEvents) {
+      const key = ev.pathname
       let g = groups.get(key)
       if (!g) {
-        g = { pathname: ev.pathname, slice: ev.slice, durations: [], errors5xx: 0 }
+        g = { pathname: ev.pathname, sliceCounts: new Map(), durations: [], errors5xx: 0 }
         groups.set(key, g)
       }
+      g.sliceCounts.set(ev.slice, (g.sliceCounts.get(ev.slice) ?? 0) + 1)
       g.durations.push(Number(ev.duration_ms ?? 0))
       if (Number(ev.status) >= 500) g.errors5xx += 1
     }
@@ -1336,9 +1426,17 @@ export async function handleOpsRoute(
         const sorted = g.durations.slice().sort((a, b) => a - b)
         const sum = sorted.reduce((acc, v) => acc + v, 0)
         const pathLcps = lcpByPath.get(g.pathname)
+        let dominantSlice = 'gateway'
+        let bestCnt = -1
+        for (const [sl, cnt] of g.sliceCounts.entries()) {
+          if (cnt > bestCnt) {
+            bestCnt = cnt
+            dominantSlice = sl
+          }
+        }
         return {
           pathname: g.pathname,
-          slice: g.slice,
+          slice: dominantSlice,
           count: sorted.length,
           avg_ms: sorted.length > 0 ? Math.round((sum / sorted.length) * 10) / 10 : 0,
           p95_ms: percentile(sorted, 95),
@@ -1350,8 +1448,12 @@ export async function handleOpsRoute(
               : null,
         }
       })
-      .sort((a, b) => b.p95_ms - a.p95_ms || b.errors_5xx - a.errors_5xx)
-      .slice(0, 30)
+      .sort((a, b) =>
+        activeWindow === '24h'
+          ? b.p95_ms - a.p95_ms || b.errors_5xx - a.errors_5xx || b.count - a.count
+          : b.errors_5xx - a.errors_5xx || b.count - a.count || b.p95_ms - a.p95_ms,
+      )
+      .slice(0, 40)
 
     const issues = issuesRes.results
     const openErrorsCount = issues.filter(
@@ -1361,8 +1463,12 @@ export async function handleOpsRoute(
     const githubIssuesCount = issues.filter((i) => Boolean(i.github_issue_url)).length
 
     return Response.json({
+      window: activeWindow,
       kpis: {
-        totalRequests24h,
+        totalRequests,
+        totalRequests24h: totalRequests,
+        fastPathCount,
+        fastPathPct,
         errorCount5xx,
         errorRatePct: Math.round(errorRatePct * 100) / 100,
         p50Ms: percentile(durationsAsc, 50),

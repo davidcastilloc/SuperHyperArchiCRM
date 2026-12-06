@@ -439,5 +439,47 @@ describe('Cloudflare Edge Observability, Auto GitHub Issues & Ops Dashboard', ()
     const injected = injectOpsBeaconIntoHtml(new URL('https://crm.pc911itglobal.com/backend'), htmlRes)
     const injectedHtml = await injected.text()
     expect(injectedHtml).toContain('<script src="/ops/beacon.js" defer></script>')
+
+    // 5. Windowed /api/ops/summary (?window=15m) computes fastPathPct and classifies SSE handshake cleanly
+    const pendingSse: Promise<unknown>[] = []
+    recordGatewayTelemetryAndErrors({
+      request: new Request('https://crm.pc911itglobal.com/api/events/stream', {
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx: { waitUntil: (p) => pendingSse.push(p), passThroughOnException() {} },
+      status: 200,
+      slice: 'edge-sse',
+      durationMs: 3.2,
+    })
+    recordGatewayTelemetryAndErrors({
+      request: new Request('https://crm.pc911itglobal.com/api/directory/organization-switcher', {
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx: { waitUntil: (p) => pendingSse.push(p), passThroughOnException() {} },
+      status: 200,
+      slice: 'mercato-edge',
+      durationMs: 14.8,
+    })
+    await Promise.all(pendingSse)
+
+    const summary15mRes = await handleOpsRoute(
+      new Request('https://crm.pc911itglobal.com/api/ops/summary?window=15m', {
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+      mockFetch,
+    )
+    expect(summary15mRes?.status).toBe(200)
+    const summary15m = (await summary15mRes!.json()) as {
+      window: string
+      kpis: { totalRequests: number; fastPathPct: number; p95Ms: number }
+    }
+    expect(summary15m.window).toBe('15m')
+    expect(summary15m.kpis.totalRequests).toBe(2)
+    expect(summary15m.kpis.fastPathPct).toBe(100)
+    expect(summary15m.kpis.p95Ms).toBeLessThan(20)
   })
 })
