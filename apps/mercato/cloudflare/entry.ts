@@ -117,21 +117,13 @@ function hydrateProcessEnvFromCloudflare(env: GatewayEnv, origin: string): void 
 const FALLBACK_FAVICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f172a"/><path d="M8 22V10l8 6 8-6v12h-3v-6.5l-5 3.8-5-3.8V22H8z" fill="#38bdf8"/></svg>'
 
-interface BufferedResponseSnapshot {
-  status: number
-  statusText: string
-  headers: Array<[string, string]>
-  body: ArrayBuffer
-}
-
 // Priority SSR stream gate: keeps speculative Next.js Link _rsc prefetches from
 // stampeding MERCATO_SSR while an interactive page/RSC navigation (e.g. post-login
-// BackendIndex getAuthFromCookies()) is mid-render.
+// BackendIndex getAuthFromCookies()) is mid-render. Uses plain numeric state rather
+// than cross-request Promise sharing to obey workerd handle_cross_request_promise_resolution.
 let activeSsrNavStreams = 0
+let activeSsrPrefetches = 0
 let lastSsrNavCompletedAtMs = 0
-let ssrPrefetchQueueTail: Promise<void> = Promise.resolve()
-const inflightSsrPrefetchMap = new Map<string, Promise<BufferedResponseSnapshot>>()
-const inflightReadApiMap = new Map<string, Promise<BufferedResponseSnapshot>>()
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -146,32 +138,14 @@ function isSpeculativeSsrPrefetch(request: Request, url: URL): boolean {
   return purpose.includes('prefetch')
 }
 
-function snapshotToResponse(snap: BufferedResponseSnapshot): Response {
-  return new Response(snap.body.slice(0), {
-    status: snap.status,
-    statusText: snap.statusText,
-    headers: new Headers(snap.headers),
-  })
-}
-
-async function responseToSnapshot(res: Response): Promise<BufferedResponseSnapshot> {
-  const body = await res.arrayBuffer()
-  const headers: Array<[string, string]> = []
-  res.headers.forEach((value, key) => {
-    headers.push([key, value])
-  })
-  return {
-    status: res.status,
-    statusText: res.statusText,
-    headers,
-    body,
-  }
-}
-
 async function waitForInteractiveSsrIdle(maxWaitMs = 3_500): Promise<void> {
   const deadline = Date.now() + maxWaitMs
   while (Date.now() < deadline) {
-    if (activeSsrNavStreams <= 0 && Date.now() - lastSsrNavCompletedAtMs >= 250) {
+    if (
+      activeSsrNavStreams <= 0 &&
+      activeSsrPrefetches <= 0 &&
+      Date.now() - lastSsrNavCompletedAtMs >= 250
+    ) {
       return
     }
     await sleepMs(40)
@@ -179,59 +153,23 @@ async function waitForInteractiveSsrIdle(maxWaitMs = 3_500): Promise<void> {
 }
 
 async function runSpeculativeSsrPrefetchSerialized(
-  key: string,
+  _key: string,
   task: () => Promise<Response>,
 ): Promise<Response> {
-  const existing = inflightSsrPrefetchMap.get(key)
-  if (existing) {
-    return snapshotToResponse(await existing)
-  }
-
-  let releaseSlot!: () => void
-  const prevTail = ssrPrefetchQueueTail
-  ssrPrefetchQueueTail = new Promise<void>((resolve) => {
-    releaseSlot = resolve
-  })
-
-  const runPromise = (async (): Promise<BufferedResponseSnapshot> => {
-    await prevTail
-    try {
-      await waitForInteractiveSsrIdle(3_500)
-      const res = await task()
-      return await responseToSnapshot(res)
-    } finally {
-      releaseSlot()
-    }
-  })()
-
-  inflightSsrPrefetchMap.set(key, runPromise)
+  await waitForInteractiveSsrIdle(3_500)
+  activeSsrPrefetches += 1
   try {
-    const snap = await runPromise
-    return snapshotToResponse(snap)
+    return await task()
   } finally {
-    inflightSsrPrefetchMap.delete(key)
+    activeSsrPrefetches = Math.max(0, activeSsrPrefetches - 1)
   }
 }
 
 async function coalesceReadApiUpstream(
-  key: string,
+  _key: string,
   task: () => Promise<Response>,
 ): Promise<Response> {
-  const existing = inflightReadApiMap.get(key)
-  if (existing) {
-    return snapshotToResponse(await existing)
-  }
-  const runPromise = (async (): Promise<BufferedResponseSnapshot> => {
-    const res = await task()
-    return responseToSnapshot(res)
-  })()
-  inflightReadApiMap.set(key, runPromise)
-  try {
-    const snap = await runPromise
-    return snapshotToResponse(snap)
-  } finally {
-    inflightReadApiMap.delete(key)
-  }
+  return task()
 }
 
 function trackInteractiveSsrStream(response: Response, ctx: CloudflareExecutionContext): Response {

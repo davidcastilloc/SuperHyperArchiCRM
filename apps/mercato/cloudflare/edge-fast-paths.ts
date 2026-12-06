@@ -207,7 +207,7 @@ const STATIC_DASHBOARD_WIDGET_CATALOG = [
 // Memoized Web Crypto HMAC keys per base JWT_SECRET
 const hmacKeyCache = new Map<
   string,
-  Promise<{ derivedKey: CryptoKey; rawKey: CryptoKey }>
+  { derivedKey: CryptoKey; rawKey: CryptoKey }
 >()
 
 // Per-(tenant, domain) mutation epoch state so mutations only invalidate their affected domain
@@ -224,7 +224,6 @@ interface CachedEntry<T> {
 }
 
 const principalMemoCache = new Map<string, CachedEntry<ResolvedEdgePrincipal | null>>()
-const inflightPrincipalMap = new Map<string, Promise<ResolvedEdgePrincipal | null>>()
 
 interface CachedHttpPayload {
   status: number
@@ -256,7 +255,6 @@ export function resetEdgeFastPathCachesForTests(): void {
   domainEpochState.clear()
   domainFallbackEpoch.clear()
   principalMemoCache.clear()
-  inflightPrincipalMap.clear()
   edgeResponseMemoryCache.clear()
   publicHtmlMemoryCache.clear()
   monotonicEpochCounter = 1
@@ -300,30 +298,28 @@ function bytesToHex(bytes: Uint8Array): string {
 async function getHmacKeys(secret: string): Promise<{ derivedKey: CryptoKey; rawKey: CryptoKey }> {
   const existing = hmacKeyCache.get(secret)
   if (existing) return existing
-  const promise = (async () => {
-    const enc = new TextEncoder()
-    const rawKey = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign', 'verify'],
-    )
-    const derivedBytes = new Uint8Array(
-      await crypto.subtle.sign('HMAC', rawKey, enc.encode('open-mercato:jwt:v1:staff')),
-    )
-    const derivedHex = bytesToHex(derivedBytes)
-    const derivedKey = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(derivedHex),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify'],
-    )
-    return { derivedKey, rawKey }
-  })()
-  hmacKeyCache.set(secret, promise)
-  return promise
+  const enc = new TextEncoder()
+  const rawKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  )
+  const derivedBytes = new Uint8Array(
+    await crypto.subtle.sign('HMAC', rawKey, enc.encode('open-mercato:jwt:v1:staff')),
+  )
+  const derivedHex = bytesToHex(derivedBytes)
+  const derivedKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(derivedHex),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  )
+  const resolved = { derivedKey, rawKey }
+  hmacKeyCache.set(secret, resolved)
+  return resolved
 }
 
 export function readCookieMap(cookieHeader: string | null): Map<string, string> {
@@ -966,17 +962,8 @@ export async function resolveEdgePrincipal(params: {
     return { principal: cached.value, epoch, tenantDb: cachedTenantDb }
   }
 
-  const inflight = inflightPrincipalMap.get(memoKey)
-  if (inflight) {
-    const resolved = await inflight
-    const inflightTenantDb =
-      params.env.CRM_EDGE_DIRECTORY && resolved?.effectiveTenantId
-        ? (await resolveTenantD1Database(resolved.effectiveTenantId, params.env)).db
-        : d1
-    return { principal: resolved, epoch, tenantDb: inflightTenantDb }
-  }
-
-  const loadPromise = (async (): Promise<ResolvedEdgePrincipal | null> => {
+  try {
+    const resolved = await (async (): Promise<ResolvedEdgePrincipal | null> => {
     const requestedTenantCandidate =
       normalizeId(params.tenantOverride) ??
       (rawSelectedTenantCookie && rawSelectedTenantCookie.trim().length > 0
@@ -1293,11 +1280,8 @@ export async function resolveEdgePrincipal(params: {
       tenants: tenantsFormatted,
       organizations: orgRows,
     }
-  })()
+    })()
 
-  inflightPrincipalMap.set(memoKey, loadPromise)
-  try {
-    const resolved = await loadPromise
     pruneMapIfNeeded(principalMemoCache, 300)
     principalMemoCache.set(memoKey, {
       value: resolved,
@@ -1315,8 +1299,6 @@ export async function resolveEdgePrincipal(params: {
       throw err
     }
     return 'unsupported'
-  } finally {
-    inflightPrincipalMap.delete(memoKey)
   }
 }
 
@@ -4272,99 +4254,106 @@ export async function tryServeEdgeFastPath(params: {
   // 5. Authenticated Backend HTML & RSC Shell Cache (/backend and /backend/*)
   const isBackendPageRoute = pathname === '/backend' || pathname.startsWith('/backend/')
   if (method === 'GET' && isBackendPageRoute && !hasApiKeyHeader(request) && env.CRM_DB) {
-    const resolved = await resolveEdgePrincipal({ request, env, cookies })
-    if (
-      resolved !== 'unsupported' &&
-      resolved.principal &&
-      resolved.principal.effectiveTenantId &&
-      !resolved.principal.selectionRejected
-    ) {
-      const p = resolved.principal
-      const locale = resolveLocaleCacheSegment(request, cookies)
-      const collapsed = cookies.get('om_sidebar_collapsed') ?? '0'
-      const domain = resolveCacheDomainForReadPathname(pathname)
-      const domainEpoch =
-        domain === 'shell'
-          ? resolved.epoch
-          : Math.max(
-              resolved.epoch,
-              await resolveDomainEpoch(p.effectiveTenantId, domain, cookies, env.CACHE_KV),
-            )
-      const rscVariant = computeRscVariantKey(request, url)
-      const modeTag = rscVariant ?? 'html'
-      const defaultContentType = rscVariant
-        ? 'text/x-component; charset=utf-8'
-        : 'text/html; charset=utf-8'
-      const normSearch = normalizeBackendSearchWithoutRsc(url)
-      const shellKey = `${url.origin}/__om_auth_shell_v2/${modeTag}/${p.sub}/${p.effectiveTenantId}/${p.effectiveOrgId ?? 'all'}/${locale}/${collapsed}/${domainEpoch}${pathname}${normSearch}`
+    try {
+      const resolved = await resolveEdgePrincipal({ request, env, cookies })
+      if (
+        resolved !== 'unsupported' &&
+        resolved.principal &&
+        resolved.principal.effectiveTenantId &&
+        !resolved.principal.selectionRejected
+      ) {
+        const p = resolved.principal
+        const locale = resolveLocaleCacheSegment(request, cookies)
+        const collapsed = cookies.get('om_sidebar_collapsed') ?? '0'
+        const domain = resolveCacheDomainForReadPathname(pathname)
+        const domainEpoch =
+          domain === 'shell'
+            ? resolved.epoch
+            : Math.max(
+                resolved.epoch,
+                await resolveDomainEpoch(p.effectiveTenantId, domain, cookies, env.CACHE_KV),
+              )
+        const rscVariant = computeRscVariantKey(request, url)
+        const modeTag = rscVariant ?? 'html'
+        const defaultContentType = rscVariant
+          ? 'text/x-component; charset=utf-8'
+          : 'text/html; charset=utf-8'
+        const normSearch = normalizeBackendSearchWithoutRsc(url)
+        const shellKey = `${url.origin}/__om_auth_shell_v2/${modeTag}/${p.sub}/${p.effectiveTenantId}/${p.effectiveOrgId ?? 'all'}/${locale}/${collapsed}/${domainEpoch}${pathname}${normSearch}`
 
-      const memHit = edgeResponseMemoryCache.get(shellKey)
-      if (memHit && memHit.expiresAtMs > Date.now() && memHit.epoch === domainEpoch) {
-        return {
-          slice: 'edge-cache',
-          response: new Response(memHit.bodyText, {
-            status: 200,
-            headers: {
-              'content-type': memHit.contentType,
-              'cache-control': 'private, no-store',
-              vary: `${RSC_VARY_HEADER}, Cookie`,
-              'x-om-fast-path': 'edge-cache',
-            },
-          }),
-        }
-      }
-
-      const cfCache = getDefaultEdgeCache()
-      if (cfCache) {
-        try {
-          const cfHit = await cfCache.match(new Request(shellKey, { method: 'GET' }))
-          if (cfHit) {
-            const headers = new Headers(cfHit.headers)
-            headers.set('cache-control', 'private, no-store')
-            headers.set('vary', `${RSC_VARY_HEADER}, Cookie`)
-            headers.set('x-om-fast-path', 'edge-cache')
-            return {
-              slice: 'edge-cache',
-              response: new Response(cfHit.body, { status: cfHit.status, headers }),
-            }
-          }
-        } catch {
-          // Ignore Cache API errors
-        }
-      }
-
-      if (env.CACHE_KV) {
-        try {
-          const kvKey = `_om:auth_shell:v2:${modeTag}:${p.sub}:${p.effectiveTenantId}:${p.effectiveOrgId ?? 'all'}:${locale}:${collapsed}:${domainEpoch}:${pathname}${normSearch}`
-          const kvBody = await env.CACHE_KV.get(kvKey)
-          if (kvBody && (!rscVariant || !kvBody.includes('NEXT_REDIRECT'))) {
-            edgeResponseMemoryCache.set(shellKey, {
+        const memHit = edgeResponseMemoryCache.get(shellKey)
+        if (memHit && memHit.expiresAtMs > Date.now() && memHit.epoch === domainEpoch) {
+          return {
+            slice: 'edge-cache',
+            response: new Response(memHit.bodyText, {
               status: 200,
-              contentType: defaultContentType,
-              bodyText: kvBody,
-              cacheControl: 'private, no-store',
-              expiresAtMs: Date.now() + AUTH_HTML_SHELL_CACHE_TTL_MS,
-              tenantKey: p.effectiveTenantId.toLowerCase(),
-              domain,
-              epoch: domainEpoch,
-            })
-            return {
-              slice: 'edge-cache',
-              response: new Response(kvBody, {
-                status: 200,
-                headers: {
-                  'content-type': defaultContentType,
-                  'cache-control': 'private, no-store',
-                  vary: `${RSC_VARY_HEADER}, Cookie`,
-                  'x-om-fast-path': 'edge-cache',
-                },
-              }),
-            }
+              headers: {
+                'content-type': memHit.contentType,
+                'cache-control': 'private, no-store',
+                vary: `${RSC_VARY_HEADER}, Cookie`,
+                'x-om-fast-path': 'edge-cache',
+              },
+            }),
           }
-        } catch {
-          // Ignore KV read errors
+        }
+
+        const cfCache = getDefaultEdgeCache()
+        if (cfCache) {
+          try {
+            const cfHit = await cfCache.match(new Request(shellKey, { method: 'GET' }))
+            if (cfHit) {
+              const headers = new Headers(cfHit.headers)
+              headers.set('cache-control', 'private, no-store')
+              headers.set('vary', `${RSC_VARY_HEADER}, Cookie`)
+              headers.set('x-om-fast-path', 'edge-cache')
+              return {
+                slice: 'edge-cache',
+                response: new Response(cfHit.body, { status: cfHit.status, headers }),
+              }
+            }
+          } catch {
+            // Ignore Cache API errors
+          }
+        }
+
+        if (env.CACHE_KV) {
+          try {
+            const kvKey = `_om:auth_shell:v2:${modeTag}:${p.sub}:${p.effectiveTenantId}:${p.effectiveOrgId ?? 'all'}:${locale}:${collapsed}:${domainEpoch}:${pathname}${normSearch}`
+            const kvBody = await env.CACHE_KV.get(kvKey)
+            if (kvBody && (!rscVariant || !kvBody.includes('NEXT_REDIRECT'))) {
+              edgeResponseMemoryCache.set(shellKey, {
+                status: 200,
+                contentType: defaultContentType,
+                bodyText: kvBody,
+                cacheControl: 'private, no-store',
+                expiresAtMs: Date.now() + AUTH_HTML_SHELL_CACHE_TTL_MS,
+                tenantKey: p.effectiveTenantId.toLowerCase(),
+                domain,
+                epoch: domainEpoch,
+              })
+              return {
+                slice: 'edge-cache',
+                response: new Response(kvBody, {
+                  status: 200,
+                  headers: {
+                    'content-type': defaultContentType,
+                    'cache-control': 'private, no-store',
+                    vary: `${RSC_VARY_HEADER}, Cookie`,
+                    'x-om-fast-path': 'edge-cache',
+                  },
+                }),
+              }
+            }
+          } catch {
+            // Ignore KV read errors
+          }
         }
       }
+    } catch (err) {
+      if (isCloudflareRuntimeError(err) && err.code === 'tenant_db_unavailable') {
+        throw err
+      }
+      // Fallback cleanly to MERCATO_SSR on transient shell cache errors
     }
   }
 

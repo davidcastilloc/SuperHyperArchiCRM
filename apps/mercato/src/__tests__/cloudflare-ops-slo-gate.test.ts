@@ -87,5 +87,16 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     expect(bundleSlicesSrc).toContain('node_modules/@opentelemetry/exporter-metrics-otlp-http/build/src/index.js')
     expect(bundleSlicesSrc).toContain("k < 'customers'")
     expect(bundleSlicesSrc).toContain("k >= 'onboarding'")
+
+    const workerdRuntimeFiles = [
+      path.resolve(__dirname, '../../../../packages/cloudflare-runtime/src/tenant-d1-router.ts'),
+      path.resolve(__dirname, '../../cloudflare/edge-fast-paths.ts'),
+      path.resolve(__dirname, '../../cloudflare/entry.ts'),
+    ]
+    for (const filePath of workerdRuntimeFiles) {
+      const src = fs.readFileSync(filePath, 'utf8')
+      expect(src).not.toMatch(/Map<[^,]+,\s*Promise</)
+      expect(src).not.toContain('ssrPrefetchQueueTail')
+    }
   })
 })
