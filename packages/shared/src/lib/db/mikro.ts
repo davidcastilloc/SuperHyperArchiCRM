@@ -544,14 +544,22 @@ export async function runWithD1WorkerOrm<TResult>(
 const CF_RUNTIME_ALS_SYMBOL = Symbol.for('@open-mercato/cloudflare-runtime.als.v1')
 const OPENNEXT_CF_ALS_SYMBOL = Symbol.for('__cloudflare-context__')
 
-function resolveAmbientCloudflareD1(): D1DatabaseBindingLike | null {
+export function resolveAmbientCloudflareD1(): D1DatabaseBindingLike | null {
   const globals = globalThis as Record<
     symbol,
-    | { env?: Record<string, unknown>; getStore?: () => { env?: Record<string, unknown> } | undefined }
+    | {
+        env?: Record<string, unknown>
+        tenantD1?: unknown
+        getStore?: () => { env?: Record<string, unknown>; tenantD1?: unknown } | undefined
+      }
     | undefined
   >
   const runtimeRaw = globals[CF_RUNTIME_ALS_SYMBOL]
-  const runtimeEnv = typeof runtimeRaw?.getStore === 'function' ? runtimeRaw.getStore()?.env : runtimeRaw?.env
+  const runtimeStore = typeof runtimeRaw?.getStore === 'function' ? runtimeRaw.getStore() : runtimeRaw
+  if (runtimeStore?.tenantD1 && typeof (runtimeStore.tenantD1 as D1DatabaseBindingLike).prepare === 'function') {
+    return runtimeStore.tenantD1 as D1DatabaseBindingLike
+  }
+  const runtimeEnv = runtimeStore?.env
   if (runtimeEnv?.CRM_DB && typeof (runtimeEnv.CRM_DB as D1DatabaseBindingLike).prepare === 'function') {
     return runtimeEnv.CRM_DB as D1DatabaseBindingLike
   }
@@ -563,7 +571,7 @@ function resolveAmbientCloudflareD1(): D1DatabaseBindingLike | null {
   return null
 }
 
-const ambientContextD1Proxy: D1DatabaseBindingLike = {
+export const ambientContextD1Proxy: D1DatabaseBindingLike = {
   prepare(query) {
     const active = resolveAmbientCloudflareD1()
     if (!active) throw new Error('[internal] No active Cloudflare CRM_DB binding in request context')

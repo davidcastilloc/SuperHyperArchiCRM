@@ -1,9 +1,11 @@
-import type {
-  CloudflareD1Database,
-  CloudflareD1PreparedStatement,
-  CloudflareExecutionContext,
-  CloudflareKvNamespace,
-  OpenMercatoCloudflareEnv,
+import {
+  isCloudflareRuntimeError,
+  resolveTenantD1Database,
+  type CloudflareD1Database,
+  type CloudflareD1PreparedStatement,
+  type CloudflareExecutionContext,
+  type CloudflareKvNamespace,
+  type OpenMercatoCloudflareEnv,
 } from '@open-mercato/cloudflare-runtime'
 
 export type EdgeFastPathEnv = OpenMercatoCloudflareEnv & {
@@ -903,17 +905,17 @@ export async function resolveEdgePrincipal(params: {
 }): Promise<{ principal: ResolvedEdgePrincipal | null; epoch: number; tenantDb?: CloudflareD1Database } | 'unsupported'> {
   if (params.env.TENANT_DATA_ENCRYPTION === 'true') return 'unsupported'
   if (hasApiKeyHeader(params.request)) return 'unsupported'
-  const d1 = params.env.CRM_DB
-  if (!d1 || !params.env.JWT_SECRET) return 'unsupported'
+  const defaultD1 = params.env.CRM_DB
+  if (!defaultD1 || !params.env.JWT_SECRET) return 'unsupported'
 
   const rawToken = extractBearerOrCookieJwt(params.request, params.cookies)
   if (!rawToken) {
-    return { principal: null, epoch: domainFallbackEpoch.get('shell') ?? 1 }
+    return { principal: null, epoch: domainFallbackEpoch.get('shell') ?? 1, tenantDb: defaultD1 }
   }
 
   const claims = await verifyEdgeStaffJwt(rawToken, params.env.JWT_SECRET)
   if (!claims) {
-    return { principal: null, epoch: domainFallbackEpoch.get('shell') ?? 1 }
+    return { principal: null, epoch: domainFallbackEpoch.get('shell') ?? 1, tenantDb: defaultD1 }
   }
 
   const rawSelectedOrgCookie = params.cookies.has(ORG_COOKIE_NAME)
@@ -927,6 +929,10 @@ export async function resolveEdgePrincipal(params: {
     normalizeId(params.tenantOverride) ??
     (rawSelectedTenantCookie && isValidUuid(rawSelectedTenantCookie) ? rawSelectedTenantCookie : null) ??
     claims.tenantId
+
+  const d1 = params.env.CRM_EDGE_DIRECTORY
+    ? (await resolveTenantD1Database(epochHintTenant, params.env)).db
+    : defaultD1
 
   // Fast local epoch read if synced within KV_EPOCH_SYNC_INTERVAL_MS; otherwise sync concurrently with D1 batch
   const tenantStateKey =
@@ -953,13 +959,21 @@ export async function resolveEdgePrincipal(params: {
   const now = Date.now()
   const cached = principalMemoCache.get(memoKey)
   if (!needsKvEpochSync && cached && cached.expiresAtMs > now && cached.epoch === epoch) {
-    return { principal: cached.value, epoch }
+    const cachedTenantDb =
+      params.env.CRM_EDGE_DIRECTORY && cached.value?.effectiveTenantId
+        ? (await resolveTenantD1Database(cached.value.effectiveTenantId, params.env)).db
+        : d1
+    return { principal: cached.value, epoch, tenantDb: cachedTenantDb }
   }
 
   const inflight = inflightPrincipalMap.get(memoKey)
   if (inflight) {
     const resolved = await inflight
-    return { principal: resolved, epoch }
+    const inflightTenantDb =
+      params.env.CRM_EDGE_DIRECTORY && resolved?.effectiveTenantId
+        ? (await resolveTenantD1Database(resolved.effectiveTenantId, params.env)).db
+        : d1
+    return { principal: resolved, epoch, tenantDb: inflightTenantDb }
   }
 
   const loadPromise = (async (): Promise<ResolvedEdgePrincipal | null> => {
@@ -1291,8 +1305,15 @@ export async function resolveEdgePrincipal(params: {
       tenantKey: (resolved?.effectiveTenantId ?? epochHintTenant ?? '__global__').toLowerCase(),
       epoch,
     })
-    return { principal: resolved, epoch }
-  } catch {
+    const finalTenantDb =
+      params.env.CRM_EDGE_DIRECTORY && resolved?.effectiveTenantId
+        ? (await resolveTenantD1Database(resolved.effectiveTenantId, params.env)).db
+        : d1
+    return { principal: resolved, epoch, tenantDb: finalTenantDb }
+  } catch (err) {
+    if (isCloudflareRuntimeError(err) && err.code === 'tenant_db_unavailable') {
+      throw err
+    }
     return 'unsupported'
   } finally {
     inflightPrincipalMap.delete(memoKey)
@@ -4159,7 +4180,7 @@ export async function tryServeEdgeFastPath(params: {
       })
       if (resolved !== 'unsupported') {
         const { principal } = resolved
-        const d1 = env.CRM_DB
+        const d1 = resolved.tenantDb ?? env.CRM_DB
         let res: Response | null = null
 
         if (dictKindParam !== null) {
@@ -4233,7 +4254,10 @@ export async function tryServeEdgeFastPath(params: {
           return { response: res, slice: 'mercato-edge' }
         }
       }
-    } catch {
+    } catch (err) {
+      if (isCloudflareRuntimeError(err) && err.code === 'tenant_db_unavailable') {
+        throw err
+      }
       // Seamless fallback to upstream Worker slice on any unexpected error
     }
   }

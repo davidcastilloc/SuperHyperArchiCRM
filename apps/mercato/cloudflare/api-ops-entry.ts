@@ -3,6 +3,7 @@ import {
   type CloudflareExecutionContext,
   type OpenMercatoCloudflareEnv,
 } from '@open-mercato/cloudflare-runtime'
+import { resolveRequestTenantD1 } from './request-tenant-d1'
 
 let initialized = false
 let cachedApiOpsHandler: ((req: Request, env: unknown, ctx: unknown, signal?: AbortSignal) => Promise<Response>) | null = null
@@ -102,7 +103,8 @@ export default {
   ): Promise<Response> {
     hydrateProcessEnv(env, new URL(request.url).origin)
     await ensureInitialized()
-    return runWithCloudflareContext({ env, ctx }, () =>
+    const tenantD1 = await resolveRequestTenantD1(request, env)
+    return runWithCloudflareContext({ env, ctx, ...(tenantD1 ? { tenantD1 } : {}) }, () =>
       cachedRunWithCfReqCtx!(request, env, ctx, () =>
         cachedApiOpsHandler!(request, env, ctx, request.signal),
       ),

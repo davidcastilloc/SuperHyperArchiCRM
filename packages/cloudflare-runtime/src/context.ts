@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
+  CloudflareD1Database,
   CloudflareExecutionContext,
   CloudflareSecretInput,
   OpenMercatoCloudflareEnv,
@@ -24,6 +25,7 @@ export interface CloudflareRequestStore<
   readonly env: TEnv
   readonly ctx: CloudflareExecutionContext
   readonly metadata?: Readonly<CloudflareRequestMetadata>
+  readonly tenantD1?: CloudflareD1Database
 }
 
 function getSharedAsyncLocalStorage(): AsyncLocalStorage<CloudflareRequestStore> {
@@ -46,6 +48,7 @@ export function runWithCloudflareContext<
     env: store.env,
     ctx: store.ctx,
     ...(store.metadata ? { metadata: Object.freeze({ ...store.metadata }) } : {}),
+    ...(store.tenantD1 ? { tenantD1: store.tenantD1 } : {}),
   })
   return storage.run(normalizedStore as CloudflareRequestStore, callback)
 }

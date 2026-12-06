@@ -733,7 +733,7 @@ git commit -m "ci(cloudflare): add GitHub Actions deployment workflow and /ops 1
   export function clearTenantD1RouterCacheForTests(): void
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `packages/cloudflare-runtime/src/__tests__/tenant-d1-router.test.ts`:
 
@@ -804,24 +804,24 @@ describe('ambientContextD1Proxy per-request tenantD1 isolation (Review Focus #5)
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd packages/cloudflare-runtime test src/__tests__/tenant-d1-router.test.ts`
 Expected: FAIL with `resolveTenantD1Database is not a function`.
 
-- [ ] **Step 3: Implement `0002_tenant_databases.sql`, `tenant-d1-router.ts`, and `mikro.ts` isolation**
+- [x] **Step 3: Implement `0002_tenant_databases.sql`, `tenant-d1-router.ts`, and `mikro.ts` isolation**
 
 1. Create `packages/cloudflare-runtime/migrations/0002_tenant_databases.sql` per Spec §4.4.1; add `CLOUDFLARE_D1_API_TOKEN?: CloudflareSecretInput` (`bindings.ts:294-313`), `'tenant_db_unavailable'` (`errors.ts:3-7`), and `tenantD1?: CloudflareD1Database` (`context.ts:21-51`, ensuring `runWithCloudflareContext` at `context.ts:45-50` copies `...(store.tenantD1 ? { tenantD1: store.tenantD1 } : {})` onto `normalizedStore`).
 2. Implement `packages/cloudflare-runtime/src/tenant-d1-router.ts` (exported via `src/index.ts` and `package.json`) with `60s` memory/KV caching and fail-closed `tenant_db_unavailable` errors whenever a dedicated or non-active tenant cannot resolve its isolated D1 target.
 3. Export `resolveAmbientCloudflareD1` and `ambientContextD1Proxy` in `packages/shared/src/lib/db/mikro.ts:544-583`, returning `runtimeStore?.tenantD1` before `runtimeStore?.env?.CRM_DB`.
 4. Populate `tenantDb` via `resolveTenantD1Database` in `resolveEdgePrincipal` (`apps/mercato/cloudflare/edge-fast-paths.ts:895-906`) and use `const d1 = resolved.tenantDb ?? env.CRM_DB` in `edge-fast-paths.ts:4143-4235` (matching `edge-write-fast-paths.ts`), plus pass `tenantD1: (await resolveTenantD1Database(candidateTenantId, env)).db` into `runWithCloudflareContext` across `api-entry.ts:85-99`, `api-ops-entry.ts:85-99`, `api-ext-entry.ts:85-99`, `ssr-entry.ts:123-143`, and `deploy-ext-and-web.mjs:160-177`.
 
-- [ ] **Step 4: Run tests and repo guards to verify they pass**
+- [x] **Step 4: Run tests and repo guards to verify they pass**
 
 Run: `yarn --cwd packages/cloudflare-runtime build && yarn --cwd packages/cloudflare-runtime test && yarn --cwd packages/shared test src/lib/db/__tests__/d1TenantIsolation.test.ts src/lib/db/__tests__/d1Driver.test.ts && yarn --cwd apps/mercato test src/__tests__/cloudflare-edge-fast-paths.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`0` errors).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"

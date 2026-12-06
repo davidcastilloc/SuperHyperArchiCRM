@@ -4,6 +4,7 @@ export type CloudflareRuntimeErrorCode =
   | 'missing_context'
   | 'missing_binding'
   | 'invalid_binding'
+  | 'tenant_db_unavailable'
 
 export type CloudflareRuntimeErrorOptions = {
   readonly bindingName?: string
