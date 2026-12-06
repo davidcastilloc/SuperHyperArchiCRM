@@ -7,6 +7,7 @@ import type { ResolvedEmailPayload } from '@open-mercato/shared/lib/email/send'
 import { registerEmailTransport, type EmailTransport } from '@open-mercato/shared/lib/email/transport'
 
 const UNSAFE_HEADER_CHAR_RE = /[\r\n\0]/
+const NON_ASCII_RE = /[^\x20-\x7e]/
 const DEFAULT_RESEND_TIMEOUT_MS = 8_000
 const RESEND_ENDPOINT = 'https://api.resend.com/emails'
 
@@ -71,6 +72,23 @@ function scrubSecret(message: string, secret: string | null): string {
   return message.split(secret).join('[REDACTED]')
 }
 
+function extractEnvelopeAddress(addr: string): string {
+  const match = /<([^<>]+)>/.exec(addr)
+  return (match?.[1] ?? addr).trim()
+}
+
+function encodeRfc2047Subject(subject: string): string {
+  if (!NON_ASCII_RE.test(subject)) return subject
+  const utf8 = new TextEncoder().encode(subject)
+  let bin = ''
+  for (const byte of utf8) bin += String.fromCharCode(byte)
+  return `=?UTF-8?B?${btoa(bin)}?=`
+}
+
+function normalizeSmtpBody(raw: string): string {
+  return raw.replace(/\r?\n/g, '\r\n').replace(/(^|\r\n)\./g, '$1..')
+}
+
 function stripHtmlToPlainText(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -85,25 +103,53 @@ async function resolveRenderedBodies(
 ): Promise<{ readonly html?: string; readonly text?: string }> {
   let html = payload.html
   if (!html && payload.react) {
-    const reactDomServer = await import('react-dom/server')
-    html = reactDomServer.renderToStaticMarkup(payload.react)
+    const reactDomServerEdge = await import('react-dom/server.edge')
+    const stream = await reactDomServerEdge.renderToReadableStream(payload.react)
+    const allReady = (stream as unknown as { allReady?: Promise<void> }).allReady
+    if (allReady) await allReady
+    html = await new Response(stream).text()
   }
   const text = payload.text ?? (html ? stripHtmlToPlainText(html) : undefined)
   return { html, text }
+}
+
+function buildBodySection(bodies: { readonly html?: string; readonly text?: string }): string {
+  if (bodies.html && bodies.text) {
+    const altBoundary = `om_alt_${crypto.randomUUID().replace(/-/g, '')}`
+    return [
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      '',
+      `--${altBoundary}`,
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      normalizeSmtpBody(bodies.text),
+      `--${altBoundary}`,
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      normalizeSmtpBody(bodies.html),
+      `--${altBoundary}--`,
+      '',
+    ].join('\r\n')
+  }
+  if (bodies.html) {
+    return `Content-Type: text/html; charset=utf-8\r\n\r\n${normalizeSmtpBody(bodies.html)}\r\n`
+  }
+  return `Content-Type: text/plain; charset=utf-8\r\n\r\n${normalizeSmtpBody(bodies.text ?? '')}\r\n`
 }
 
 function buildRfc5322MimeMessage(
   payload: ResolvedEmailPayload,
   bodies: { readonly html?: string; readonly text?: string },
 ): string {
-  const messageId = `<${crypto.randomUUID()}@${payload.from.split('@')[1] || 'mercato.local'}>`
+  const fromEnvelope = extractEnvelopeAddress(payload.from)
+  const domain = fromEnvelope.split('@')[1] || 'mercato.local'
   const headerLines = [
     `From: ${payload.from}`,
     `To: ${payload.to}`,
-    `Subject: ${payload.subject}`,
+    `Subject: ${encodeRfc2047Subject(payload.subject)}`,
     ...(payload.replyTo ? [`Reply-To: ${payload.replyTo}`] : []),
     `Date: ${new Date().toUTCString()}`,
-    `Message-ID: ${messageId}`,
+    `Message-ID: <${crypto.randomUUID()}@${domain}>`,
     'MIME-Version: 1.0',
   ]
 
@@ -115,32 +161,31 @@ function buildRfc5322MimeMessage(
     }
   }
 
-  if (bodies.html && bodies.text) {
-    const boundary = `om_alt_${crypto.randomUUID().replace(/-/g, '')}`
-    headerLines.push(`Content-Type: multipart/alternative; boundary="${boundary}"`)
-    return [
-      headerLines.join('\r\n'),
-      '',
-      `--${boundary}`,
-      'Content-Type: text/plain; charset=utf-8',
-      '',
-      bodies.text,
-      `--${boundary}`,
-      'Content-Type: text/html; charset=utf-8',
-      '',
-      bodies.html,
-      `--${boundary}--`,
-      '',
-    ].join('\r\n')
+  const bodySection = buildBodySection(bodies)
+  if (!payload.attachments?.length) {
+    return `${headerLines.join('\r\n')}\r\n${bodySection}`
   }
 
-  if (bodies.html) {
-    headerLines.push('Content-Type: text/html; charset=utf-8')
-    return `${headerLines.join('\r\n')}\r\n\r\n${bodies.html}\r\n`
+  const mixedBoundary = `om_mix_${crypto.randomUUID().replace(/-/g, '')}`
+  const parts = [
+    `${headerLines.join('\r\n')}\r\nContent-Type: multipart/mixed; boundary="${mixedBoundary}"`,
+    '',
+    `--${mixedBoundary}`,
+    bodySection.trimEnd(),
+  ]
+  for (const att of payload.attachments) {
+    const ctype = att.contentType || 'application/octet-stream'
+    parts.push(
+      `--${mixedBoundary}`,
+      `Content-Type: ${ctype}; name="${att.filename}"`,
+      'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="${att.filename}"`,
+      '',
+      att.content.replace(/(.{76})/g, '$1\r\n').trimEnd(),
+    )
   }
-
-  headerLines.push('Content-Type: text/plain; charset=utf-8')
-  return `${headerLines.join('\r\n')}\r\n\r\n${bodies.text ?? ''}\r\n`
+  parts.push(`--${mixedBoundary}--`, '')
+  return parts.join('\r\n')
 }
 
 async function createWorkerdEmailPayload(
@@ -148,18 +193,20 @@ async function createWorkerdEmailPayload(
   to: string,
   rawMime: string,
 ): Promise<unknown> {
+  const fromAddr = extractEnvelopeAddress(from)
+  const toAddr = extractEnvelopeAddress(to)
   const cfEmailSpecifier = 'cloudflare:email'
   try {
     const mod = (await import(/* webpackIgnore: true */ cfEmailSpecifier)) as {
       EmailMessage?: new (sender: string, recipient: string, raw: string) => unknown
     }
     if (typeof mod?.EmailMessage === 'function') {
-      return new mod.EmailMessage(from, to, rawMime)
+      return new mod.EmailMessage(fromAddr, toAddr, rawMime)
     }
   } catch {
-    // Non-workerd environments (Jest / Node) pass the structured MIME envelope directly to SEND_EMAIL.send
+    // Non-workerd environments pass structured MIME payload directly
   }
-  return { from, to, raw: rawMime }
+  return { from: fromAddr, to: toAddr, raw: rawMime }
 }
 
 export function createCloudflareEdgeEmailTransport(

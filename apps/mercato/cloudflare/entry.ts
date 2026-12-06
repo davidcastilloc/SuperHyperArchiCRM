@@ -11,11 +11,15 @@ import { runWithCloudflareRequestContext } from '../.open-next/cloudflare/init.j
 import { maybeGetSkewProtectionResponse } from '../.open-next/cloudflare/skew-protection.js'
 import {
   bumpTenantMutationEpoch,
+  extractBearerOrCookieJwt,
   isEdgeCacheableMetadataGet,
   maybePopulateEdgeCachesAfterUpstream,
+  readCookieMap,
   tryServeEdgeFastPath,
+  verifyEdgeStaffJwt,
 } from './edge-fast-paths'
 import { tryServeEdgeWriteFastPath } from './edge-write-fast-paths'
+import { toTenantUnavailableResponse } from './request-tenant-d1'
 import { enforceStartAndRotationGates } from './credential-rotation-guard'
 import {
   handleOpsRoute,
@@ -512,11 +516,16 @@ export default {
           if (typeof cfTimezone === 'string' && cfTimezone.length > 0 && !forwardHeaders.has('x-cf-timezone')) {
             forwardHeaders.set('x-cf-timezone', cfTimezone)
           }
+          const forwardMethod =
+            (url.pathname === '/api/customers/deals' && request.method === 'PATCH') ||
+            (url.pathname === '/api/dashboards/layout' && request.method === 'POST')
+              ? 'PUT'
+              : request.method
           const buildForwardRequest = () =>
             new Request(request.url, {
-              method: request.method,
+              method: forwardMethod,
               headers: forwardHeaders,
-              body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+              body: forwardMethod === 'GET' || forwardMethod === 'HEAD' ? undefined : request.body,
               redirect: 'manual',
             })
 
@@ -661,6 +670,22 @@ export default {
             response: upstream,
           })
 
+          if (
+            url.pathname === '/api/auth/profile' &&
+            (request.method === 'PUT' || request.method === 'POST') &&
+            upstream.ok &&
+            env.CACHE_KV
+          ) {
+            const cookies = readCookieMap(request.headers.get('cookie'))
+            const token = extractBearerOrCookieJwt(request, cookies)
+            const claims = token ? await verifyEdgeStaffJwt(token, env.JWT_SECRET) : null
+            if (claims?.sub) {
+              ctx.waitUntil(
+                env.CACHE_KV.delete(`_om:sec:force_rotate:${claims.sub}`).catch(() => undefined),
+              )
+            }
+          }
+
           // Proactively re-warm the deals list & summary cache in the background on the
           // already-warm MERCATO_API_OPS isolate right after a successful deal mutation.
           if (
@@ -710,6 +735,10 @@ export default {
         }),
       )
     } catch (error) {
+      const tenantUnavailable = toTenantUnavailableResponse(error)
+      if (tenantUnavailable) {
+        return finalize(tenantUnavailable, 'gateway')
+      }
       const msg = error instanceof Error ? error.message : 'Unhandled Gateway exception'
       return finalize(
         Response.json({ error: 'Internal Gateway Error', code: 'gateway_exception' }, { status: 502 }),

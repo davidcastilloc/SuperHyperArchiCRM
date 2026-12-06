@@ -32,6 +32,7 @@ interface CachedTenantRecord {
 }
 
 const DEFAULT_CACHE_TTL_MS = 60_000
+const DEFAULT_HTTP_D1_TIMEOUT_MS = 8_000
 const MAX_CACHE_ENTRIES = 1_024
 const KV_CACHE_KEY_PREFIX = '_om:tenant_db:v1:'
 const FORBIDDEN_RAW_TX_RE = /^(begin|commit|rollback|savepoint|release\s+savepoint)\b/i
@@ -41,6 +42,26 @@ const tenantRouteMemoryCache = new Map<string, CachedTenantRecord>()
 
 export function clearTenantD1RouterCacheForTests(): void {
   tenantRouteMemoryCache.clear()
+}
+
+function setMemoryCacheBounded(tenantId: string, entry: CachedTenantRecord): void {
+  if (!tenantRouteMemoryCache.has(tenantId) && tenantRouteMemoryCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = tenantRouteMemoryCache.keys().next().value
+    if (oldestKey !== undefined) tenantRouteMemoryCache.delete(oldestKey)
+  }
+  tenantRouteMemoryCache.set(tenantId, entry)
+}
+
+export async function invalidateTenantD1RouterCache(
+  tenantId: string,
+  env?: OpenMercatoCloudflareEnv,
+): Promise<void> {
+  const key = tenantId.trim()
+  if (!key) return
+  tenantRouteMemoryCache.delete(key)
+  if (env?.CACHE_KV) {
+    await env.CACHE_KV.delete(`${KV_CACHE_KEY_PREFIX}${key}`).catch(() => undefined)
+  }
 }
 
 function scrubToken(message: string, token: string): string {
@@ -111,6 +132,7 @@ export function createHttpD1DatabaseAdapter(config: {
           'content-type': 'application/json',
         },
         body: JSON.stringify({ sql, params }),
+        signal: AbortSignal.timeout(DEFAULT_HTTP_D1_TIMEOUT_MS),
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -186,20 +208,23 @@ async function lookupTenantDatabaseRecord(
   cacheTtlMs: number,
 ): Promise<TenantDatabaseRecord | null> {
   const now = Date.now()
-  const memHit = tenantRouteMemoryCache.get(tenantId)
-  if (memHit && memHit.expiresAtMs > now) {
-    return memHit.record
+  const useCache = cacheTtlMs > 0
+  if (useCache) {
+    const memHit = tenantRouteMemoryCache.get(tenantId)
+    if (memHit && memHit.expiresAtMs > now) {
+      return memHit.record
+    }
   }
 
   const kvKey = `${KV_CACHE_KEY_PREFIX}${tenantId}`
-  if (env.CACHE_KV) {
+  if (useCache && env.CACHE_KV) {
     const rawKv = await env.CACHE_KV.get(kvKey).catch(() => null)
     if (rawKv) {
       try {
         const parsed = JSON.parse(rawKv) as { record?: TenantDatabaseRecord | null }
         if (parsed && 'record' in parsed) {
           const record = parsed.record ?? null
-          tenantRouteMemoryCache.set(tenantId, { record, expiresAtMs: now + cacheTtlMs })
+          setMemoryCacheBounded(tenantId, { record, expiresAtMs: now + cacheTtlMs })
           return record
         }
       } catch {
@@ -232,17 +257,14 @@ async function lookupTenantDatabaseRecord(
     )
   }
 
-  if (tenantRouteMemoryCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = tenantRouteMemoryCache.keys().next().value
-    if (oldestKey !== undefined) tenantRouteMemoryCache.delete(oldestKey)
-  }
-  tenantRouteMemoryCache.set(tenantId, { record: row ?? null, expiresAtMs: now + cacheTtlMs })
-
-  if (env.CACHE_KV && cacheTtlMs >= 1_000) {
-    const ttlSeconds = Math.max(60, Math.floor(cacheTtlMs / 1_000))
-    await env.CACHE_KV
-      .put(kvKey, JSON.stringify({ record: row ?? null }), { expirationTtl: ttlSeconds })
-      .catch(() => undefined)
+  if (useCache) {
+    setMemoryCacheBounded(tenantId, { record: row ?? null, expiresAtMs: now + cacheTtlMs })
+    if (env.CACHE_KV && cacheTtlMs >= 1_000) {
+      const ttlSeconds = Math.max(60, Math.floor(cacheTtlMs / 1_000))
+      await env.CACHE_KV
+        .put(kvKey, JSON.stringify({ record: row ?? null }), { expirationTtl: ttlSeconds })
+        .catch(() => undefined)
+    }
   }
 
   return row ?? null

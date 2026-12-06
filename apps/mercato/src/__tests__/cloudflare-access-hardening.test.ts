@@ -1,9 +1,17 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { CloudflareD1Database, CloudflareD1PreparedStatement } from '@open-mercato/cloudflare-runtime'
 import {
   buildPasswordRotationSql,
   enforceStartAndRotationGates,
   sanitizeStartRedirectTarget,
 } from '../../cloudflare/credential-rotation-guard'
+import {
+  resolveRequestTenantD1,
+  toTenantUnavailableResponse,
+} from '../../cloudflare/request-tenant-d1'
 
 function signTestStaffJwt(payload: Record<string, unknown>, baseSecret: string): string {
   const b64url = (input: Buffer | string) =>
@@ -122,5 +130,91 @@ describe('Production /start gate and credential rotation guard', () => {
     expect(plan.sql).toContain(
       'UPDATE users SET password_hash = ?, updated_at = ? WHERE lower(email) = lower(?) AND deleted_at IS NULL',
     )
+
+    const usersPost = await enforceStartAndRotationGates({
+      request: new Request(`${origin}/api/auth/users`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${jwt}` },
+      }),
+      env,
+      url: new URL(`${origin}/api/auth/users`),
+    })
+    expect(usersPost?.status).toBe(403)
+    const profilePut = await enforceStartAndRotationGates({
+      request: new Request(`${origin}/api/auth/profile`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${jwt}` },
+      }),
+      env,
+      url: new URL(`${origin}/api/auth/profile`),
+    })
+    expect(profilePut).toBeNull()
+  })
+
+  it('resolves API-key tenant D1 routing fail-closed and maps tenant_db_unavailable to 503', async () => {
+    const edgeSqlite = new DatabaseSync(':memory:')
+    const sharedSqlite = new DatabaseSync(':memory:')
+    const alphaSqlite = new DatabaseSync(':memory:')
+    try {
+      const migDir = path.resolve(__dirname, '../../../../packages/cloudflare-runtime/migrations')
+      edgeSqlite.exec(fs.readFileSync(path.join(migDir, '0001_edge_directory.sql'), 'utf8'))
+      edgeSqlite.exec(fs.readFileSync(path.join(migDir, '0002_tenant_databases.sql'), 'utf8'))
+      edgeSqlite
+        .prepare('INSERT INTO edge_api_key_prefixes VALUES (?, ?, NULL, 600, 0, ?)')
+        .run('omk_alpha123', 'tenant-alpha', '2026-12-06T00:00:00.000Z')
+      edgeSqlite
+        .prepare('INSERT INTO edge_api_key_prefixes VALUES (?, ?, NULL, 600, 0, ?)')
+        .run('omk_susp1234', 'tenant-susp', '2026-12-06T00:00:00.000Z')
+      edgeSqlite
+        .prepare('INSERT INTO edge_tenant_databases VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?)')
+        .run('tenant-alpha', 'dedicated', 'CRM_DB_ALPHA', 'active', '2026-12-06T00:00:00.000Z')
+      edgeSqlite
+        .prepare('INSERT INTO edge_tenant_databases VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?)')
+        .run('tenant-susp', 'dedicated', 'CRM_DB_ALPHA', 'suspended', '2026-12-06T00:00:00.000Z')
+
+      const wrap = (sqlite: DatabaseSync): CloudflareD1Database => {
+        const mk = (sql: string, binds: unknown[] = []): CloudflareD1PreparedStatement => ({
+          bind: (...v: unknown[]) => mk(sql, v),
+          first: async <T>(c?: string) => {
+            const row = sqlite.prepare(sql).get(...(binds as never[])) as Record<string, unknown> | undefined
+            return !row ? null : c ? ((row[c] as T) ?? null) : (row as T)
+          },
+          all: async <T>() => {
+            const results = sqlite.prepare(sql).all(...(binds as never[])) as T[]
+            return { results, success: true, meta: { duration: 0, changes: 0, last_row_id: 0, rows_read: 0, rows_written: 0 } }
+          },
+          run: async <T>() => ({ results: [] as T[], success: true, meta: { duration: 0, changes: 0, last_row_id: 0, rows_read: 0, rows_written: 0 } }),
+          raw: async <T>() => [] as T[],
+        })
+        return { prepare: (q) => mk(q), batch: async () => [], exec: async () => ({ count: 0, duration: 0 }) }
+      }
+
+      const sharedDb = wrap(sharedSqlite)
+      const alphaDb = wrap(alphaSqlite)
+      const edgeDb = wrap(edgeSqlite)
+      const env = { CRM_DB: sharedDb, CRM_DB_ALPHA: alphaDb, CRM_EDGE_DIRECTORY: edgeDb }
+
+      const resolved = await resolveRequestTenantD1(
+        new Request(`${origin}/api/customers/deals`, { headers: { 'x-api-key': 'omk_alpha123_secret_suffix' } }),
+        env,
+      )
+      expect(resolved).toBe(alphaDb)
+
+      let caught: unknown
+      try {
+        await resolveRequestTenantD1(
+          new Request(`${origin}/api/customers/deals`, { headers: { authorization: 'ApiKey omk_susp1234_secret' } }),
+          env,
+        )
+      } catch (err) {
+        caught = err
+      }
+      const errRes = toTenantUnavailableResponse(caught)
+      expect(errRes?.status).toBe(503)
+    } finally {
+      edgeSqlite.close()
+      sharedSqlite.close()
+      alphaSqlite.close()
+    }
   })
 })

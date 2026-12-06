@@ -12,6 +12,21 @@ const BACKEND_PATH_RE = /^\/backend(?:\/|$)/
 const BACKEND_PROFILE_PATH_RE = /^\/backend\/profile(?:\/|$)/
 const FORCE_ROTATE_GLOBAL_KEY = '_om:sec:force_rotate:global'
 const FORCE_ROTATE_USER_PREFIX = '_om:sec:force_rotate:'
+const AUTH_ROTATION_EXEMPT_PREFIXES = [
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/auth/profile',
+  '/api/auth/session/refresh',
+  '/api/auth/reset',
+  '/api/auth/password',
+]
+
+function isRotationExemptApiPath(pathname: string): boolean {
+  if (pathname.startsWith('/api/ops/')) return true
+  return AUTH_ROTATION_EXEMPT_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
+}
 
 export function sanitizeStartRedirectTarget(
   raw: string | null | undefined,
@@ -84,8 +99,7 @@ export async function enforceStartAndRotationGates(params: {
     BACKEND_PATH_RE.test(url.pathname) && !BACKEND_PROFILE_PATH_RE.test(url.pathname)
   const isProtectedMutatingApi =
     url.pathname.startsWith('/api/') &&
-    !url.pathname.startsWith('/api/auth/') &&
-    !url.pathname.startsWith('/api/ops/') &&
+    !isRotationExemptApiPath(url.pathname) &&
     isMutatingHttpRequest(request, url.pathname)
 
   if (!isBackendPage && !isProtectedMutatingApi) {

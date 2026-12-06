@@ -157,6 +157,14 @@ export class EdgeDirectoryRepository {
     }
   }
 
+  async releaseWebhookDelivery(deliveryKey: string): Promise<void> {
+    if (!deliveryKey.trim()) return
+    await this.database
+      .prepare('DELETE FROM edge_webhook_idempotency WHERE delivery_key = ?')
+      .bind(deliveryKey.trim())
+      .run()
+  }
+
   async pruneExpiredWebhooks(nowMs: number = Date.now()): Promise<number> {
     const result = await this.database
       .prepare('DELETE FROM edge_webhook_idempotency WHERE expires_at <= ?')

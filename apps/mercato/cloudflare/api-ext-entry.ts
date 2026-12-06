@@ -3,7 +3,7 @@ import {
   type CloudflareExecutionContext,
   type OpenMercatoCloudflareEnv,
 } from '@open-mercato/cloudflare-runtime'
-import { resolveRequestTenantD1 } from './request-tenant-d1'
+import { resolveRequestTenantD1, toTenantUnavailableResponse } from './request-tenant-d1'
 
 let initialized = false
 let cachedApiExtHandler: ((req: Request, env: unknown, ctx: unknown, signal?: AbortSignal) => Promise<Response>) | null = null
@@ -103,7 +103,14 @@ export default {
   ): Promise<Response> {
     hydrateProcessEnv(env, new URL(request.url).origin)
     await ensureInitialized()
-    const tenantD1 = await resolveRequestTenantD1(request, env)
+    let tenantD1: Awaited<ReturnType<typeof resolveRequestTenantD1>>
+    try {
+      tenantD1 = await resolveRequestTenantD1(request, env)
+    } catch (err) {
+      const unavailable = toTenantUnavailableResponse(err)
+      if (unavailable) return unavailable
+      throw err
+    }
     return runWithCloudflareContext({ env, ctx, ...(tenantD1 ? { tenantD1 } : {}) }, () =>
       cachedRunWithCfReqCtx!(request, env, ctx, () =>
         cachedApiExtHandler!(request, env, ctx, request.signal),

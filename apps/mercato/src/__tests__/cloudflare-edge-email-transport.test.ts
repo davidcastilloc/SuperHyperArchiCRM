@@ -29,21 +29,26 @@ describe('Cloudflare Edge outbound transactional email transport', () => {
     expect(calls[0]?.url).toBe('https://api.resend.com/emails')
     expect(calls[0]?.body.html).toContain('<p>Reset link</p>')
 
-    const rawSent: unknown[] = []
+    const rawSent: Array<{ from?: string; raw?: string }> = []
     const bindingTransport = createCloudflareEdgeEmailTransport(() => ({
       SEND_EMAIL: {
         send: async (m) => {
-          rawSent.push(m)
+          rawSent.push(m as { from?: string; raw?: string })
         },
       },
     }))
     await bindingTransport.send({
       to: 'u@example.com',
-      from: 'noreply@crm.pc911itglobal.com',
-      subject: 'Invite',
-      text: 'Join workspace',
+      from: 'Mercato CRM <noreply@crm.pc911itglobal.com>',
+      subject: 'Cotización Q4',
+      react: React.createElement('p', null, 'Join workspace'),
+      attachments: [{ filename: 'quote.txt', content: 'SGVsbG8=', contentType: 'text/plain' }],
     })
     expect(rawSent).toHaveLength(1)
+    expect(rawSent[0]?.from).toBe('noreply@crm.pc911itglobal.com')
+    expect(rawSent[0]?.raw).toContain('=?UTF-8?B?')
+    expect(rawSent[0]?.raw).toContain('filename="quote.txt"')
+    expect(rawSent[0]?.raw).toContain('<p>Join workspace</p>')
   })
 
   it('rejects CRLF header injection and scrubs provider credentials on 503 and AbortError timeouts (Review Focus #2)', async () => {

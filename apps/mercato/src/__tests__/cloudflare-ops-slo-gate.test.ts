@@ -34,16 +34,33 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     expect(probes.every((p) => p.warmup === null)).toBe(true)
   })
 
-  it('fails closed on p95 > 200ms or 5xx > 0 and validates cloudflare-deploy.yml jobs', () => {
+  it('fails closed on p95 > 200ms, network errors, and validates cloudflare-deploy.yml jobs & builds', async () => {
     expect(
       evaluateOpsSloSummary({
         window: '15m',
         kpis: { totalRequests: 10, errorCount5xx: 0, errorRatePct: 0, p50Ms: 40, p95Ms: 245, p99Ms: 300 },
       }).passed,
     ).toBe(false)
-    const parsed = yaml.parse(
-      fs.readFileSync(path.resolve(__dirname, '../../../../.github/workflows/cloudflare-deploy.yml'), 'utf8'),
+    const networkFail = await verifyOpsSloGate({
+      baseUrl: 'https://crm.pc911itglobal.com',
+      bearerToken: 'stub-ops-probe-header',
+      settleDelayMs: 1,
+      fetchImpl: async () => {
+        throw new Error('ECONNREFUSED')
+      },
+    })
+    expect(networkFail.passed).toBe(false)
+    expect(networkFail.reasons.some((r) => r.includes('ECONNREFUSED'))).toBe(true)
+
+    const rawYaml = fs.readFileSync(
+      path.resolve(__dirname, '../../../../.github/workflows/cloudflare-deploy.yml'),
+      'utf8',
     )
+    const parsed = yaml.parse(rawYaml)
     expect(Object.keys(parsed.jobs)).toEqual(['verify', 'deploy', 'slo-gate'])
+    expect(rawYaml).toContain("node-version: '24'")
+    expect(rawYaml).toContain('d1TenantIsolation.test.ts')
+    expect(rawYaml).toContain('build:cloudflare')
+    expect(rawYaml).toContain('checkedFiles === 0')
   })
 })

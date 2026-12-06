@@ -26,14 +26,14 @@ jobs:
       - name: Setup Node.js & Corepack
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Enable Corepack & install dependencies
         run: |
           corepack enable
           yarn install --immutable
 
-      - name: Build Cloudflare runtime & shared libraries
+      - name: Build Cloudflare runtime, workers, and AOT metadata
         run: |
           yarn --cwd packages/cloudflare-runtime build
           yarn --cwd packages/shared build
@@ -41,6 +41,9 @@ jobs:
           yarn --cwd packages/queue-provider-cloudflare build
           yarn --cwd packages/cache-provider-cloudflare-kv build
           yarn --cwd packages/storage-r2 build
+          yarn --cwd apps/jobs-worker build
+          yarn --cwd apps/agents-worker build
+          yarn --cwd apps/mercato build:cloudflare
 
       - name: Run repository hygiene & coupling guards
         run: |
@@ -50,24 +53,31 @@ jobs:
       - name: Run Cloudflare Worker & runtime Jest suites
         run: |
           yarn --cwd packages/cloudflare-runtime test
-          yarn --cwd packages/shared test src/lib/db/__tests__/d1Driver.test.ts src/lib/db/__tests__/d1StaticMetadata.test.ts
+          yarn --cwd packages/shared test src/lib/db/__tests__/d1Driver.test.ts src/lib/db/__tests__/d1StaticMetadata.test.ts src/lib/db/__tests__/d1TenantIsolation.test.ts
           yarn --cwd apps/mercato test src/__tests__/cloudflare-access-hardening.test.ts src/__tests__/cloudflare-edge-email-transport.test.ts src/__tests__/cloudflare-edge-fast-paths.test.ts src/__tests__/cloudflare-edge-write-fast-paths.test.ts src/__tests__/cloudflare-main-promotion.test.ts src/__tests__/cloudflare-ops-slo-gate.test.ts
           yarn --cwd apps/jobs-worker test
 
-      - name: Enforce < 10 MiB gzipped bundle ceiling on existing built slices
+      - name: Enforce < 10 MiB gzipped bundle ceiling across built Worker slices
         run: |
           node -e '
             const fs = require("node:fs");
             const path = require("node:path");
             const zlib = require("node:zlib");
             const limit = 10 * 1024 * 1024;
+            let checkedFiles = 0;
             for (const dir of ["apps/mercato/.open-next/split", "apps/jobs-worker/dist", "apps/agents-worker/dist"]) {
-              if (!fs.existsSync(dir)) continue;
+              if (!fs.existsSync(dir)) {
+                throw new Error(`Missing expected Worker build output directory: ${dir}`);
+              }
               for (const f of fs.readdirSync(dir)) {
                 if (!f.endsWith(".js") && !f.endsWith(".mjs")) continue;
                 const gz = zlib.gzipSync(fs.readFileSync(path.join(dir, f)), { level: 9 }).byteLength;
+                checkedFiles += 1;
                 if (gz >= limit) throw new Error(`${f} exceeded 10 MiB gzip ceiling: ${gz}`);
               }
+            }
+            if (checkedFiles === 0) {
+              throw new Error("No Worker bundle files were inspected against the 10 MiB gzip ceiling");
             }
           '
 
@@ -86,12 +96,24 @@ jobs:
       - name: Setup Node.js & Corepack
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Enable Corepack & install dependencies
         run: |
           corepack enable
           yarn install --immutable
+
+      - name: Build Cloudflare workers & OpenNext bundles
+        run: |
+          yarn --cwd packages/cloudflare-runtime build
+          yarn --cwd packages/shared build
+          yarn --cwd packages/queue build
+          yarn --cwd packages/queue-provider-cloudflare build
+          yarn --cwd packages/cache-provider-cloudflare-kv build
+          yarn --cwd packages/storage-r2 build
+          yarn --cwd apps/jobs-worker build
+          yarn --cwd apps/agents-worker build
+          yarn --cwd apps/mercato build:cloudflare
 
       - name: Apply remote D1 migrations
         run: |
@@ -115,10 +137,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js & Corepack
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Verify /ops 15m SLO thresholds
         run: |

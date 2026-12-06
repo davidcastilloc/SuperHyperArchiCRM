@@ -90,6 +90,19 @@ async function verifyShopifyHmac(
   return crypto.subtle.verify('HMAC', key, toArrayBuffer(sigBytes), toArrayBuffer(rawBytes))
 }
 
+async function verifyEmailHmac(
+  sigHeader: string | null,
+  rawBytes: Uint8Array,
+  secret: string,
+): Promise<boolean> {
+  if (!sigHeader) return false
+  const normalized = sigHeader.replace(/^sha256=/i, '').trim()
+  const sigBytes = decodeHexBytes(normalized) ?? decodeBase64Bytes(normalized)
+  if (!sigBytes) return false
+  const key = await importHmacKey(secret)
+  return crypto.subtle.verify('HMAC', key, toArrayBuffer(sigBytes), toArrayBuffer(rawBytes))
+}
+
 async function constantTimeStringEquals(actual: string, expected: string): Promise<boolean> {
   const key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, [
     'sign',
@@ -111,6 +124,61 @@ async function constantTimeStringEquals(actual: string, expected: string): Promi
 async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', toArrayBuffer(bytes)))
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function claimAndEnqueueDelivery(params: {
+  env: OpenMercatoCloudflareEnv
+  provider: InboundWebhookProvider
+  deliveryId: string
+  tenantId: string | null
+  nowMs: number
+  eventPayload: unknown
+}): Promise<{ readonly deduplicated: boolean; readonly deliveryKey?: string }> {
+  const repo = params.env.CRM_EDGE_DIRECTORY
+    ? new EdgeDirectoryRepository(params.env.CRM_EDGE_DIRECTORY)
+    : null
+  let claimedKey: string | null = null
+  if (repo) {
+    const claim = await repo.claimWebhookDelivery({
+      provider: params.provider,
+      deliveryId: params.deliveryId,
+      tenantId: params.tenantId,
+      nowMs: params.nowMs,
+    })
+    if (!claim.accepted) {
+      return { deduplicated: true, deliveryKey: claim.deliveryKey }
+    }
+    claimedKey = claim.deliveryKey
+  }
+
+  if (params.env.CRM_QUEUE) {
+    const wireMsg: CloudflareQueueWireMessage = {
+      version: QUEUE_DRIVER_CONTRACT_VERSION,
+      queueName:
+        params.provider === 'email'
+          ? 'inbox_ops:inbound_email'
+          : `webhooks:inbound:${params.provider}`,
+      encoded: JSON.stringify({
+        id: params.deliveryId,
+        createdAt: new Date(params.nowMs).toISOString(),
+        payload: {
+          provider: params.provider,
+          deliveryId: params.deliveryId,
+          tenantId: params.tenantId,
+          event: params.eventPayload,
+        },
+      }),
+    }
+    try {
+      await params.env.CRM_QUEUE.send(wireMsg, { contentType: 'json' })
+    } catch (err) {
+      if (repo && claimedKey) {
+        await repo.releaseWebhookDelivery(claimedKey).catch(() => undefined)
+      }
+      throw err
+    }
+  }
+  return { deduplicated: false }
 }
 
 export async function handleInboundConnectorWebhook(
@@ -150,6 +218,50 @@ export async function handleInboundConnectorWebhook(
     return Response.json({ error: 'Invalid JSON payload' }, { status: 400 })
   }
 
+  if (provider === 'ms365') {
+    const secret = await resolveSecretValue(env.MS365_WEBHOOK_CLIENT_SECRET).catch(() => null)
+    const items = Array.isArray(parsed.value) ? (parsed.value as Array<Record<string, unknown>>) : []
+    if (!secret || items.length === 0) {
+      return Response.json({ error: 'Unauthorized MS365 notification' }, { status: 401 })
+    }
+    for (const item of items) {
+      const clientState = typeof item.clientState === 'string' ? item.clientState : ''
+      if (!clientState || !(await constantTimeStringEquals(clientState, secret))) {
+        return Response.json({ error: 'Invalid MS365 clientState' }, { status: 401 })
+      }
+    }
+    let acceptedCount = 0
+    let deduplicatedCount = 0
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const item = items[idx]
+      const subId = typeof item.subscriptionId === 'string' ? item.subscriptionId : 'ms365'
+      const resourceData =
+        item.resourceData && typeof item.resourceData === 'object'
+          ? (item.resourceData as Record<string, unknown>)
+          : null
+      const itemId =
+        (typeof item.id === 'string' && item.id) ||
+        (typeof resourceData?.id === 'string' && resourceData.id) ||
+        `${typeof item.changeType === 'string' ? item.changeType : 'evt'}:${idx}`
+      const res = await claimAndEnqueueDelivery({
+        env,
+        provider: 'ms365',
+        deliveryId: `${subId}:${itemId}`,
+        tenantId: typeof item.tenantId === 'string' ? item.tenantId : null,
+        nowMs,
+        eventPayload: item,
+      })
+      if (res.deduplicated) deduplicatedCount += 1
+      else acceptedCount += 1
+    }
+    return Response.json({
+      ok: true,
+      deduplicated: acceptedCount === 0 && deduplicatedCount > 0,
+      acceptedCount,
+      deduplicatedCount,
+    })
+  }
+
   let deliveryId = ''
   let tenantId: string | null = null
 
@@ -167,48 +279,28 @@ export async function handleInboundConnectorWebhook(
     }
     const headerId = request.headers.get('x-shopify-webhook-id')?.trim()
     deliveryId = headerId || (await computeSha256Hex(rawBytes))
-  } else if (provider === 'ms365') {
-    const secret = await resolveSecretValue(env.MS365_WEBHOOK_CLIENT_SECRET).catch(() => null)
-    const items = Array.isArray(parsed.value) ? (parsed.value as Array<Record<string, unknown>>) : []
-    if (!secret || items.length === 0) {
-      return Response.json({ error: 'Unauthorized MS365 notification' }, { status: 401 })
-    }
-    for (const item of items) {
-      const clientState = typeof item.clientState === 'string' ? item.clientState : ''
-      if (!clientState || !(await constantTimeStringEquals(clientState, secret))) {
-        return Response.json({ error: 'Invalid MS365 clientState' }, { status: 401 })
-      }
-    }
-    const first = items[0]
-    const subId = typeof first?.subscriptionId === 'string' ? first.subscriptionId : 'ms365'
-    const evtId = typeof first?.id === 'string' ? first.id : await computeSha256Hex(rawBytes)
-    deliveryId = `${subId}:${evtId}`
   } else {
+    const secret = await resolveSecretValue(env.EMAIL_WEBHOOK_SECRET).catch(() => null)
+    if (
+      !secret ||
+      !(await verifyEmailHmac(request.headers.get('x-email-webhook-signature'), rawBytes, secret))
+    ) {
+      return Response.json({ error: 'Invalid email webhook signature' }, { status: 401 })
+    }
     const msgId = typeof parsed.messageId === 'string' ? parsed.messageId.trim() : ''
     deliveryId = msgId || (await computeSha256Hex(rawBytes))
     tenantId = typeof parsed.tenantId === 'string' ? parsed.tenantId.trim() : null
   }
 
-  if (env.CRM_EDGE_DIRECTORY) {
-    const repo = new EdgeDirectoryRepository(env.CRM_EDGE_DIRECTORY)
-    const claim = await repo.claimWebhookDelivery({ provider, deliveryId, tenantId, nowMs })
-    if (!claim.accepted) {
-      return Response.json({ ok: true, deduplicated: true, deliveryKey: claim.deliveryKey })
-    }
-  }
-
-  if (env.CRM_QUEUE) {
-    const wireMsg: CloudflareQueueWireMessage = {
-      version: QUEUE_DRIVER_CONTRACT_VERSION,
-      queueName: provider === 'email' ? 'inbox_ops:inbound_email' : `webhooks:inbound:${provider}`,
-      encoded: JSON.stringify({
-        id: deliveryId,
-        createdAt: new Date(nowMs).toISOString(),
-        payload: { provider, deliveryId, tenantId, event: parsed },
-      }),
-    }
-    await env.CRM_QUEUE.send(wireMsg, { contentType: 'json' })
-  }
-
-  return Response.json({ ok: true, deduplicated: false })
+  const outcome = await claimAndEnqueueDelivery({
+    env,
+    provider,
+    deliveryId,
+    tenantId,
+    nowMs,
+    eventPayload: parsed,
+  })
+  return Response.json(
+    outcome.deliveryKey ? { ok: true, deduplicated: outcome.deduplicated, deliveryKey: outcome.deliveryKey } : { ok: true, deduplicated: outcome.deduplicated },
+  )
 }

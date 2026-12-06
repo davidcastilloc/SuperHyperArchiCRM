@@ -86,7 +86,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
     stdin: {
       contents: `
         import { runWithCloudflareContext } from '@open-mercato/cloudflare-runtime'
-        import { resolveRequestTenantD1 } from './request-tenant-d1'
+        import { resolveRequestTenantD1, toTenantUnavailableResponse } from './request-tenant-d1'
         let cached = null
         let activeKvRef = null
         let activePublicOrigin = '${DEFAULT_APP_URL}'
@@ -178,7 +178,14 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
             }
             hydrateProcessEnv(env, new URL(request.url).origin)
             cached ??= await import('./payload.mjs')
-            const tenantD1 = await resolveRequestTenantD1(request, env)
+            let tenantD1
+            try {
+              tenantD1 = await resolveRequestTenantD1(request, env)
+            } catch (err) {
+              const unavailable = toTenantUnavailableResponse(err)
+              if (unavailable) return unavailable
+              throw err
+            }
             return runWithCloudflareContext({ env, ctx, ...(tenantD1 ? { tenantD1 } : {}) }, () =>
               cached.runWithCloudflareRequestContext(request, env, ctx, () =>
                 cached.handler(request, env, ctx, request.signal)

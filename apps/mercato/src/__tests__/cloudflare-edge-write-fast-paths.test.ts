@@ -120,7 +120,7 @@ function setupWriteFastPathHarness(options?: { readonly failQueueSend?: boolean 
     CREATE TABLE customer_interactions (
       id TEXT PRIMARY KEY, organization_id TEXT, tenant_id TEXT, entity_id TEXT,
       interaction_type TEXT, title TEXT, body TEXT, body_format TEXT, status TEXT,
-      scheduled_at TEXT, occurred_at TEXT, priority INTEGER, author_user_id TEXT,
+      visibility TEXT, scheduled_at TEXT, occurred_at TEXT, priority INTEGER, author_user_id TEXT,
       owner_user_id TEXT, deal_id TEXT, pinned INTEGER, created_at TEXT, updated_at TEXT, deleted_at TEXT
     );
     CREATE TABLE customer_pipeline_stages (id TEXT PRIMARY KEY, pipeline_id TEXT, tenant_id TEXT, organization_id TEXT, name TEXT, position INTEGER);
@@ -167,6 +167,22 @@ function setupWriteFastPathHarness(options?: { readonly failQueueSend?: boolean 
     )
     .run(dealId, orgId, tenantId, 'Enterprise Rollout', 'open', pipelineId, '2026-12-06T00:00:00.000Z')
 
+  const otherOrgId = '99999999-9999-4999-8999-999999999999'
+  const otherStageId = '88888888-8888-4888-8888-888888888888'
+  const privateEmailId = 'abababab-abab-4aba-8aba-abababababab'
+  const otherUserId = 'cdcdcdcd-cdcd-4cdc-8cdc-cdcdcdcdcdcd'
+  sqlite
+    .prepare('INSERT INTO customer_pipeline_stages VALUES (?, ?, ?, ?, ?, 2)')
+    .run(otherStageId, pipelineId, tenantId, otherOrgId, 'Foreign Org Stage')
+  sqlite
+    .prepare(
+      'INSERT INTO customer_interactions (id, organization_id, tenant_id, entity_id, interaction_type, visibility, author_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run(privateEmailId, orgId, tenantId, entityId, 'email', 'private', otherUserId, '2026-12-06T00:00:00.000Z', '2026-12-06T00:00:00.000Z')
+  sqlite
+    .prepare('INSERT INTO dashboard_layouts VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('dead-layout-1', userId, tenantId, orgId, '[]', '2026-12-05T00:00:00.000Z', '2026-12-05T00:00:00.000Z', '2026-12-05T00:00:00.000Z')
+
   const queued: Array<Record<string, unknown>> = []
   const queue: CloudflareQueue = {
     async send(msg) {
@@ -199,6 +215,8 @@ function setupWriteFastPathHarness(options?: { readonly failQueueSend?: boolean 
     entityId,
     dealId,
     stageId,
+    otherStageId,
+    privateEmailId,
   }
 }
 
@@ -211,8 +229,18 @@ describe('Edge D1 write fast-paths (interactions, deals stage, dashboard layout)
   })
   const base = 'https://crm.pc911itglobal.com'
 
-  it('executes POST/DELETE /api/customers/interactions, PATCH /api/customers/deals, and delegates customFields', async () => {
-    const { env, ctx, queued, authCookie, entityId, dealId, stageId } = setupWriteFastPathHarness()
+  it('executes POST/DELETE /api/customers/interactions, PATCH /api/customers/deals, and delegates customFields & safety boundaries', async () => {
+    const {
+      env,
+      ctx,
+      queued,
+      authCookie,
+      entityId,
+      dealId,
+      stageId,
+      otherStageId,
+      privateEmailId,
+    } = setupWriteFastPathHarness()
     const postRes = await tryServeEdgeWriteFastPath({
       request: new Request(`${base}/api/customers/interactions`, {
         method: 'POST',
@@ -266,6 +294,42 @@ describe('Edge D1 write fast-paths (interactions, deals stage, dashboard layout)
     })
     expect(await tryServeEdgeWriteFastPath({ request: cfReq, env, ctx })).toBeNull()
     expect(cfReq.bodyUsed).toBe(false)
+
+    const richReq = new Request(`${base}/api/customers/interactions`, {
+      method: 'POST',
+      headers: { cookie: authCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ entityId, interactionType: 'meeting', durationMinutes: 30, location: 'Zoom' }),
+    })
+    expect(await tryServeEdgeWriteFastPath({ request: richReq, env, ctx })).toBeNull()
+    expect(richReq.bodyUsed).toBe(false)
+
+    const privDel = await tryServeEdgeWriteFastPath({
+      request: new Request(`${base}/api/customers/interactions?id=${privateEmailId}`, {
+        method: 'DELETE',
+        headers: { cookie: authCookie },
+      }),
+      env,
+      ctx,
+    })
+    expect(privDel).toBeNull()
+
+    const foreignStageRes = await tryServeEdgeWriteFastPath({
+      request: new Request(`${base}/api/customers/deals`, {
+        method: 'PATCH',
+        headers: { cookie: authCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: dealId, pipelineStageId: otherStageId }),
+      }),
+      env,
+      ctx,
+    })
+    expect(foreignStageRes?.response.status).toBe(400)
+
+    const wonReq = new Request(`${base}/api/customers/deals`, {
+      method: 'PATCH',
+      headers: { cookie: authCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: dealId, status: 'won' }),
+    })
+    expect(await tryServeEdgeWriteFastPath({ request: wonReq, env, ctx })).toBeNull()
   })
 
   it('persists side-effect envelope to _om_edge_mutation_outbox when CRM_QUEUE fails (Review Focus #3)', async () => {

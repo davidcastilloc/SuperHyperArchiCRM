@@ -22,12 +22,25 @@ const DEFAULT_MAX_ERROR_RATE_PCT = 0
 const DEFAULT_MAX_P95_MS = 200
 const DEFAULT_MIN_SAMPLES = 5
 const DEFAULT_SETTLE_DELAY_MS = 1_500
+const DEFAULT_HTTP_TIMEOUT_MS = 10_000
 
 const SYNTHETIC_PROBE_PATHS = [
   '/login',
   '/api/docs/openapi',
   '/api/customers/deals?page=1&pageSize=5',
 ] as const
+
+const EMPTY_SUMMARY = (window: string): OpsSummaryPayload => ({
+  window,
+  kpis: {
+    totalRequests: 0,
+    errorCount5xx: 0,
+    errorRatePct: 0,
+    p50Ms: 0,
+    p95Ms: 0,
+    p99Ms: 0,
+  },
+})
 
 export function evaluateOpsSloSummary(
   summary: OpsSummaryPayload,
@@ -72,6 +85,7 @@ async function fetchOpsSummary(
       authorization: `Bearer ${bearerToken}`,
       accept: 'application/json',
     },
+    signal: AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS),
   })
   if (!res.ok) {
     throw new Error(`/api/ops/summary returned HTTP ${res.status}`)
@@ -99,41 +113,67 @@ export async function verifyOpsSloGate(options: {
   const settleDelayMs = options.settleDelayMs ?? DEFAULT_SETTLE_DELAY_MS
 
   const reasons: string[] = []
-  const healthRes = await fetchImpl(`${baseUrl}/health`, { method: 'GET' })
-  if (!healthRes.ok) {
-    reasons.push(`/health returned HTTP ${healthRes.status}`)
-  } else {
-    const healthJson = (await healthRes.json().catch(() => null)) as { status?: string } | null
-    if (healthJson?.status !== 'ok') {
-      reasons.push(`/health status mismatch: ${String(healthJson?.status ?? 'null')}`)
+  try {
+    const healthRes = await fetchImpl(`${baseUrl}/health`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS),
+    })
+    if (!healthRes.ok) {
+      reasons.push(`/health returned HTTP ${healthRes.status}`)
+    } else {
+      const healthJson = (await healthRes.json().catch(() => null)) as { status?: string } | null
+      if (healthJson?.status !== 'ok') {
+        reasons.push(`/health status mismatch: ${String(healthJson?.status ?? 'null')}`)
+      }
     }
+  } catch (err) {
+    reasons.push(`/health request failed: ${err instanceof Error ? err.message : String(err)}`)
   }
 
-  const openApiRes = await fetchImpl(`${baseUrl}/api/docs/openapi`, { method: 'GET' })
-  if (!openApiRes.ok) {
-    reasons.push(`/api/docs/openapi returned HTTP ${openApiRes.status}`)
+  try {
+    const openApiRes = await fetchImpl(`${baseUrl}/api/docs/openapi`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS),
+    })
+    if (!openApiRes.ok) {
+      reasons.push(`/api/docs/openapi returned HTTP ${openApiRes.status}`)
+    }
+  } catch (err) {
+    reasons.push(`/api/docs/openapi request failed: ${err instanceof Error ? err.message : String(err)}`)
   }
 
-  let summary = await fetchOpsSummary(baseUrl, window, options.bearerToken, fetchImpl)
+  let summary: OpsSummaryPayload
   let warmedUp = false
-
-  if (summary.kpis.totalRequests < minSamples) {
-    warmedUp = true
-    const probeCount = Math.max(minSamples, DEFAULT_MIN_SAMPLES)
-    for (let i = 0; i < probeCount; i += 1) {
-      const probePath = SYNTHETIC_PROBE_PATHS[i % SYNTHETIC_PROBE_PATHS.length]
-      await fetchImpl(`${baseUrl}${probePath}`, {
-        method: 'GET',
-        headers: {
-          authorization: `Bearer ${options.bearerToken}`,
-          'x-ops-synthetic-probe': '1',
-        },
-      }).catch(() => null)
-    }
-    if (settleDelayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, settleDelayMs))
-    }
+  try {
     summary = await fetchOpsSummary(baseUrl, window, options.bearerToken, fetchImpl)
+    if (summary.kpis.totalRequests < minSamples) {
+      warmedUp = true
+      const probeCount = Math.max(minSamples, DEFAULT_MIN_SAMPLES)
+      for (let i = 0; i < probeCount; i += 1) {
+        const probePath = SYNTHETIC_PROBE_PATHS[i % SYNTHETIC_PROBE_PATHS.length]
+        await fetchImpl(`${baseUrl}${probePath}`, {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${options.bearerToken}`,
+            'x-ops-synthetic-probe': '1',
+          },
+          signal: AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS),
+        }).catch(() => null)
+      }
+      if (settleDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, settleDelayMs))
+      }
+      summary = await fetchOpsSummary(baseUrl, window, options.bearerToken, fetchImpl)
+    }
+  } catch (err) {
+    summary = EMPTY_SUMMARY(window)
+    reasons.push(err instanceof Error ? err.message : String(err))
+    return {
+      passed: false,
+      warmedUp,
+      summary,
+      reasons,
+    }
   }
 
   const evaluation = evaluateOpsSloSummary(summary, options.thresholds)

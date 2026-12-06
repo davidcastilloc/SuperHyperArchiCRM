@@ -121,8 +121,10 @@ export async function ingestInboundEmailToCrm(
   const tenantSlug = inferTenantSlugFromRecipient(message.to)
   let rawStorageKey: string | null = null
 
-  if (env.CRM_EDGE_DIRECTORY) {
-    const claim = await new EdgeDirectoryRepository(env.CRM_EDGE_DIRECTORY).claimWebhookDelivery({
+  const repo = env.CRM_EDGE_DIRECTORY ? new EdgeDirectoryRepository(env.CRM_EDGE_DIRECTORY) : null
+  let claimedKey: string | null = null
+  if (repo) {
+    const claim = await repo.claimWebhookDelivery({
       provider: 'email',
       deliveryId: messageId,
     })
@@ -137,37 +139,45 @@ export async function ingestInboundEmailToCrm(
         rawStorageKey: null,
       }
     }
+    claimedKey = claim.deliveryKey
   }
 
-  if (env.ATTACHMENTS_BUCKET) {
-    rawStorageKey = `inbound_emails/org_shared/tenant_${tenantSlug}/${Date.now()}_${randomUUID().slice(0, 8)}.eml`
-    await env.ATTACHMENTS_BUCKET.put(rawStorageKey, rawBytes, {
-      httpMetadata: { contentType: 'message/rfc822' },
-    })
-  }
-
-  const summary: ParsedInboundEmailSummary = {
-    messageId,
-    subject,
-    from: message.from,
-    to: message.to,
-    tenantSlug,
-    bodyPreview: bodyText.slice(0, 500),
-    rawStorageKey,
-  }
-
-  if (env.CRM_QUEUE) {
-    const wireEnvelope: CloudflareQueueWireMessage = {
-      version: QUEUE_DRIVER_CONTRACT_VERSION,
-      queueName: 'inbox_ops:inbound_email',
-      encoded: JSON.stringify({
-        id: randomUUID(),
-        createdAt: new Date().toISOString(),
-        payload: summary,
-      }),
+  try {
+    if (env.ATTACHMENTS_BUCKET) {
+      rawStorageKey = `inbound_emails/org_shared/tenant_${tenantSlug}/${Date.now()}_${randomUUID().slice(0, 8)}.eml`
+      await env.ATTACHMENTS_BUCKET.put(rawStorageKey, rawBytes, {
+        httpMetadata: { contentType: 'message/rfc822' },
+      })
     }
-    await env.CRM_QUEUE.send(wireEnvelope, { contentType: 'json' })
-  }
 
-  return summary
+    const summary: ParsedInboundEmailSummary = {
+      messageId,
+      subject,
+      from: message.from,
+      to: message.to,
+      tenantSlug,
+      bodyPreview: bodyText.slice(0, 500),
+      rawStorageKey,
+    }
+
+    if (env.CRM_QUEUE) {
+      const wireEnvelope: CloudflareQueueWireMessage = {
+        version: QUEUE_DRIVER_CONTRACT_VERSION,
+        queueName: 'inbox_ops:inbound_email',
+        encoded: JSON.stringify({
+          id: randomUUID(),
+          createdAt: new Date().toISOString(),
+          payload: summary,
+        }),
+      }
+      await env.CRM_QUEUE.send(wireEnvelope, { contentType: 'json' })
+    }
+
+    return summary
+  } catch (err) {
+    if (repo && claimedKey) {
+      await repo.releaseWebhookDelivery(claimedKey).catch(() => undefined)
+    }
+    throw err
+  }
 }

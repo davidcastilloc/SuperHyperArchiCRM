@@ -11,6 +11,7 @@ import {
   CloudflareRuntimeError,
   clearTenantD1RouterCacheForTests,
   getCloudflareContextOrThrow,
+  invalidateTenantD1RouterCache,
   resolveTenantD1Database,
   runWithCloudflareContext,
 } from '../index'
@@ -113,7 +114,7 @@ function createTenantRouterFixture() {
     CRM_EDGE_DIRECTORY: edgeDir,
     CLOUDFLARE_D1_API_TOKEN: 'stub-d1-api-token',
   }
-  return { env, sharedDb, alphaDb, httpUrls, noopCtx }
+  return { env, sharedDb, alphaDb, httpUrls, noopCtx, edgeSqlite }
 }
 
 describe('TenantD1Router database-per-tenant horizontal scaling', () => {
@@ -179,5 +180,27 @@ describe('TenantD1Router database-per-tenant horizontal scaling', () => {
     ).rejects.toMatchObject({
       code: 'tenant_db_unavailable',
     } satisfies Partial<CloudflareRuntimeError>)
+  })
+
+  it('supports cacheTtlMs: 0 bypass, invalidateTenantD1RouterCache, and scrubs apiToken on HTTP errors', async () => {
+    const { env, edgeSqlite } = createTenantRouterFixture()
+    await resolveTenantD1Database('tenant-bound', env)
+    edgeSqlite
+      .prepare("UPDATE edge_tenant_databases SET status = 'suspended' WHERE tenant_id = ?")
+      .run('tenant-bound')
+    await expect(resolveTenantD1Database('tenant-bound', env, { cacheTtlMs: 0 })).rejects.toMatchObject({
+      code: 'tenant_db_unavailable',
+    })
+    await invalidateTenantD1RouterCache('tenant-bound', env)
+    await expect(resolveTenantD1Database('tenant-bound', env)).rejects.toMatchObject({
+      code: 'tenant_db_unavailable',
+    })
+
+    const httpRoute = await resolveTenantD1Database('tenant-http', env, {
+      fetchImpl: async () => {
+        throw new Error(`network fail with ${env.CLOUDFLARE_D1_API_TOKEN}`)
+      },
+    })
+    await expect(httpRoute.db.prepare('SELECT 1').first()).rejects.toThrow(/\[REDACTED\]/)
   })
 })

@@ -321,6 +321,7 @@ export interface OpenMercatoCloudflareEnv {
   readonly STRIPE_WEBHOOK_SECRET?: CloudflareSecretInput
   readonly SHOPIFY_WEBHOOK_SECRET?: CloudflareSecretInput
   readonly MS365_WEBHOOK_CLIENT_SECRET?: CloudflareSecretInput
+  readonly EMAIL_WEBHOOK_SECRET?: CloudflareSecretInput
   readonly EMAIL_FROM?: string
   readonly NOTIFICATIONS_EMAIL_FROM?: string
   readonly [bindingKey: string]: unknown
