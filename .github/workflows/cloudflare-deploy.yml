@@ -44,6 +44,7 @@ jobs:
           yarn --cwd apps/jobs-worker build
           yarn --cwd apps/agents-worker build
           yarn --cwd apps/mercato build:cloudflare
+          node apps/mercato/cloudflare/bundle-slices.mjs
 
       - name: Run repository hygiene & coupling guards
         run: |
@@ -114,6 +115,7 @@ jobs:
           yarn --cwd apps/jobs-worker build
           yarn --cwd apps/agents-worker build
           yarn --cwd apps/mercato build:cloudflare
+          node apps/mercato/cloudflare/bundle-slices.mjs
 
       - name: Apply remote D1 migrations
         run: |

@@ -61,6 +61,8 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     expect(rawYaml).toContain("node-version: '24'")
     expect(rawYaml).toContain('d1TenantIsolation.test.ts')
     expect(rawYaml).toContain('build:cloudflare')
+    expect(rawYaml).toContain('node apps/mercato/cloudflare/bundle-slices.mjs')
+    expect((rawYaml.match(/node apps\/mercato\/cloudflare\/bundle-slices\.mjs/g) ?? []).length).toBeGreaterThanOrEqual(2)
     expect(rawYaml).toContain('checkedFiles === 0')
   })
 })
