@@ -81,6 +81,9 @@
     "CACHE_STRATEGY": "memory",
     "QUEUE_STRATEGY": "async",
     "TENANT_DATA_ENCRYPTION": "false",
-    "AI_GATEWAY_ID": "open-mercato-crm"
+    "AI_GATEWAY_ID": "open-mercato-crm",
+    "OM_AI_PROVIDER": "cloudflare-workers-ai",
+    "OM_AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "OM_AI_AVAILABLE_PROVIDERS": "cloudflare-workers-ai"
   }
 }

@@ -306,6 +306,8 @@ export interface OpenMercatoCloudflareEnv {
   readonly TENANT_MASTER_KEK?: CloudflareSecretsStoreSecret | string
   readonly AI_GATEWAY_ID?: string
   readonly CLOUDFLARE_ACCOUNT_ID?: string
+  readonly GITHUB_ISSUES_TOKEN?: string
+  readonly GITHUB_ISSUES_REPO?: string
   readonly OPEN_MERCATO_RUNTIME?: 'cloudflare' | 'node'
   readonly [bindingKey: string]: unknown
 }

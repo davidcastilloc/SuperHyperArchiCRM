@@ -27,6 +27,8 @@ module.exports = {
     '^@open-mercato/events/(.*)$': '<rootDir>/../../packages/events/src/$1',
     '^@open-mercato/cli/(.*)$': '<rootDir>/../../packages/cli/src/$1',
     '^@open-mercato/content/(.*)$': '<rootDir>/../../packages/content/src/$1',
+    '^@open-mercato/cloudflare-runtime$': '<rootDir>/../../packages/cloudflare-runtime/src/index.ts',
+    '^@open-mercato/cloudflare-runtime/(.*)$': '<rootDir>/../../packages/cloudflare-runtime/src/$1',
   },
   transform: {
     '^.+\\.(t|j)sx?$': [

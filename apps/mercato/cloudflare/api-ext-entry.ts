@@ -34,7 +34,18 @@ async function ensureInitialized() {
   initialized = true
 }
 
-function hydrateProcessEnv(env: OpenMercatoCloudflareEnv & { APP_URL?: string; DEMO_MODE?: string }, origin: string): void {
+function hydrateProcessEnv(
+  env: OpenMercatoCloudflareEnv & {
+    APP_URL?: string
+    DEMO_MODE?: string
+    OM_AI_PROVIDER?: string
+    OM_AI_MODEL?: string
+    OM_AI_AVAILABLE_PROVIDERS?: string
+    OPENAI_API_KEY?: string
+    OPENAI_BASE_URL?: string
+  },
+  origin: string,
+): void {
   const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
   if (!procEnv) return
   procEnv.OPEN_MERCATO_RUNTIME ??= 'cloudflare'
@@ -48,6 +59,27 @@ function hydrateProcessEnv(env: OpenMercatoCloudflareEnv & { APP_URL?: string; D
   procEnv.SELF_SERVICE_ONBOARDING_ENABLED ??= 'false'
   procEnv.CACHE_STRATEGY ??= 'memory'
   procEnv.QUEUE_STRATEGY ??= 'async'
+  procEnv.OM_AI_PROVIDER =
+    typeof env.OM_AI_PROVIDER === 'string' && env.OM_AI_PROVIDER.length > 0
+      ? env.OM_AI_PROVIDER
+      : 'cloudflare-workers-ai'
+  procEnv.OM_AI_MODEL =
+    typeof env.OM_AI_MODEL === 'string' && env.OM_AI_MODEL.length > 0
+      ? env.OM_AI_MODEL
+      : '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+  procEnv.OM_AI_AVAILABLE_PROVIDERS =
+    typeof env.OM_AI_AVAILABLE_PROVIDERS === 'string' && env.OM_AI_AVAILABLE_PROVIDERS.length > 0
+      ? env.OM_AI_AVAILABLE_PROVIDERS
+      : 'cloudflare-workers-ai'
+  procEnv.OPENAI_API_KEY =
+    typeof env.OPENAI_API_KEY === 'string' && env.OPENAI_API_KEY !== 'lm-studio'
+      ? env.OPENAI_API_KEY
+      : ''
+  if (typeof env.OPENAI_BASE_URL === 'string' && env.OPENAI_BASE_URL.trim().length > 0) {
+    procEnv.OPENAI_BASE_URL = env.OPENAI_BASE_URL.trim()
+  } else {
+    delete procEnv.OPENAI_BASE_URL
+  }
 }
 
 export default {

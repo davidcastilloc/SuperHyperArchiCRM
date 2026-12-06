@@ -19,6 +19,14 @@ const { normalizeRuntimeSqlForD1, inlineExcessD1Parameters, hydrateD1ReaderRows 
 const { generateMarkdownFromOpenApi } = await import(
   pathToFileURL(path.join(repoRoot, 'packages/shared/dist/lib/openapi/index.js')).href
 )
+const { createWorkersAiBindingFetch } = await import(
+  pathToFileURL(
+    path.join(
+      repoRoot,
+      'packages/ai-assistant/dist/modules/ai_assistant/lib/llm-adapters/cloudflare-ai-gateway.js',
+    ),
+  ).href
+)
 const { compileConfig, getNormalizedOptions } = await import(
   pathToFileURL(
     path.join(
@@ -177,6 +185,68 @@ function preserveAwilixDiMetadata(keepChunkSet) {
       /if \(isReaderSql\(sql\)\)\s*\{\s*const (res\d*) = await stmt\.all\(\);\s*return \{\s*rows: \1\.results \?\? \[\]\s*\};\s*\}/g,
       'if (isReaderSql(sql)) { const $1 = await stmt.all(); return { rows: hydrateD1ReaderRows(rawSql, $1.results ?? []) }; }',
     )
+    patched = patched.replace(
+      /function createCloudflareWorkersAiAdapter\(\)\s*\{[\s\S]*?\r?\n\}\s*\/\/# sourceMappingURL=cloudflare-ai-gateway\.js\.map/,
+      () =>
+        [
+          'const WORKERS_AI_BINDING_API_KEY = "workers-ai-binding";',
+        'const WORKERS_AI_INTERNAL_BASE_URL = "https://workers-ai.internal/v1";',
+        createWorkersAiBindingFetch.toString(),
+        'function createCloudflareWorkersAiAdapter() {',
+        '  function getNativeAiBinding() {',
+        '    const ai = (0,_open_mercato_cloudflare_runtime__WEBPACK_IMPORTED_MODULE_1__.To)()?.env?.AI;',
+        '    return ai && typeof ai.run === "function" ? ai : null;',
+        '  }',
+        '  function resolveApiKey(env) {',
+        '    const explicitToken = readFirstNonEmpty(env ?? process.env, WORKERS_AI_ENV_KEYS);',
+        '    if (explicitToken !== null) return explicitToken;',
+        '    return getNativeAiBinding() !== null ? WORKERS_AI_BINDING_API_KEY : null;',
+        '  }',
+        '  return {',
+        '    id: "cloudflare-workers-ai",',
+        '    name: "Cloudflare Workers AI",',
+        '    envKeys: WORKERS_AI_ENV_KEYS,',
+        '    defaultModel: CLOUDFLARE_WORKERS_AI_MODELS[0].id,',
+        '    defaultModels: CLOUDFLARE_WORKERS_AI_MODELS,',
+        '    supportsInputModeration: false,',
+        '    usesVendorPrefixedModelIds: false,',
+        '    isConfigured(env) {',
+        '      if (getNativeAiBinding() !== null) return true;',
+        '      return readFirstNonEmpty(env ?? process.env, WORKERS_AI_ENV_KEYS) !== null && buildCloudflareWorkersAiBaseUrl(env) !== void 0;',
+        '    },',
+        '    resolveApiKey,',
+        '    getConfiguredEnvKey(env) {',
+        '      const lookup = env ?? process.env;',
+        '      for (const key of WORKERS_AI_ENV_KEYS) {',
+        '        const value = lookup[key];',
+        '        if (typeof value === "string" && value.trim().length > 0) return key;',
+        '      }',
+        '      return WORKERS_AI_ENV_KEYS[0];',
+        '    },',
+        '    createModel(options) {',
+        '      const useNativeBinding = options.apiKey === WORKERS_AI_BINDING_API_KEY || (!options.apiKey && getNativeAiBinding() !== null);',
+        '      if (useNativeBinding) {',
+        '        const client = (0,_ai_sdk_openai__WEBPACK_IMPORTED_MODULE_0__.createOpenAI)({',
+        '          apiKey: WORKERS_AI_BINDING_API_KEY,',
+        '          baseURL: options.baseURL ?? WORKERS_AI_INTERNAL_BASE_URL,',
+        '          fetch: createWorkersAiBindingFetch(getNativeAiBinding, options.modelId),',
+        '        });',
+        '        return client.chat(options.modelId);',
+        '      }',
+        '      const baseURL = options.baseURL ?? buildCloudflareWorkersAiBaseUrl();',
+        '      const headers = buildCloudflareAiGatewayHeaders({ endUserIdentifier: options.endUserIdentifier });',
+        '      const client = (0,_ai_sdk_openai__WEBPACK_IMPORTED_MODULE_0__.createOpenAI)({',
+        '        apiKey: options.apiKey,',
+        '        ...(baseURL ? { baseURL } : {}),',
+        '        ...(Object.keys(headers).length > 0 ? { headers } : {}),',
+        '      });',
+        '      return client.chat(options.modelId);',
+        '    },',
+        '  };',
+        '}',
+        '//# sourceMappingURL=cloudflare-ai-gateway.js.map',
+      ].join('\n'),
+    )
     if (patched !== src) fs.writeFileSync(f, patched, 'utf8')
   }
 }
@@ -230,11 +300,16 @@ const catchAllRel = 'app/api/[...slug]/route.js'
 const origCatchAllCode = fs.readFileSync(path.join(fnServerDir, catchAllRel), 'utf8')
 const coreCatchAllCode = filterApiCatchAllShards(
   origCatchAllCode,
-  (k) => k < 'bu' && k !== 'attachments' && k !== 'audit_logs',
+  (k) => k < 'bu' && k !== 'ai_assistant' && k !== 'attachments' && k !== 'audit_logs',
 )
 const opsCatchAllCode = filterApiCatchAllShards(
   origCatchAllCode,
-  (k) => k === 'attachments' || k === 'audit_logs' || (k >= 'bu' && k < 'p'),
+  (k) =>
+    k === 'ai_assistant' ||
+    k === 'attachments' ||
+    k === 'audit_logs' ||
+    k === 'search' ||
+    (k >= 'bu' && k < 'p'),
 )
 const extCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k >= 'p')
 
