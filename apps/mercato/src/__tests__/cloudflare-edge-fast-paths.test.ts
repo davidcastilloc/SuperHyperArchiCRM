@@ -868,7 +868,7 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
       { headers: { cookie: `auth_token=${token}` } },
     )
     const dealsListReq = new Request(
-      'https://crm.pc911itglobal.com/api/customers/deals?page=1&pageSize=20',
+      'https://crm.pc911itglobal.com/api/customers/deals?page=1&pageSize=20&search=edge',
       { headers: { cookie: `auth_token=${token}` } },
     )
     await maybePopulateEdgeCachesAfterUpstream({
@@ -1194,5 +1194,250 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
       ctx,
     })
     expect(filteredRes).toBeNull()
+  })
+
+  it('serves standard GET /api/customers/deals and GET /api/customers/companies directly from Edge D1 and delegates complex queries', async () => {
+    const { db: baseDb, ids } = createMockCrmD1()
+    const pipelineId = 'b1000000-0000-4000-8000-000000000001'
+    const stageNegotiation = 'b2000000-0000-4000-8000-000000000003'
+    const dealId = '908397a3-af2f-426f-8acd-552f4a965f55'
+    const companyId = 'e0777b7d-4289-49e1-9a7d-534fb1943319'
+
+    const dbWithList: CloudflareD1Database = {
+      ...baseDb,
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql)
+        const q = sql.replace(/\s+/g, ' ').trim()
+        const isDealsOrCompaniesMock =
+          q.includes('FROM custom_field_values') ||
+          q.includes('FROM customer_deals') ||
+          q.includes('FROM customer_settings') ||
+          q.includes('FROM customer_deal_people') ||
+          q.includes('FROM customer_deal_companies') ||
+          q.includes('FROM customer_interactions') ||
+          q.includes('FROM customer_deal_stage_transitions') ||
+          q.includes('FROM customer_entities ce')
+        if (!isDealsOrCompaniesMock) return stmt
+
+        return {
+          ...stmt,
+          bind(...binds: unknown[]) {
+            const boundStmt = stmt.bind(...binds)
+            return {
+              ...boundStmt,
+              async all<TRow = Record<string, unknown>>() {
+                if (q.includes('FROM custom_field_values') || q.includes('FROM customer_settings')) {
+                  return {
+                    results: [{ cnt: 0 }] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                if (q.includes('COUNT(*) AS cnt FROM customer_deals')) {
+                  return {
+                    results: [{ cnt: 1 }] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                if (q.includes('FROM customer_deals')) {
+                  return {
+                    results: [
+                      {
+                        id: dealId,
+                        title: 'Licencia Anual AI CRM Edge (300 seats)',
+                        description: 'Enterprise AI CRM',
+                        status: 'open',
+                        pipeline_stage: 'Negotiation',
+                        pipeline_id: pipelineId,
+                        pipeline_stage_id: stageNegotiation,
+                        value_amount: 96000,
+                        value_currency: 'USD',
+                        probability: 87,
+                        expected_close_at: null,
+                        owner_user_id: null,
+                        created_by_user_id: null,
+                        source: 'Direct Enterprise',
+                        closure_outcome: null,
+                        loss_reason_id: null,
+                        loss_notes: null,
+                        organization_id: ids.ORG_A1,
+                        tenant_id: ids.TENANT_A,
+                        created_at: new Date().toISOString(),
+                        updated_at: '2026-12-06T05:57:56.240Z',
+                      },
+                    ] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                if (q.includes('FROM customer_deal_companies')) {
+                  return {
+                    results: [
+                      {
+                        deal_id: dealId,
+                        entity_id: companyId,
+                        display_name: 'Grupo Financiero Andino',
+                      },
+                    ] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                if (q.includes('FROM customer_interactions')) {
+                  return {
+                    results: [{ deal_id: dealId, cnt: 2 }] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                if (q.includes('COUNT(*) AS cnt FROM customer_entities ce')) {
+                  return {
+                    results: [{ cnt: 1 }] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                if (q.includes('FROM customer_entities ce')) {
+                  return {
+                    results: [
+                      {
+                        id: companyId,
+                        display_name: 'Grupo Financiero Andino',
+                        description: null,
+                        owner_user_id: null,
+                        created_by_user_id: null,
+                        primary_email: null,
+                        primary_phone: null,
+                        status: 'active',
+                        is_active: 1,
+                        lifecycle_stage: null,
+                        source: null,
+                        next_interaction_at: null,
+                        next_interaction_name: null,
+                        next_interaction_ref_id: null,
+                        next_interaction_icon: null,
+                        next_interaction_color: null,
+                        organization_id: ids.ORG_A1,
+                        tenant_id: ids.TENANT_A,
+                        created_at: '2026-12-06T01:35:21.155Z',
+                        updated_at: '2026-12-06 13:07:50',
+                        legal_name: 'Grupo Financiero Andino S.A.',
+                        brand_name: 'Grupo Financiero Andino',
+                        domain: 'grupofinancieroandino.com',
+                        website_url: 'https://grupofinancieroandino.com',
+                        industry: 'Financial Services',
+                        size_bucket: '250-1000',
+                        annual_revenue: '48000000',
+                        tax_id: null,
+                        parent_company_id: null,
+                      },
+                    ] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                return {
+                  results: [] as TRow[],
+                  success: true,
+                  meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 0, rows_written: 0 },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+
+    const env: EdgeFastPathEnv = { CRM_DB: dbWithList, JWT_SECRET: jwtSecret }
+    const ctx: CloudflareExecutionContext = { waitUntil() {}, passThroughOnException() {} }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const dealsRes = await tryServeEdgeFastPath({
+      request: new Request(
+        `https://crm.pc911itglobal.com/api/customers/deals?page=1&pageSize=25&pipelineId=${pipelineId}&pipelineStageId=${stageNegotiation}&sortField=updatedAt&sortDir=desc`,
+        { headers: { cookie: `auth_token=${token}` } },
+      ),
+      env,
+      ctx,
+    })
+    expect(dealsRes?.slice).toBe('mercato-edge')
+    expect(dealsRes?.response.status).toBe(200)
+    await expect(dealsRes?.response.json()).resolves.toMatchObject({
+      total: 1,
+      page: 1,
+      pageSize: 25,
+      totalPages: 1,
+      _meta: { enrichedBy: ['customers.deal-pipeline-state', 'integrations.external-id-mapping'] },
+      items: [
+        expect.objectContaining({
+          id: dealId,
+          value_amount: 96000,
+          probability: 87,
+          companyIds: [companyId],
+          companies: [{ id: companyId, label: 'Grupo Financiero Andino' }],
+          _pipeline: expect.objectContaining({
+            openActivitiesCount: 2,
+            isStuck: false,
+            isOverdue: false,
+          }),
+          _integrations: {},
+        }),
+      ],
+    })
+
+    const companiesRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/customers/companies?page=1&pageSize=20', {
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+    })
+    expect(companiesRes?.slice).toBe('mercato-edge')
+    expect(companiesRes?.response.status).toBe(200)
+    await expect(companiesRes?.response.json()).resolves.toMatchObject({
+      total: 1,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+      _meta: { enrichedBy: ['integrations.external-id-mapping'] },
+      items: [
+        expect.objectContaining({
+          id: companyId,
+          display_name: 'Grupo Financiero Andino',
+          legal_name: 'Grupo Financiero Andino S.A.',
+          annual_revenue: '48000000',
+          _integrations: {},
+        }),
+      ],
+    })
+
+    expect(
+      await tryServeEdgeFastPath({
+        request: new Request('https://crm.pc911itglobal.com/api/customers/deals?isStuck=true', {
+          headers: { cookie: `auth_token=${token}` },
+        }),
+        env,
+        ctx,
+      }),
+    ).toBeNull()
+    expect(
+      await tryServeEdgeFastPath({
+        request: new Request('https://crm.pc911itglobal.com/api/customers/companies?search=Andino', {
+          headers: { cookie: `auth_token=${token}` },
+        }),
+        env,
+        ctx,
+      }),
+    ).toBeNull()
   })
 })

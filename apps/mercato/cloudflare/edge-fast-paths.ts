@@ -3166,6 +3166,501 @@ async function handleDealsAggregateFastPath(
   return fastJsonResponse({ baseCurrencyCode, perStage })
 }
 
+function parsePositiveIntQueryParam(raw: string | null, fallback: number, min: number, max: number): number | null {
+  if (raw === null) return fallback
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const num = Number(trimmed)
+  if (!Number.isSafeInteger(num) || num < 1) return null
+  return Math.min(max, Math.max(min, num))
+}
+
+function toTimestampMs(value: unknown): number | null {
+  if (!value) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.getTime()
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    const parsed = Date.parse(trimmed)
+    return Number.isNaN(parsed) ? null : parsed
+  }
+  return null
+}
+
+async function handleDealsListFastPath(
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  if (!hasAllFeatures(principal.features, ['customers.deals.view'], principal.isSuperAdmin)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (!principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Organization and tenant context required' }, 400)
+  }
+
+  const allowedKeys = new Set([
+    'page',
+    'pageSize',
+    'id',
+    'pipelineId',
+    'pipelineStageId',
+    'status',
+    'ownerUserId',
+    'sortField',
+    'sortDir',
+  ])
+  for (const key of url.searchParams.keys()) {
+    if (!allowedKeys.has(key)) return null
+    const vals = url.searchParams.getAll(key)
+    if (vals.length > 1 || (vals[0] ?? '').includes(',')) return null
+  }
+
+  const page = parsePositiveIntQueryParam(url.searchParams.get('page'), 1, 1, 10_000)
+  const pageSize = parsePositiveIntQueryParam(url.searchParams.get('pageSize'), 50, 1, 100)
+  if (page === null || pageSize === null) return null
+
+  const sortFieldMap: Record<string, string> = {
+    createdAt: 'created_at',
+    updatedAt: 'updated_at',
+    title: 'title',
+    value: 'value_amount',
+    valueAmount: 'value_amount',
+    probability: 'probability',
+    expectedCloseAt: 'expected_close_at',
+    status: 'status',
+    pipelineStage: 'pipeline_stage',
+    pipelineId: 'pipeline_id',
+  }
+  const rawSortField = url.searchParams.get('sortField')
+  const sortCol = rawSortField ? sortFieldMap[rawSortField] ?? null : 'updated_at'
+  if (!sortCol) return null
+
+  const rawSortDir = url.searchParams.get('sortDir')
+  const sortDirSql = rawSortDir === null ? 'DESC' : rawSortDir === 'asc' ? 'ASC' : rawSortDir === 'desc' ? 'DESC' : null
+  if (!sortDirSql) return null
+
+  const extraClauses: string[] = []
+  const extraBinds: unknown[] = []
+
+  const idParam = url.searchParams.get('id')
+  if (idParam !== null) {
+    if (!isValidUuid(idParam)) return null
+    extraClauses.push('id = ?')
+    extraBinds.push(idParam.trim())
+  }
+  const pipelineIdParam = url.searchParams.get('pipelineId')
+  if (pipelineIdParam !== null) {
+    if (!isValidUuid(pipelineIdParam)) return null
+    extraClauses.push('pipeline_id = ?')
+    extraBinds.push(pipelineIdParam.trim())
+  }
+  const stageIdParam = url.searchParams.get('pipelineStageId')
+  if (stageIdParam !== null) {
+    if (stageIdParam === '__unassigned') {
+      extraClauses.push('pipeline_stage_id IS NULL')
+    } else if (isValidUuid(stageIdParam)) {
+      extraClauses.push('pipeline_stage_id = ?')
+      extraBinds.push(stageIdParam.trim())
+    } else {
+      return null
+    }
+  }
+  const ownerParam = url.searchParams.get('ownerUserId')
+  if (ownerParam !== null) {
+    if (!isValidUuid(ownerParam)) return null
+    extraClauses.push('owner_user_id = ?')
+    extraBinds.push(ownerParam.trim())
+  }
+  const statusParam = url.searchParams.get('status')
+  if (statusParam !== null) {
+    const trimmed = statusParam.trim()
+    if (!trimmed) return null
+    if (trimmed === 'open') {
+      extraClauses.push("status IN ('open', 'in_progress')")
+    } else if (trimmed === 'won' || trimmed === 'win') {
+      extraClauses.push("status IN ('won', 'win')")
+    } else {
+      extraClauses.push('status = ?')
+      extraBinds.push(trimmed)
+    }
+  }
+
+  const extraWhereSql = extraClauses.length > 0 ? ` AND ${extraClauses.join(' AND ')}` : ''
+  const orgIds = resolveScopeFilterOrgIds(principal)
+  const orgClause = buildOrgWhereClause('organization_id', orgIds)
+  const primaryOrgId = principal.selectedOrgId ?? principal.effectiveOrgId ?? ''
+  const offset = (page - 1) * pageSize
+
+  const [cfRes, countRes, listRes, settingsRes] = await d1.batch<Record<string, unknown>>([
+    d1
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM custom_field_values
+         WHERE entity_id = 'customers:customer_deal' AND tenant_id = ? AND deleted_at IS NULL`,
+      )
+      .bind(principal.effectiveTenantId),
+    d1
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM customer_deals
+         WHERE tenant_id = ?${orgClause.sql} AND deleted_at IS NULL${extraWhereSql}`,
+      )
+      .bind(principal.effectiveTenantId, ...orgClause.params, ...extraBinds),
+    d1
+      .prepare(
+        `SELECT id, title, description, status, pipeline_stage, pipeline_id, pipeline_stage_id,
+                value_amount, value_currency, probability, expected_close_at, owner_user_id,
+                created_by_user_id, source, closure_outcome, loss_reason_id, loss_notes,
+                organization_id, tenant_id, created_at, updated_at
+         FROM customer_deals
+         WHERE tenant_id = ?${orgClause.sql} AND deleted_at IS NULL${extraWhereSql}
+         ORDER BY ${sortCol} ${sortDirSql}, id ASC
+         LIMIT ? OFFSET ?`,
+      )
+      .bind(principal.effectiveTenantId, ...orgClause.params, ...extraBinds, pageSize, offset),
+    d1
+      .prepare(
+        `SELECT stuck_threshold_days FROM customer_settings
+         WHERE tenant_id = ? AND organization_id = ? LIMIT 1`,
+      )
+      .bind(principal.effectiveTenantId, primaryOrgId),
+  ])
+
+  const cfCount = Number(cfRes?.results?.[0]?.cnt ?? 0)
+  if (cfCount > 0) return null
+
+  const rows = listRes?.results ?? []
+  for (const r of rows) {
+    if (looksEncrypted(r.title) || looksEncrypted(r.description)) return null
+  }
+
+  const total = Number(countRes?.results?.[0]?.cnt ?? rows.length)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const rawThreshold = Number(settingsRes?.results?.[0]?.stuck_threshold_days ?? 14)
+  const threshold = Number.isFinite(rawThreshold) && rawThreshold > 0 ? rawThreshold : 14
+
+  const peopleByDeal = new Map<string, Array<{ id: string; label: string }>>()
+  const companiesByDeal = new Map<string, Array<{ id: string; label: string }>>()
+  const openActivitiesByDeal = new Map<string, number>()
+  const lastTransitionByDeal = new Map<string, number>()
+
+  const dealIds = rows.map((r) => String(r.id)).filter(Boolean)
+  if (dealIds.length > 0) {
+    const ph = dealIds.map(() => '?').join(', ')
+    const [dpRes, dcRes, intRes, trRes] = await d1.batch<Record<string, unknown>>([
+      d1
+        .prepare(
+          `SELECT dp.deal_id, dp.person_entity_id AS entity_id, ce.display_name
+           FROM customer_deal_people dp
+           INNER JOIN customer_entities ce ON ce.id = dp.person_entity_id AND ce.deleted_at IS NULL
+           WHERE dp.deal_id IN (${ph})`,
+        )
+        .bind(...dealIds),
+      d1
+        .prepare(
+          `SELECT dc.deal_id, dc.company_entity_id AS entity_id, ce.display_name
+           FROM customer_deal_companies dc
+           INNER JOIN customer_entities ce ON ce.id = dc.company_entity_id AND ce.deleted_at IS NULL
+           WHERE dc.deal_id IN (${ph})`,
+        )
+        .bind(...dealIds),
+      d1
+        .prepare(
+          `SELECT deal_id, COUNT(*) AS cnt
+           FROM customer_interactions
+           WHERE deal_id IN (${ph}) AND tenant_id = ? AND deleted_at IS NULL
+             AND status NOT IN ('done', 'canceled', 'completed')
+           GROUP BY deal_id`,
+        )
+        .bind(...dealIds, principal.effectiveTenantId),
+      d1
+        .prepare(
+          `SELECT deal_id, MAX(transitioned_at) AS last_transitioned_at
+           FROM customer_deal_stage_transitions
+           WHERE deal_id IN (${ph}) AND tenant_id = ? AND deleted_at IS NULL
+           GROUP BY deal_id`,
+        )
+        .bind(...dealIds, principal.effectiveTenantId),
+    ])
+
+    for (const row of dpRes?.results ?? []) {
+      const did = String(row.deal_id ?? '')
+      const eid = String(row.entity_id ?? '')
+      if (!did || !eid) continue
+      const bucket = peopleByDeal.get(did) ?? []
+      if (!bucket.some((e) => e.id === eid)) {
+        bucket.push({ id: eid, label: String(row.display_name ?? '') })
+        peopleByDeal.set(did, bucket)
+      }
+    }
+    for (const row of dcRes?.results ?? []) {
+      const did = String(row.deal_id ?? '')
+      const eid = String(row.entity_id ?? '')
+      if (!did || !eid) continue
+      const bucket = companiesByDeal.get(did) ?? []
+      if (!bucket.some((e) => e.id === eid)) {
+        bucket.push({ id: eid, label: String(row.display_name ?? '') })
+        companiesByDeal.set(did, bucket)
+      }
+    }
+    for (const row of intRes?.results ?? []) {
+      const did = String(row.deal_id ?? '')
+      if (!did) continue
+      const cnt = Number(row.cnt ?? 0)
+      if (Number.isFinite(cnt)) openActivitiesByDeal.set(did, cnt)
+    }
+    for (const row of trRes?.results ?? []) {
+      const did = String(row.deal_id ?? '')
+      const ms = toTimestampMs(row.last_transitioned_at)
+      if (did && ms !== null) lastTransitionByDeal.set(did, ms)
+    }
+  }
+
+  const now = new Date()
+  const nowMs = now.getTime()
+  const startOfUtcTodayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+
+  const items = rows.map((r) => {
+    const id = String(r.id)
+    const people = peopleByDeal.get(id) ?? []
+    const companies = companiesByDeal.get(id) ?? []
+    const status = r.status != null ? String(r.status) : null
+    const expectedCloseMs = toTimestampMs(r.expected_close_at)
+    const transitionMs = lastTransitionByDeal.get(id) ?? toTimestampMs(r.created_at) ?? nowMs
+    const daysInCurrentStage = Math.max(0, Math.floor((nowMs - transitionMs) / 86_400_000))
+    const tenantId = r.tenant_id ? String(r.tenant_id) : null
+    const organizationId = r.organization_id ? String(r.organization_id) : null
+    return {
+      id,
+      title: String(r.title ?? ''),
+      description: r.description != null ? String(r.description) : null,
+      status,
+      pipeline_stage: r.pipeline_stage != null ? String(r.pipeline_stage) : null,
+      pipeline_id: r.pipeline_id != null ? String(r.pipeline_id) : null,
+      pipeline_stage_id: r.pipeline_stage_id != null ? String(r.pipeline_stage_id) : null,
+      value_amount: r.value_amount != null ? Number(r.value_amount) : null,
+      value_currency: r.value_currency != null ? String(r.value_currency) : null,
+      probability: r.probability != null ? Number(r.probability) : null,
+      expected_close_at: r.expected_close_at ? toIsoTimestamp(r.expected_close_at) : null,
+      owner_user_id: r.owner_user_id != null ? String(r.owner_user_id) : null,
+      created_by_user_id: r.created_by_user_id != null ? String(r.created_by_user_id) : null,
+      source: r.source != null ? String(r.source) : null,
+      closure_outcome: r.closure_outcome != null ? String(r.closure_outcome) : null,
+      loss_reason_id: r.loss_reason_id != null ? String(r.loss_reason_id) : null,
+      loss_notes: r.loss_notes != null ? String(r.loss_notes) : null,
+      organization_id: organizationId,
+      tenant_id: tenantId,
+      created_at: toIsoTimestamp(r.created_at),
+      updated_at: toIsoTimestamp(r.updated_at),
+      personIds: people.map((entry) => entry.id),
+      people,
+      companyIds: companies.map((entry) => entry.id),
+      companies,
+      tenantId,
+      organizationId,
+      _pipeline: {
+        openActivitiesCount: openActivitiesByDeal.get(id) ?? 0,
+        daysInCurrentStage,
+        isStuck: daysInCurrentStage > threshold,
+        isOverdue: status === 'open' && expectedCloseMs !== null && expectedCloseMs < startOfUtcTodayMs,
+      },
+      _integrations: {},
+    }
+  })
+
+  return fastJsonResponse({
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages,
+    _meta: { enrichedBy: ['customers.deal-pipeline-state', 'integrations.external-id-mapping'] },
+  })
+}
+
+async function handleCompaniesListFastPath(
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  if (!hasAllFeatures(principal.features, ['customers.companies.view'], principal.isSuperAdmin)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ error: 'Forbidden' }, 403)
+  }
+  if (!principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Organization and tenant context required' }, 400)
+  }
+
+  const allowedKeys = new Set([
+    'page',
+    'pageSize',
+    'id',
+    'status',
+    'lifecycleStage',
+    'source',
+    'sortField',
+    'sortDir',
+  ])
+  for (const key of url.searchParams.keys()) {
+    if (!allowedKeys.has(key)) return null
+    const vals = url.searchParams.getAll(key)
+    if (vals.length > 1 || (vals[0] ?? '').includes(',')) return null
+  }
+
+  const page = parsePositiveIntQueryParam(url.searchParams.get('page'), 1, 1, 10_000)
+  const pageSize = parsePositiveIntQueryParam(url.searchParams.get('pageSize'), 50, 1, 100)
+  if (page === null || pageSize === null) return null
+
+  const sortFieldMap: Record<string, string> = {
+    name: 'ce.display_name',
+    displayName: 'ce.display_name',
+    display_name: 'ce.display_name',
+    email: 'ce.primary_email',
+    primaryEmail: 'ce.primary_email',
+    status: 'ce.status',
+    lifecycleStage: 'ce.lifecycle_stage',
+    source: 'ce.source',
+    nextInteractionAt: 'ce.next_interaction_at',
+    createdAt: 'ce.created_at',
+    updatedAt: 'ce.updated_at',
+  }
+  const rawSortField = url.searchParams.get('sortField')
+  const sortCol = rawSortField ? sortFieldMap[rawSortField] ?? null : 'ce.created_at'
+  if (!sortCol) return null
+
+  const rawSortDir = url.searchParams.get('sortDir')
+  const sortDirSql = rawSortDir === null ? 'ASC' : rawSortDir === 'asc' ? 'ASC' : rawSortDir === 'desc' ? 'DESC' : null
+  if (!sortDirSql) return null
+
+  const extraClauses: string[] = []
+  const extraBinds: unknown[] = []
+
+  const idParam = url.searchParams.get('id')
+  if (idParam !== null) {
+    if (!isValidUuid(idParam)) return null
+    extraClauses.push('ce.id = ?')
+    extraBinds.push(idParam.trim())
+  }
+  const statusParam = url.searchParams.get('status')
+  if (statusParam !== null) {
+    const trimmed = statusParam.trim()
+    if (!trimmed) return null
+    extraClauses.push('ce.status = ?')
+    extraBinds.push(trimmed)
+  }
+  const stageParam = url.searchParams.get('lifecycleStage')
+  if (stageParam !== null) {
+    const trimmed = stageParam.trim()
+    if (!trimmed) return null
+    extraClauses.push('ce.lifecycle_stage = ?')
+    extraBinds.push(trimmed)
+  }
+  const sourceParam = url.searchParams.get('source')
+  if (sourceParam !== null) {
+    const trimmed = sourceParam.trim()
+    if (!trimmed) return null
+    extraClauses.push('ce.source = ?')
+    extraBinds.push(trimmed)
+  }
+
+  const extraWhereSql = extraClauses.length > 0 ? ` AND ${extraClauses.join(' AND ')}` : ''
+  const orgIds = resolveScopeFilterOrgIds(principal)
+  const orgClauseCe = buildOrgWhereClause('ce.organization_id', orgIds)
+  const offset = (page - 1) * pageSize
+
+  const [cfRes, countRes, listRes] = await d1.batch<Record<string, unknown>>([
+    d1
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM custom_field_values
+         WHERE entity_id IN ('customers:customer_entity', 'customers:customer_company_profile')
+           AND tenant_id = ? AND deleted_at IS NULL`,
+      )
+      .bind(principal.effectiveTenantId),
+    d1
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM customer_entities ce
+         WHERE ce.tenant_id = ?${orgClauseCe.sql} AND ce.kind = 'company' AND ce.deleted_at IS NULL${extraWhereSql}`,
+      )
+      .bind(principal.effectiveTenantId, ...orgClauseCe.params, ...extraBinds),
+    d1
+      .prepare(
+        `SELECT ce.id, ce.display_name, ce.description, ce.owner_user_id, ce.created_by_user_id,
+                ce.primary_email, ce.primary_phone, ce.status, ce.is_active, ce.lifecycle_stage,
+                ce.source, ce.next_interaction_at, ce.next_interaction_name, ce.next_interaction_ref_id,
+                ce.next_interaction_icon, ce.next_interaction_color, ce.organization_id, ce.tenant_id,
+                ce.created_at, ce.updated_at,
+                cc.legal_name, cc.brand_name, cc.domain, cc.website_url, cc.industry,
+                cc.size_bucket, cc.annual_revenue, cc.tax_id, cc.parent_company_id
+         FROM customer_entities ce
+         LEFT JOIN customer_companies cc ON cc.entity_id = ce.id
+         WHERE ce.tenant_id = ?${orgClauseCe.sql} AND ce.kind = 'company' AND ce.deleted_at IS NULL${extraWhereSql}
+         ORDER BY ${sortCol} ${sortDirSql}, ce.id ASC
+         LIMIT ? OFFSET ?`,
+      )
+      .bind(principal.effectiveTenantId, ...orgClauseCe.params, ...extraBinds, pageSize, offset),
+  ])
+
+  const cfCount = Number(cfRes?.results?.[0]?.cnt ?? 0)
+  if (cfCount > 0) return null
+
+  const rows = listRes?.results ?? []
+  for (const r of rows) {
+    if (looksEncrypted(r.display_name) || looksEncrypted(r.primary_email)) return null
+  }
+
+  const total = Number(countRes?.results?.[0]?.cnt ?? rows.length)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
+  const items = rows.map((r) => ({
+    id: String(r.id),
+    display_name: String(r.display_name ?? ''),
+    description: r.description != null ? String(r.description) : null,
+    owner_user_id: r.owner_user_id != null ? String(r.owner_user_id) : null,
+    created_by_user_id: r.created_by_user_id != null ? String(r.created_by_user_id) : null,
+    primary_email: r.primary_email != null ? String(r.primary_email) : null,
+    primary_phone: r.primary_phone != null ? String(r.primary_phone) : null,
+    status: r.status != null ? String(r.status) : null,
+    is_active: r.is_active === 1 || r.is_active === true ? 1 : 0,
+    lifecycle_stage: r.lifecycle_stage != null ? String(r.lifecycle_stage) : null,
+    source: r.source != null ? String(r.source) : null,
+    next_interaction_at: r.next_interaction_at ? toIsoTimestamp(r.next_interaction_at) : null,
+    next_interaction_name: r.next_interaction_name != null ? String(r.next_interaction_name) : null,
+    next_interaction_ref_id: r.next_interaction_ref_id != null ? String(r.next_interaction_ref_id) : null,
+    next_interaction_icon: r.next_interaction_icon != null ? String(r.next_interaction_icon) : null,
+    next_interaction_color: r.next_interaction_color != null ? String(r.next_interaction_color) : null,
+    organization_id: String(r.organization_id),
+    tenant_id: String(r.tenant_id),
+    created_at: toIsoTimestamp(r.created_at),
+    updated_at: toIsoTimestamp(r.updated_at),
+    legal_name: r.legal_name != null ? String(r.legal_name) : null,
+    brand_name: r.brand_name != null ? String(r.brand_name) : null,
+    domain: r.domain != null ? String(r.domain) : null,
+    website_url: r.website_url != null ? String(r.website_url) : null,
+    industry: r.industry != null ? String(r.industry) : null,
+    size_bucket: r.size_bucket != null ? String(r.size_bucket) : null,
+    annual_revenue: r.annual_revenue != null ? String(r.annual_revenue) : null,
+    tax_id: r.tax_id != null ? String(r.tax_id) : null,
+    parent_company_id: r.parent_company_id != null ? String(r.parent_company_id) : null,
+    _integrations: {},
+  }))
+
+  return fastJsonResponse({
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages,
+    _meta: { enrichedBy: ['integrations.external-id-mapping'] },
+  })
+}
+
 const DICTIONARY_KIND_MAP: Readonly<Record<string, string>> = {
   statuses: 'status',
   sources: 'source',
@@ -4279,7 +4774,9 @@ export async function tryServeEdgeFastPath(params: {
     pathname === '/api/customers/dashboard/widgets/customer-todos' ||
     pathname === '/api/customers/pipelines' ||
     pathname === '/api/customers/pipeline-stages' ||
+    pathname === '/api/customers/deals' ||
     pathname === '/api/customers/deals/aggregate' ||
+    pathname === '/api/customers/companies' ||
     pathname === '/api/customers/dictionaries/currency' ||
     pathname === '/api/auth/users' ||
     pathname === '/api/ai_assistant/ai/actions' ||
@@ -4357,8 +4854,14 @@ export async function tryServeEdgeFastPath(params: {
             case '/api/customers/pipeline-stages':
               res = await handleCustomersPipelineStagesFastPath(url, d1, principal)
               break
+            case '/api/customers/deals':
+              res = await handleDealsListFastPath(url, d1, principal)
+              break
             case '/api/customers/deals/aggregate':
               res = await handleDealsAggregateFastPath(url, d1, principal)
+              break
+            case '/api/customers/companies':
+              res = await handleCompaniesListFastPath(url, d1, principal)
               break
             case '/api/customers/dictionaries/currency':
               res = await handleCustomerCurrencyDictionaryFastPath(url, d1, principal)
