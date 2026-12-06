@@ -544,7 +544,7 @@ git commit -m "perf(cloudflare): add direct D1 edge write fast-paths with outbox
   }): MainPromotionPlan & { readonly executed: boolean }
   ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `apps/mercato/src/__tests__/cloudflare-main-promotion.test.ts`:
 
@@ -575,22 +575,22 @@ describe('Non-destructive main branch promotion planner', () => {
 })
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-main-promotion.test.ts`
 Expected: FAIL with `Cannot find module '../../cloudflare/main-promotion'`.
 
-- [ ] **Step 3: Implement `main-promotion.ts` and `scripts/cloudflare/promote-main-branch.mjs`**
+- [x] **Step 3: Implement `main-promotion.ts` and `scripts/cloudflare/promote-main-branch.mjs`**
 
 1. Create `apps/mercato/cloudflare/main-promotion.ts` enforcing clean tree, presence of `apps/mercato/wrangler.jsonc`, `apps/jobs-worker/wrangler.jsonc`, and `apps/agents-worker/wrangler.jsonc`, `sourceLocalSha === sourceRemoteSha`, immutable `archive/legacy-pnpm` verification before `--force-with-lease` update of `refs/heads/main`, and dry-run by default unless `execute === true`.
 2. Create CLI entrypoint `scripts/cloudflare/promote-main-branch.mjs` (`--remote archicrm --source feat/cloudflare-serverless [--execute]`).
 
-- [ ] **Step 4: Run tests and repo guards to verify they pass**
+- [x] **Step 4: Run tests and repo guards to verify they pass**
 
 Run: `yarn --cwd apps/mercato test src/__tests__/cloudflare-main-promotion.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`2/2` tests green).
 
-- [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
+- [x] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"
