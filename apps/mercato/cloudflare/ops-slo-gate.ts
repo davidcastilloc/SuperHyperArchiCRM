@@ -148,15 +148,18 @@ export async function verifyOpsSloGate(options: {
     summary = await fetchOpsSummary(baseUrl, window, options.bearerToken, fetchImpl)
     if (summary.kpis.totalRequests < minSamples) {
       warmedUp = true
-      const probeCount = Math.max(minSamples, DEFAULT_MIN_SAMPLES)
+      const probeCount = Math.max(minSamples, 21)
       for (let i = 0; i < probeCount; i += 1) {
         const probePath = SYNTHETIC_PROBE_PATHS[i % SYNTHETIC_PROBE_PATHS.length]
+        const probeHeaders: Record<string, string> = {
+          'x-ops-synthetic-probe': '1',
+        }
+        if (probePath.startsWith('/api/') && probePath !== '/api/docs/openapi') {
+          probeHeaders.authorization = `Bearer ${options.bearerToken}`
+        }
         await fetchImpl(`${baseUrl}${probePath}`, {
           method: 'GET',
-          headers: {
-            authorization: `Bearer ${options.bearerToken}`,
-            'x-ops-synthetic-probe': '1',
-          },
+          headers: probeHeaders,
           signal: AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS),
         }).catch(() => null)
       }

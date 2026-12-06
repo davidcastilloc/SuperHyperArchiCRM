@@ -39,9 +39,11 @@ const FORBIDDEN_RAW_TX_RE = /^(begin|commit|rollback|savepoint|release\s+savepoi
 const FORBIDDEN_PRAGMA_RE = /^pragma\s+foreign_keys\b/i
 
 const tenantRouteMemoryCache = new Map<string, CachedTenantRecord>()
+const tenantRouteInflight = new Map<string, Promise<TenantDatabaseRecord | null>>()
 
 export function clearTenantD1RouterCacheForTests(): void {
   tenantRouteMemoryCache.clear()
+  tenantRouteInflight.clear()
 }
 
 function setMemoryCacheBounded(tenantId: string, entry: CachedTenantRecord): void {
@@ -59,6 +61,7 @@ export async function invalidateTenantD1RouterCache(
   const key = tenantId.trim()
   if (!key) return
   tenantRouteMemoryCache.delete(key)
+  tenantRouteInflight.delete(key)
   if (env?.CACHE_KV) {
     await env.CACHE_KV.delete(`${KV_CACHE_KEY_PREFIX}${key}`).catch(() => undefined)
   }
@@ -214,60 +217,76 @@ async function lookupTenantDatabaseRecord(
     if (memHit && memHit.expiresAtMs > now) {
       return memHit.record
     }
+    const pending = tenantRouteInflight.get(tenantId)
+    if (pending) {
+      return pending
+    }
   }
 
-  const kvKey = `${KV_CACHE_KEY_PREFIX}${tenantId}`
-  if (useCache && env.CACHE_KV) {
-    const rawKv = await env.CACHE_KV.get(kvKey).catch(() => null)
-    if (rawKv) {
-      try {
-        const parsed = JSON.parse(rawKv) as { record?: TenantDatabaseRecord | null }
-        if (parsed && 'record' in parsed) {
-          const record = parsed.record ?? null
-          setMemoryCacheBounded(tenantId, { record, expiresAtMs: now + cacheTtlMs })
-          return record
+  const runLookup = async (): Promise<TenantDatabaseRecord | null> => {
+    const kvKey = `${KV_CACHE_KEY_PREFIX}${tenantId}`
+    if (useCache && env.CACHE_KV) {
+      const rawKv = await env.CACHE_KV.get(kvKey).catch(() => null)
+      if (rawKv) {
+        try {
+          const parsed = JSON.parse(rawKv) as { record?: TenantDatabaseRecord | null }
+          if (parsed && 'record' in parsed) {
+            const record = parsed.record ?? null
+            setMemoryCacheBounded(tenantId, { record, expiresAtMs: Date.now() + cacheTtlMs })
+            return record
+          }
+        } catch {
+          // Ignore malformed cache entries and query authoritative CRM_EDGE_DIRECTORY
         }
-      } catch {
-        // Ignore malformed cache entries and query authoritative CRM_EDGE_DIRECTORY
       }
     }
-  }
 
-  if (!env.CRM_EDGE_DIRECTORY) {
-    return null
-  }
-
-  let row: TenantDatabaseRecord | null = null
-  try {
-    row = await env.CRM_EDGE_DIRECTORY.prepare(
-      `SELECT tenant_id, tier, binding_name, d1_database_id, account_id, jurisdiction, status
-       FROM edge_tenant_databases WHERE tenant_id = ? LIMIT 1`,
-    )
-      .bind(tenantId)
-      .first<TenantDatabaseRecord>()
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    if (/no such table:\s*edge_tenant_databases/i.test(msg)) {
+    if (!env.CRM_EDGE_DIRECTORY) {
       return null
     }
-    throw new CloudflareRuntimeError(
-      'tenant_db_unavailable',
-      `Failed querying CRM_EDGE_DIRECTORY for tenant "${tenantId}": ${msg}`,
-      { cause: err },
-    )
-  }
 
-  if (useCache) {
-    setMemoryCacheBounded(tenantId, { record: row ?? null, expiresAtMs: now + cacheTtlMs })
-    if (env.CACHE_KV && cacheTtlMs >= 1_000) {
-      const ttlSeconds = Math.max(60, Math.floor(cacheTtlMs / 1_000))
-      await env.CACHE_KV
-        .put(kvKey, JSON.stringify({ record: row ?? null }), { expirationTtl: ttlSeconds })
-        .catch(() => undefined)
+    let row: TenantDatabaseRecord | null = null
+    try {
+      row = await env.CRM_EDGE_DIRECTORY.prepare(
+        `SELECT tenant_id, tier, binding_name, d1_database_id, account_id, jurisdiction, status
+         FROM edge_tenant_databases WHERE tenant_id = ? LIMIT 1`,
+      )
+        .bind(tenantId)
+        .first<TenantDatabaseRecord>()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (/no such table:\s*edge_tenant_databases/i.test(msg)) {
+        return null
+      }
+      throw new CloudflareRuntimeError(
+        'tenant_db_unavailable',
+        `Failed querying CRM_EDGE_DIRECTORY for tenant "${tenantId}": ${msg}`,
+        { cause: err },
+      )
     }
+
+    if (useCache) {
+      setMemoryCacheBounded(tenantId, { record: row ?? null, expiresAtMs: Date.now() + cacheTtlMs })
+      if (env.CACHE_KV && cacheTtlMs >= 1_000) {
+        const ttlSeconds = Math.max(60, Math.floor(cacheTtlMs / 1_000))
+        void env.CACHE_KV
+          .put(kvKey, JSON.stringify({ record: row ?? null }), { expirationTtl: ttlSeconds })
+          .catch(() => undefined)
+      }
+    }
+
+    return row ?? null
   }
 
-  return row ?? null
+  if (!useCache) {
+    return runLookup()
+  }
+
+  const lookupPromise = runLookup().finally(() => {
+    tenantRouteInflight.delete(tenantId)
+  })
+  tenantRouteInflight.set(tenantId, lookupPromise)
+  return lookupPromise
 }
 
 function requireSharedBinding(env: OpenMercatoCloudflareEnv): CloudflareD1Database {

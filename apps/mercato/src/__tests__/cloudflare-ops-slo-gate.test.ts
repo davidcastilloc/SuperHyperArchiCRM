@@ -5,7 +5,7 @@ import { evaluateOpsSloSummary, verifyOpsSloGate } from '../../cloudflare/ops-sl
 
 describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
   it('warms cold 15m windows with 0 requests via real probes and enforces 0 5xx + p95 <= 200ms (Review Focus #4)', async () => {
-    const seen: Array<{ warmup: string | null; probe: string | null }> = []
+    const seen: Array<{ url: string; auth: string | null; warmup: string | null; probe: string | null }> = []
     let summaryCalls = 0
     const report = await verifyOpsSloGate({
       baseUrl: 'https://crm.pc911itglobal.com',
@@ -13,7 +13,12 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
       settleDelayMs: 1,
       fetchImpl: async (input, init) => {
         const h = new Headers(init?.headers)
-        seen.push({ warmup: h.get('x-om-warmup'), probe: h.get('x-ops-synthetic-probe') })
+        seen.push({
+          url: String(input),
+          auth: h.get('authorization'),
+          warmup: h.get('x-om-warmup'),
+          probe: h.get('x-ops-synthetic-probe'),
+        })
         if (String(input).endsWith('/health')) return Response.json({ status: 'ok' })
         if (String(input).includes('/api/ops/summary')) {
           summaryCalls += 1
@@ -22,7 +27,7 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
             kpis:
               summaryCalls === 1
                 ? { totalRequests: 0, errorCount5xx: 0, errorRatePct: 0, p50Ms: 0, p95Ms: 0, p99Ms: 0 }
-                : { totalRequests: 6, errorCount5xx: 0, errorRatePct: 0, p50Ms: 14, p95Ms: 62, p99Ms: 88 },
+                : { totalRequests: 21, errorCount5xx: 0, errorRatePct: 0, p50Ms: 14, p95Ms: 62, p99Ms: 88 },
           })
         }
         return new Response('ok', { status: 200 })
@@ -30,8 +35,14 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     })
     expect(report).toMatchObject({ warmedUp: true, passed: true })
     const probes = seen.filter((s) => s.probe === '1')
-    expect(probes.length).toBeGreaterThanOrEqual(5)
+    expect(probes.length).toBeGreaterThanOrEqual(21)
     expect(probes.every((p) => p.warmup === null)).toBe(true)
+    const loginProbes = probes.filter((p) => p.url.endsWith('/login'))
+    const dealsProbes = probes.filter((p) => p.url.includes('/api/customers/deals'))
+    expect(loginProbes.length).toBeGreaterThan(0)
+    expect(loginProbes.every((p) => p.auth === null)).toBe(true)
+    expect(dealsProbes.length).toBeGreaterThan(0)
+    expect(dealsProbes.every((p) => p.auth === 'Bearer stub-ops-probe-header')).toBe(true)
   })
 
   it('fails closed on p95 > 200ms, network errors, and validates cloudflare-deploy.yml jobs & builds', async () => {

@@ -3246,7 +3246,7 @@ async function handleCustomerDictionariesFastPath(
 ): Promise<Response | null> {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawKind)) return null
   for (const key of url.searchParams.keys()) {
-    if (key !== 'organizationId' && key !== 'labels') return null
+    if (key !== 'organizationId' && key !== 'labels' && key !== 'locale') return null
   }
   const labelsParam = url.searchParams.get('labels')
   if (labelsParam !== null && labelsParam !== 'localized' && labelsParam !== 'base') {
@@ -3335,7 +3335,10 @@ async function handleCustomerDictionariesFastPath(
   // Delegate person_company_role usageCount or non-English localized overlays to edge-cache / upstream
   if (mappedKind === 'person_company_role') return null
   if (labelsParam !== 'base') {
-    const localeSeg = resolveLocaleCacheSegment(request, cookies)
+    const localeParam = url.searchParams.get('locale')?.trim().toLowerCase().split('-')[0] ?? null
+    const localeSeg =
+      (localeParam && localeParam.length >= 2 ? localeParam : null) ??
+      resolveLocaleCacheSegment(request, cookies)
     if (localeSeg !== 'en' && localeSeg !== 'default') {
       return null
     }

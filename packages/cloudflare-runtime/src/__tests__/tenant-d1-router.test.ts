@@ -203,4 +203,23 @@ describe('TenantD1Router database-per-tenant horizontal scaling', () => {
     })
     await expect(httpRoute.db.prepare('SELECT 1').first()).rejects.toThrow(/\[REDACTED\]/)
   })
+
+  it('deduplicates concurrent lookupTenantDatabaseRecord calls for a cold tenant so CRM_EDGE_DIRECTORY is queried at most once', async () => {
+    const { env } = createTenantRouterFixture()
+    clearTenantD1RouterCacheForTests()
+    let prepareCalls = 0
+    const origPrepare = env.CRM_EDGE_DIRECTORY!.prepare
+    env.CRM_EDGE_DIRECTORY = {
+      ...env.CRM_EDGE_DIRECTORY!,
+      prepare: (q: string) => {
+        prepareCalls += 1
+        return origPrepare(q)
+      },
+    }
+    const routes = await Promise.all(
+      Array.from({ length: 10 }, () => resolveTenantD1Database('tenant-shared', env)),
+    )
+    expect(routes).toHaveLength(10)
+    expect(prepareCalls).toBeLessThanOrEqual(1)
+  })
 })

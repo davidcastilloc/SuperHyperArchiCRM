@@ -257,3 +257,36 @@ const deployWeb = spawnSync(
   { cwd: appDir, stdio: 'inherit', env },
 )
 if (deployWeb.status !== 0) process.exit(deployWeb.status ?? 1)
+
+const WARMUP_PATHS = [
+  '/health',
+  '/login',
+  '/api/healthz',
+  '/api/customers/deals?page=1&pageSize=1',
+  '/api/search/search/global?q=warmup',
+]
+
+await Promise.all(
+  WARMUP_PATHS.map(async (warmupPath) => {
+    const targetUrl = `${env.APP_URL}${warmupPath}`
+    try {
+      const res = await fetch(targetUrl, {
+        method: 'GET',
+        headers: { 'x-om-warmup': '1' },
+        signal: AbortSignal.timeout(15_000),
+      })
+      console.log(`[warmup] ${res.status} ${warmupPath}`)
+      if (res.status >= 500) {
+        throw new Error(`Warmup probe ${targetUrl} returned HTTP ${res.status}`)
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Warmup probe ')) {
+        throw err
+      }
+      console.warn(
+        `[warmup] non-fatal warning for ${warmupPath}:`,
+        err instanceof Error ? err.message : String(err),
+      )
+    }
+  }),
+)

@@ -1006,4 +1006,83 @@ describe('Cloudflare Edge Fast-Paths (D1 Direct, SSE, Epoch Cache Invalidation &
     expect(cleanRscHit?.slice).toBe('edge-cache')
     expect(await cleanRscHit!.response.text()).toContain('DashboardScreen')
   })
+
+  it('fast-paths customer dictionaries with ?locale=en while delegating ?locale=es upstream', async () => {
+    const { db: baseDb, ids } = createMockCrmD1()
+    const dbWithEntries: CloudflareD1Database = {
+      ...baseDb,
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql)
+        if (!sql.includes('FROM customer_dictionary_entries')) return stmt
+        return {
+          ...stmt,
+          bind(...binds: unknown[]) {
+            return {
+              ...stmt.bind(...binds),
+              async all<TRow = Record<string, unknown>>() {
+                return {
+                  results: [
+                    {
+                      id: 'dict-deal-status-1',
+                      value: 'open',
+                      normalized_value: 'open',
+                      label: 'Open',
+                      color: '#22c55e',
+                      icon: 'check',
+                      activity_type_behavior: null,
+                      organization_id: ids.ORG_A1,
+                      created_at: '2026-12-06T00:00:00.000Z',
+                      updated_at: '2026-12-06T00:00:00.000Z',
+                    },
+                  ] as unknown as TRow[],
+                  success: true,
+                  meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+    const env: EdgeFastPathEnv = {
+      CRM_DB: dbWithEntries,
+      JWT_SECRET: jwtSecret,
+    }
+    const ctx: CloudflareExecutionContext = {
+      waitUntil() {},
+      passThroughOnException() {},
+    }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const enRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/customers/dictionaries/deal-statuses?locale=en', {
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+    })
+    expect(enRes?.slice).toBe('mercato-edge')
+    expect(enRes?.response.status).toBe(200)
+    await expect(enRes?.response.json()).resolves.toMatchObject({
+      items: [expect.objectContaining({ value: 'open', label: 'Open' })],
+    })
+
+    const esRes = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/api/customers/dictionaries/deal-statuses?locale=es', {
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+    })
+    expect(esRes).toBeNull()
+  })
 })
