@@ -1595,3 +1595,239 @@ describe('shell cfCache Vary invariant and work-inbox / AI settings metadata cac
     await Promise.all(pending.splice(0))
   })
 })
+
+describe('login redirect shell normalization, KV syncedEpoch, query_index/status cache & interactions D1 fast-path', () => {
+  const jwtSecret = 'unit-test-edge-fast-path-secret-0123456789'
+
+  beforeEach(() => {
+    resetEdgeFastPathCachesForTests()
+  })
+
+  it('normalizes /login?redirect= shell cache key while keeping ?role=superadmin distinct and caching query_index/status', async () => {
+    expect(isEdgeCacheableMetadataGet('/api/query_index/status')).toBe('meta')
+
+    const { db } = createMockCrmD1()
+    const pending: Promise<unknown>[] = []
+    const ctx: CloudflareExecutionContext = {
+      waitUntil(p) {
+        pending.push(p)
+      },
+      passThroughOnException() {},
+    }
+    const env: EdgeFastPathEnv = { CRM_DB: db, JWT_SECRET: jwtSecret }
+
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: new Request('https://crm.pc911itglobal.com/login', {
+        headers: { 'accept-language': 'en-US,en;q=0.9' },
+      }),
+      env,
+      ctx,
+      response: new Response('<!doctype html><html lang="en"><body>Bare Login EN</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }),
+    })
+    await Promise.all(pending.splice(0))
+
+    const redirectHit = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/login?redirect=%2Fbackend%2Fcustomers%2Fdeals', {
+        headers: { 'accept-language': 'en-US,en;q=0.9' },
+      }),
+      env,
+      ctx,
+    })
+    expect(redirectHit?.slice).toBe('edge-cache')
+    expect(await redirectHit!.response.text()).toContain('Bare Login EN')
+
+    const roleSuperadminMiss = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/login?role=superadmin', {
+        headers: { 'accept-language': 'en-US,en;q=0.9' },
+      }),
+      env,
+      ctx,
+    })
+    expect(roleSuperadminMiss).toBeNull()
+  })
+
+  it('uses KV syncedEpoch on the first request in a cold isolate when resolving /backend shell cache', async () => {
+    const { db, ids } = createMockCrmD1()
+    const kv = createInMemoryKv()
+    await kv.put(`_om:epoch:v2:${ids.TENANT_A.toLowerCase()}:shell`, '42')
+    await kv.put(
+      `_om:auth_shell:v2:html:${ids.USER_ADMIN}:${ids.TENANT_A}:${ids.ORG_A1}:en:0:42:/backend`,
+      '<!doctype html><html><body>Backend Epoch 42</body></html>',
+    )
+
+    const env: EdgeFastPathEnv = { CRM_DB: db, CACHE_KV: kv, JWT_SECRET: jwtSecret }
+    const ctx: CloudflareExecutionContext = { waitUntil() {}, passThroughOnException() {} }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const coldFirstHit = await tryServeEdgeFastPath({
+      request: new Request('https://crm.pc911itglobal.com/backend', {
+        headers: {
+          cookie: `auth_token=${token}`,
+          'accept-language': 'en-US,en;q=0.9',
+        },
+      }),
+      env,
+      ctx,
+    })
+    expect(coldFirstHit?.slice).toBe('edge-cache')
+    expect(await coldFirstHit!.response.text()).toContain('Backend Epoch 42')
+  })
+
+  it('serves standard GET /api/customers/interactions directly from Edge D1 and delegates complex queries', async () => {
+    const { db: baseDb, ids } = createMockCrmD1()
+    const companyId = 'e0777b7d-4289-49e1-9a7d-534fb1943319'
+    const dealId = '908397a3-af2f-426f-8acd-552f4a965f55'
+    const interactionId = 'a5555555-5555-4555-8555-555555555555'
+
+    const dbWithInteractions: CloudflareD1Database = {
+      ...baseDb,
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql)
+        const q = sql.replace(/\s+/g, ' ').trim()
+        if (!q.includes('FROM custom_field_values') && !q.includes('FROM customer_interactions ci')) {
+          return stmt
+        }
+        return {
+          ...stmt,
+          bind(...binds: unknown[]) {
+            const boundStmt = stmt.bind(...binds)
+            return {
+              ...boundStmt,
+              async all<TRow = Record<string, unknown>>() {
+                if (q.includes('FROM custom_field_values')) {
+                  return {
+                    results: [{ cnt: 0 }] as unknown as TRow[],
+                    success: true,
+                    meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                  }
+                }
+                return {
+                  results: [
+                    {
+                      id: interactionId,
+                      entity_id: companyId,
+                      deal_id: dealId,
+                      interaction_type: 'note',
+                      title: 'QA Edge Write Probe',
+                      body: 'E2E automated check',
+                      body_format: null,
+                      status: 'planned',
+                      scheduled_at: null,
+                      occurred_at: '2026-12-06T08:00:00.000Z',
+                      priority: 1,
+                      author_user_id: ids.USER_ADMIN,
+                      owner_user_id: ids.USER_ADMIN,
+                      external_message_id: null,
+                      appearance_icon: null,
+                      appearance_color: null,
+                      source: null,
+                      duration_minutes: null,
+                      timezone: null,
+                      location: null,
+                      all_day: null,
+                      recurrence_rule: null,
+                      recurrence_end: null,
+                      participants: null,
+                      reminder_minutes: null,
+                      visibility: null,
+                      channel_id: null,
+                      linked_entities: null,
+                      guest_permissions: null,
+                      pinned: 0,
+                      organization_id: ids.ORG_A1,
+                      tenant_id: ids.TENANT_A,
+                      created_at: '2026-12-06T08:00:00.000Z',
+                      updated_at: '2026-12-06T08:00:00.000Z',
+                      author_name: 'PC911 Cloud Admin',
+                      author_email: 'admin@pc911.cloud',
+                      deal_title: 'Licencia Anual AI CRM Edge (300 seats)',
+                    },
+                  ] as unknown as TRow[],
+                  success: true,
+                  meta: { duration: 0.1, changes: 0, last_row_id: 0, rows_read: 1, rows_written: 0 },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+
+    const env: EdgeFastPathEnv = { CRM_DB: dbWithInteractions, JWT_SECRET: jwtSecret }
+    const ctx: CloudflareExecutionContext = { waitUntil() {}, passThroughOnException() {} }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const fastRes = await tryServeEdgeFastPath({
+      request: new Request(
+        `https://crm.pc911itglobal.com/api/customers/interactions?entityId=${companyId}`,
+        { headers: { cookie: `auth_token=${token}` } },
+      ),
+      env,
+      ctx,
+    })
+    expect(fastRes?.slice).toBe('mercato-edge')
+    expect(fastRes?.response.status).toBe(200)
+    await expect(fastRes?.response.json()).resolves.toMatchObject({
+      _meta: { enrichedBy: ['integrations.external-id-mapping'] },
+      items: [
+        expect.objectContaining({
+          id: interactionId,
+          entityId: companyId,
+          dealId,
+          interactionType: 'note',
+          title: 'QA Edge Write Probe',
+          body: 'E2E automated check',
+          status: 'planned',
+          pinned: false,
+          authorName: 'PC911 Cloud Admin',
+          authorEmail: 'admin@pc911.cloud',
+          dealTitle: 'Licencia Anual AI CRM Edge (300 seats)',
+          customValues: null,
+          _integrations: {},
+        }),
+      ],
+    })
+
+    expect(
+      await tryServeEdgeFastPath({
+        request: new Request(
+          `https://crm.pc911itglobal.com/api/customers/interactions?entityId=${companyId}&search=foo`,
+          { headers: { cookie: `auth_token=${token}` } },
+        ),
+        env,
+        ctx,
+      }),
+    ).toBeNull()
+    expect(
+      await tryServeEdgeFastPath({
+        request: new Request(
+          `https://crm.pc911itglobal.com/api/customers/interactions?entityId=${companyId}&cursor=abc`,
+          { headers: { cookie: `auth_token=${token}` } },
+        ),
+        env,
+        ctx,
+      }),
+    ).toBeNull()
+  })
+})

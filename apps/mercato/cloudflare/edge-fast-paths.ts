@@ -939,22 +939,23 @@ export async function resolveEdgePrincipal(params: {
     Boolean(params.env.CACHE_KV) &&
     (!existingEpochEntry || Date.now() - existingEpochEntry.lastKvCheckMs > KV_EPOCH_SYNC_INTERVAL_MS)
 
-  const epoch = needsKvEpochSync
+  let epoch = needsKvEpochSync
     ? await resolveDomainEpoch(epochHintTenant, 'shell', params.cookies, undefined)
     : await resolveDomainEpoch(epochHintTenant, 'shell', params.cookies, params.env.CACHE_KV)
 
-  const memoKey = [
-    claims.sub,
-    claims.sid ?? 'nosid',
-    rawSelectedTenantCookie ?? 'notenantcookie',
-    rawSelectedOrgCookie ?? 'noorgcookie',
-    params.tenantOverride ?? 'notenantparam',
-    params.orgOverride ?? 'noorgparam',
-    String(epoch),
-  ].join('|')
+  const buildMemoKey = (targetEpoch: number): string =>
+    [
+      claims.sub,
+      claims.sid ?? 'nosid',
+      rawSelectedTenantCookie ?? 'notenantcookie',
+      rawSelectedOrgCookie ?? 'noorgcookie',
+      params.tenantOverride ?? 'notenantparam',
+      params.orgOverride ?? 'noorgparam',
+      String(targetEpoch),
+    ].join('|')
 
   const now = Date.now()
-  const cached = principalMemoCache.get(memoKey)
+  const cached = principalMemoCache.get(buildMemoKey(epoch))
   if (!needsKvEpochSync && cached && cached.expiresAtMs > now && cached.epoch === epoch) {
     const cachedTenantDb =
       params.env.CRM_EDGE_DIRECTORY && cached.value?.effectiveTenantId
@@ -1019,12 +1020,13 @@ export async function resolveEdgePrincipal(params: {
       )
     }
 
-    const [batchAll] = await Promise.all([
+    const [batchAll, syncedEpoch] = await Promise.all([
       d1.batch<Record<string, unknown>>(stmts),
       needsKvEpochSync
         ? resolveDomainEpoch(epochHintTenant, 'shell', params.cookies, params.env.CACHE_KV)
         : Promise.resolve(epoch),
     ])
+    epoch = syncedEpoch
 
     const userRow = batchAll[0]?.results?.[0]
     if (!userRow) return null
@@ -1284,7 +1286,7 @@ export async function resolveEdgePrincipal(params: {
     })()
 
     pruneMapIfNeeded(principalMemoCache, 300)
-    principalMemoCache.set(memoKey, {
+    principalMemoCache.set(buildMemoKey(epoch), {
       value: resolved,
       expiresAtMs: Date.now() + PRINCIPAL_CACHE_TTL_MS,
       tenantKey: (resolved?.effectiveTenantId ?? epochHintTenant ?? '__global__').toLowerCase(),
@@ -3662,6 +3664,195 @@ async function handleCompaniesListFastPath(
   })
 }
 
+async function handleInteractionsListFastPath(
+  url: URL,
+  d1: CloudflareD1Database,
+  principal: ResolvedEdgePrincipal | null,
+): Promise<Response | null> {
+  const allowedKeys = new Set([
+    'entityId',
+    'dealId',
+    'limit',
+    'status',
+    'interactionType',
+    'organizationId',
+  ])
+  for (const key of url.searchParams.keys()) {
+    if (!allowedKeys.has(key) || url.searchParams.getAll(key).length > 1) {
+      return null
+    }
+  }
+
+  if (!principal || !principal.effectiveTenantId) {
+    return fastJsonResponse({ error: 'Unauthorized' }, 401)
+  }
+  if (principal.selectionRejected) {
+    return fastJsonResponse({ error: 'Organization not accessible' }, 403)
+  }
+  if (isExplicitlyEmptyOrgScope(principal)) {
+    return fastJsonResponse({ items: [] })
+  }
+  if (!hasAllFeatures(principal.features, ['customers.interactions.view'], principal.isSuperAdmin)) {
+    return fastJsonResponse(
+      { error: 'Forbidden', requiredFeatures: ['customers.interactions.view'] },
+      403,
+    )
+  }
+
+  const limit = parsePositiveIntQueryParam(url.searchParams.get('limit'), 25, 1, 100)
+  if (limit === null) return null
+
+  const orgParam = url.searchParams.get('organizationId')
+  if (orgParam !== null && !isValidUuid(orgParam)) return null
+
+  const extraClauses: string[] = []
+  const extraBinds: unknown[] = []
+
+  const entityIdParam = url.searchParams.get('entityId')
+  if (entityIdParam !== null) {
+    if (!isValidUuid(entityIdParam)) return null
+    extraClauses.push('ci.entity_id = ?')
+    extraBinds.push(entityIdParam.trim())
+  }
+
+  const dealIdParam = url.searchParams.get('dealId')
+  if (dealIdParam !== null) {
+    if (!isValidUuid(dealIdParam)) return null
+    extraClauses.push('ci.deal_id = ?')
+    extraBinds.push(dealIdParam.trim())
+  }
+
+  const statusParam = url.searchParams.get('status')
+  if (statusParam !== null) {
+    const trimmed = statusParam.trim()
+    if (!trimmed) return null
+    extraClauses.push('ci.status = ?')
+    extraBinds.push(trimmed)
+  }
+
+  const interactionTypeParam = url.searchParams.get('interactionType')
+  if (interactionTypeParam !== null) {
+    const trimmed = interactionTypeParam.trim()
+    if (!trimmed) return null
+    extraClauses.push('ci.interaction_type = ?')
+    extraBinds.push(trimmed)
+  }
+
+  const extraWhereSql = extraClauses.length > 0 ? ` AND ${extraClauses.join(' AND ')}` : ''
+  const orgIds = resolveScopeFilterOrgIds(principal)
+  const orgClause = buildOrgWhereClause('ci.organization_id', orgIds)
+
+  const [cfRes, listRes] = await d1.batch<Record<string, unknown>>([
+    d1
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM custom_field_values
+         WHERE entity_id = 'customers:customer_interaction'
+           AND tenant_id = ? AND deleted_at IS NULL`,
+      )
+      .bind(principal.effectiveTenantId),
+    d1
+      .prepare(
+        `SELECT ci.id, ci.entity_id, ci.deal_id, ci.interaction_type, ci.title, ci.body, ci.body_format,
+                ci.status, ci.scheduled_at, ci.occurred_at, ci.priority, ci.author_user_id, ci.owner_user_id,
+                ci.external_message_id, ci.appearance_icon, ci.appearance_color, ci.source,
+                ci.duration_minutes, ci.timezone, ci.location, ci.all_day, ci.recurrence_rule,
+                ci.recurrence_end, ci.participants, ci.reminder_minutes, ci.visibility, ci.channel_id,
+                ci.linked_entities, ci.guest_permissions, ci.pinned, ci.organization_id, ci.tenant_id,
+                ci.created_at, ci.updated_at,
+                u.name AS author_name, u.email AS author_email, cd.title AS deal_title
+         FROM customer_interactions ci
+         LEFT JOIN users u ON u.id = ci.author_user_id AND u.deleted_at IS NULL
+         LEFT JOIN customer_deals cd ON cd.id = ci.deal_id AND cd.deleted_at IS NULL
+         WHERE ci.tenant_id = ?${orgClause.sql} AND ci.deleted_at IS NULL${extraWhereSql}
+         ORDER BY COALESCE(ci.scheduled_at, ci.occurred_at, ci.created_at) DESC, ci.id DESC
+         LIMIT ?`,
+      )
+      .bind(principal.effectiveTenantId, ...orgClause.params, ...extraBinds, limit + 1),
+  ])
+
+  const cfCount = Number(cfRes?.results?.[0]?.cnt ?? 0)
+  if (cfCount > 0) return null
+
+  const rows = listRes?.results ?? []
+  if (rows.length > limit) return null
+
+  for (const r of rows) {
+    if (
+      r.interaction_type === 'email' ||
+      looksEncrypted(r.title) ||
+      looksEncrypted(r.body) ||
+      looksEncrypted(r.author_name) ||
+      looksEncrypted(r.author_email) ||
+      looksEncrypted(r.deal_title)
+    ) {
+      return null
+    }
+  }
+
+  const items = rows.map((r) => {
+    const durationNum =
+      r.duration_minutes !== null && r.duration_minutes !== undefined && Number.isFinite(Number(r.duration_minutes))
+        ? Number(r.duration_minutes)
+        : null
+    const priorityNum =
+      r.priority !== null && r.priority !== undefined && Number.isFinite(Number(r.priority))
+        ? Number(r.priority)
+        : null
+    const reminderNum =
+      r.reminder_minutes !== null && r.reminder_minutes !== undefined && Number.isFinite(Number(r.reminder_minutes))
+        ? Number(r.reminder_minutes)
+        : null
+
+    return {
+      id: String(r.id),
+      entityId: r.entity_id != null ? String(r.entity_id) : null,
+      dealId: r.deal_id != null ? String(r.deal_id) : null,
+      interactionType: String(r.interaction_type ?? ''),
+      title: r.title != null ? String(r.title) : null,
+      body: r.body != null ? String(r.body) : null,
+      bodyFormat: r.body_format != null ? String(r.body_format) : null,
+      status: String(r.status ?? ''),
+      scheduledAt: toOptionalIsoTimestamp(r.scheduled_at),
+      occurredAt: toOptionalIsoTimestamp(r.occurred_at),
+      priority: priorityNum,
+      authorUserId: r.author_user_id != null ? String(r.author_user_id) : null,
+      ownerUserId: r.owner_user_id != null ? String(r.owner_user_id) : null,
+      externalMessageId: r.external_message_id != null ? String(r.external_message_id) : null,
+      appearanceIcon: r.appearance_icon != null ? String(r.appearance_icon) : null,
+      appearanceColor: r.appearance_color != null ? String(r.appearance_color) : null,
+      source: r.source != null ? String(r.source) : null,
+      duration: durationNum,
+      durationMinutes: durationNum,
+      timezone: r.timezone != null ? String(r.timezone) : null,
+      location: r.location != null ? String(r.location) : null,
+      allDay: r.all_day == null ? null : r.all_day === 1 || r.all_day === true,
+      recurrenceRule: r.recurrence_rule != null ? String(r.recurrence_rule) : null,
+      recurrenceEnd: toOptionalIsoTimestamp(r.recurrence_end),
+      participants: r.participants == null ? null : parseJsonUnknown(r.participants, null),
+      reminderMinutes: reminderNum,
+      visibility: r.visibility != null ? String(r.visibility) : null,
+      channelId: r.channel_id != null ? String(r.channel_id) : null,
+      linkedEntities: r.linked_entities == null ? null : parseJsonUnknown(r.linked_entities, null),
+      guestPermissions: r.guest_permissions == null ? null : parseJsonUnknown(r.guest_permissions, null),
+      pinned: r.pinned === 1 || r.pinned === true,
+      organizationId: String(r.organization_id),
+      tenantId: String(r.tenant_id),
+      createdAt: toIsoTimestamp(r.created_at),
+      updatedAt: toIsoTimestamp(r.updated_at),
+      authorName: r.author_user_id && r.author_name != null ? String(r.author_name) : null,
+      authorEmail: r.author_user_id && r.author_email != null ? String(r.author_email) : null,
+      dealTitle: r.deal_id && r.deal_title != null ? String(r.deal_title) : null,
+      customValues: null,
+      _integrations: {},
+    }
+  })
+
+  return fastJsonResponse({
+    items,
+    _meta: { enrichedBy: ['integrations.external-id-mapping'] },
+  })
+}
+
 const DICTIONARY_KIND_MAP: Readonly<Record<string, string>> = {
   statuses: 'status',
   sources: 'source',
@@ -4515,6 +4706,7 @@ export function isEdgeCacheableMetadataGet(pathname: string): 'ai' | 'meta' | nu
     pathname === '/api/auth/sidebar/variants' ||
     pathname === '/api/auth/roles' ||
     pathname === '/api/entities/definitions' ||
+    pathname === '/api/query_index/status' ||
     pathname === '/api/workflows/work-inbox' ||
     pathname === '/api/customers/pipelines' ||
     pathname === '/api/customers/pipeline-stages' ||
@@ -4561,9 +4753,12 @@ function computeRscVariantKey(request: Request, url: URL): string | null {
   return `rsc_p${prefetch}_${fnv1aHex(`${segPrefetch}|${stateTree}`)}`
 }
 
-function normalizePublicShellSearch(_pathname: string, url: URL): string {
+function normalizePublicShellSearch(pathname: string, url: URL): string {
   const sp = new URLSearchParams(url.searchParams)
   sp.delete('_rsc')
+  if (pathname === '/login') {
+    sp.delete('redirect')
+  }
   sp.sort()
   const str = sp.toString()
   return str ? `?${str}` : ''
@@ -4780,6 +4975,7 @@ export async function tryServeEdgeFastPath(params: {
     pathname === '/api/customers/deals' ||
     pathname === '/api/customers/deals/aggregate' ||
     pathname === '/api/customers/companies' ||
+    pathname === '/api/customers/interactions' ||
     pathname === '/api/customers/dictionaries/currency' ||
     pathname === '/api/auth/users' ||
     pathname === '/api/ai_assistant/ai/actions' ||
@@ -4865,6 +5061,9 @@ export async function tryServeEdgeFastPath(params: {
               break
             case '/api/customers/companies':
               res = await handleCompaniesListFastPath(url, d1, principal)
+              break
+            case '/api/customers/interactions':
+              res = await handleInteractionsListFastPath(url, d1, principal)
               break
             case '/api/customers/dictionaries/currency':
               res = await handleCustomerCurrencyDictionaryFastPath(url, d1, principal)
