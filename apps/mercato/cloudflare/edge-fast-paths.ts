@@ -81,6 +81,7 @@ export type EdgeCacheDomain =
   | 'entities'
   | 'dictionaries'
   | 'perspectives'
+  | 'dashboards'
   | 'shell'
   | 'ai_meta'
 
@@ -90,6 +91,7 @@ const ALL_CACHE_DOMAINS: readonly EdgeCacheDomain[] = [
   'entities',
   'dictionaries',
   'perspectives',
+  'dashboards',
   'shell',
   'ai_meta',
 ]
@@ -624,10 +626,12 @@ export function resolveMutatedDomainsForPathname(pathname: string): EdgeCacheDom
   if (pathname.startsWith('/api/ai_assistant/')) {
     return ['deals', 'interactions']
   }
+  if (pathname.startsWith('/api/dashboards/')) {
+    return ['dashboards']
+  }
   if (
     pathname.startsWith('/api/auth/') ||
-    pathname.startsWith('/api/directory/') ||
-    pathname.startsWith('/api/dashboards/')
+    pathname.startsWith('/api/directory/')
   ) {
     return ['shell']
   }
@@ -635,6 +639,9 @@ export function resolveMutatedDomainsForPathname(pathname: string): EdgeCacheDom
 }
 
 export function resolveCacheDomainForReadPathname(pathname: string): EdgeCacheDomain {
+  if (pathname.startsWith('/api/dashboards/')) {
+    return 'dashboards'
+  }
   if (pathname === '/api/entities/definitions' || pathname.startsWith('/api/entities/')) {
     return 'entities'
   }
@@ -2272,7 +2279,7 @@ async function handleCustomerTodosWidgetFastPath(
 async function handleDashboardLayoutFastPath(
   d1: CloudflareD1Database,
   principal: ResolvedEdgePrincipal | null,
-  shellEpoch: number,
+  dashboardsEpoch: number,
 ): Promise<Response | null> {
   if (!principal) return fastJsonResponse({ error: 'Unauthorized' }, 401)
   if (!hasAllFeatures(principal.features, ['dashboards.view'], principal.isSuperAdmin)) {
@@ -2282,9 +2289,9 @@ async function handleDashboardLayoutFastPath(
   const userId = principal.sub
   const tenantId = principal.effectiveTenantId
   const organizationId = principal.effectiveOrgId
-  const layoutMemoKey = `__d1_layout_v1:${userId}:${tenantId ?? 'none'}:${organizationId ?? 'none'}:${shellEpoch}`
+  const layoutMemoKey = `__d1_layout_v1:${userId}:${tenantId ?? 'none'}:${organizationId ?? 'none'}:${dashboardsEpoch}`
   const layoutMemHit = edgeResponseMemoryCache.get(layoutMemoKey)
-  if (layoutMemHit && layoutMemHit.expiresAtMs > Date.now() && layoutMemHit.epoch === shellEpoch) {
+  if (layoutMemHit && layoutMemHit.expiresAtMs > Date.now() && layoutMemHit.epoch === dashboardsEpoch) {
     return new Response(layoutMemHit.bodyText, {
       status: 200,
       headers: {
@@ -2443,8 +2450,8 @@ async function handleDashboardLayoutFastPath(
     cacheControl: 'private, no-store',
     expiresAtMs: Date.now() + 60_000,
     tenantKey: (tenantId ?? '__global__').toLowerCase(),
-    domain: 'shell',
-    epoch: shellEpoch,
+    domain: 'dashboards',
+    epoch: dashboardsEpoch,
   })
   return new Response(bodyText, {
     status: 200,
@@ -4728,6 +4735,13 @@ function getDefaultEdgeCache(): Cache | null {
   return cachesObj?.default ?? null
 }
 
+function toSyntheticCfCacheRequest(internalUrl: string): Request {
+  const parsed = new URL(internalUrl)
+  const searchSuffix = parsed.search ? `_${fnv1aHex(parsed.search)}` : ''
+  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  return new Request(`${parsed.origin}${cleanPath}/__cf${searchSuffix}.txt`, { method: 'GET' })
+}
+
 function fnv1aHex(input: string): string {
   let h1 = 0x811c9dc5
   let h2 = 0x811c9dc5
@@ -4865,9 +4879,8 @@ export async function tryServeEdgeFastPath(params: {
       const cfCache = getDefaultEdgeCache()
       if (cfCache) {
         try {
-          const cacheKeyReq = new Request(
+          const cacheKeyReq = toSyntheticCfCacheRequest(
             `${url.origin}/__om_edge_pub_v4/${locale}/${modeTag}${pathname}${normSearch}`,
-            { method: 'GET' },
           )
           const cachedRes = await cfCache.match(cacheKeyReq)
           if (cachedRes) {
@@ -5033,7 +5046,16 @@ export async function tryServeEdgeFastPath(params: {
               res = await handleProgressActiveFastPath(d1, principal)
               break
             case '/api/dashboards/layout':
-              res = await handleDashboardLayoutFastPath(d1, principal, resolved.epoch)
+              res = await handleDashboardLayoutFastPath(
+                d1,
+                principal,
+                await resolveDomainEpoch(
+                  principal?.effectiveTenantId ?? null,
+                  'dashboards',
+                  cookies,
+                  env.CACHE_KV,
+                ),
+              )
               break
             case '/api/customers/dashboard/widgets/new-customers':
               res = await handleNewCustomersWidgetFastPath(url, d1, principal)
@@ -5141,7 +5163,7 @@ export async function tryServeEdgeFastPath(params: {
         const cfCache = getDefaultEdgeCache()
         if (cfCache) {
           try {
-            const cfHit = await cfCache.match(new Request(shellKey, { method: 'GET' }))
+            const cfHit = await cfCache.match(toSyntheticCfCacheRequest(shellKey))
             if (cfHit) {
               const headers = new Headers(cfHit.headers)
               headers.set('cache-control', 'private, no-store')
@@ -5234,7 +5256,7 @@ export async function tryServeEdgeFastPath(params: {
       const cfCache = getDefaultEdgeCache()
       if (cfCache) {
         try {
-          const hit = await cfCache.match(new Request(cacheKey, { method: 'GET' }))
+          const hit = await cfCache.match(toSyntheticCfCacheRequest(cacheKey))
           if (hit) {
             const headers = new Headers(hit.headers)
             headers.set('cache-control', 'private, no-store')
@@ -5343,9 +5365,8 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
             })
             const cfCache = getDefaultEdgeCache()
             if (cfCache) {
-              const cacheKeyReq = new Request(
+              const cacheKeyReq = toSyntheticCfCacheRequest(
                 `${url.origin}/__om_edge_pub_v4/${locale}/${modeTag}${pathname}${normSearch}`,
-                { method: 'GET' },
               )
               await cfCache.put(
                 cacheKeyReq,
@@ -5427,7 +5448,7 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
               const cfCache = getDefaultEdgeCache()
               if (cfCache) {
                 await cfCache.put(
-                  new Request(shellKey, { method: 'GET' }),
+                  toSyntheticCfCacheRequest(shellKey),
                   new Response(bodyText, {
                     status: 200,
                     headers: {
@@ -5501,7 +5522,7 @@ export async function maybePopulateEdgeCachesAfterUpstream(params: {
             const cfCache = getDefaultEdgeCache()
             if (cfCache) {
               await cfCache.put(
-                new Request(cacheKey, { method: 'GET' }),
+                toSyntheticCfCacheRequest(cacheKey),
                 new Response(bodyText, {
                   status: 200,
                   headers: {

@@ -14,6 +14,7 @@ import {
   maybePopulateEdgeCachesAfterUpstream,
   resetEdgeFastPathCachesForTests,
   resolveCacheDomainForReadPathname,
+  resolveMutatedDomainsForPathname,
   tryServeEdgeFastPath,
   verifyEdgeStaffJwt,
   type EdgeFastPathEnv,
@@ -1829,5 +1830,232 @@ describe('login redirect shell normalization, KV syncedEpoch, query_index/status
         ctx,
       }),
     ).toBeNull()
+  })
+})
+
+describe('dashboards domain isolation and .txt synthetic Cache API keys', () => {
+  const jwtSecret = 'unit-test-edge-fast-path-secret-0123456789'
+
+  beforeEach(() => {
+    resetEdgeFastPathCachesForTests()
+  })
+
+  it('isolates /api/dashboards/layout into the dashboards cache domain so mutations preserve /backend shell and nav', async () => {
+    expect(resolveMutatedDomainsForPathname('/api/dashboards/layout')).toEqual(['dashboards'])
+    expect(resolveCacheDomainForReadPathname('/api/dashboards/layout')).toBe('dashboards')
+
+    const { db: baseDb, ids } = createMockCrmD1()
+    let dashboardLayoutQueries = 0
+    const db: CloudflareD1Database = {
+      ...baseDb,
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql)
+        if (!sql.includes('FROM dashboard_layouts')) return stmt
+        return {
+          ...stmt,
+          bind(...binds: unknown[]) {
+            const bound = stmt.bind(...binds)
+            return {
+              ...bound,
+              async all<TRow = Record<string, unknown>>() {
+                dashboardLayoutQueries += 1
+                return bound.all<TRow>()
+              },
+            }
+          },
+        }
+      },
+    }
+
+    const kv = createInMemoryKv()
+    const pending: Promise<unknown>[] = []
+    const ctx: CloudflareExecutionContext = {
+      waitUntil(p) {
+        pending.push(p)
+      },
+      passThroughOnException() {},
+    }
+    const env: EdgeFastPathEnv = { CRM_DB: db, CACHE_KV: kv, JWT_SECRET: jwtSecret }
+    const token = signStaffDerivedJwt(
+      {
+        sub: ids.USER_ADMIN,
+        sid: ids.SESSION_LIVE,
+        tenantId: ids.TENANT_A,
+        orgId: ids.ORG_A1,
+        roles: ['SuperAdmin'],
+      },
+      jwtSecret,
+    )
+
+    const backendReq = new Request('https://crm.pc911itglobal.com/backend', {
+      headers: { cookie: `auth_token=${token}`, 'accept-language': 'en-US,en;q=0.9' },
+    })
+    const navReq = new Request('https://crm.pc911itglobal.com/api/auth/admin/nav', {
+      headers: { cookie: `auth_token=${token}`, 'accept-language': 'en-US,en;q=0.9' },
+    })
+    const layoutReq = new Request('https://crm.pc911itglobal.com/api/dashboards/layout', {
+      headers: { cookie: `auth_token=${token}`, 'accept-language': 'en-US,en;q=0.9' },
+    })
+
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: backendReq,
+      env,
+      ctx,
+      response: new Response('<!doctype html><html><body>Backend Warm</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }),
+    })
+    await maybePopulateEdgeCachesAfterUpstream({
+      request: navReq,
+      env,
+      ctx,
+      response: Response.json({ sections: [{ title: 'CRM' }] }),
+    })
+    await Promise.all(pending.splice(0))
+
+    // Warm GET /api/dashboards/layout (1 D1 read), then repeat (0 D1 reads from layoutMemoKey cache)
+    const firstLayoutRes = await tryServeEdgeFastPath({ request: layoutReq, env, ctx })
+    expect(firstLayoutRes?.slice).toBe('mercato-edge')
+    expect(dashboardLayoutQueries).toBe(1)
+
+    const cachedLayoutRes = await tryServeEdgeFastPath({ request: layoutReq, env, ctx })
+    expect(cachedLayoutRes?.slice).toBe('mercato-edge')
+    expect(dashboardLayoutQueries).toBe(1)
+
+    // Mutate PUT /api/dashboards/layout -> bumps ONLY 'dashboards'
+    const putMut = await bumpTenantMutationEpoch({
+      request: new Request('https://crm.pc911itglobal.com/api/dashboards/layout', {
+        method: 'PUT',
+        headers: { cookie: `auth_token=${token}` },
+      }),
+      env,
+      ctx,
+      response: Response.json({ ok: true }),
+    })
+    await Promise.all(pending.splice(0))
+    expect(putMut.headers.get('x-om-mutated-domains')).toBe('dashboards')
+
+    // /backend shell and /api/auth/admin/nav MUST remain warm in edge-cache!
+    expect((await tryServeEdgeFastPath({ request: backendReq, env, ctx }))?.slice).toBe('edge-cache')
+    expect((await tryServeEdgeFastPath({ request: navReq, env, ctx }))?.slice).toBe('edge-cache')
+
+    // layoutMemoKey MUST have been evicted and re-read from D1
+    const afterPutLayoutRes = await tryServeEdgeFastPath({ request: layoutReq, env, ctx })
+    expect(afterPutLayoutRes?.slice).toBe('mercato-edge')
+    expect(dashboardLayoutQueries).toBe(2)
+  })
+
+  it('uses .txt synthetic Cache API URLs without query strings for cfCache.put and cfCache.match', async () => {
+    const store = new Map<string, Response>()
+    const putUrls: string[] = []
+    const matchUrls: string[] = []
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      writable: true,
+      value: {
+        default: {
+          async put(req: Request, res: Response) {
+            putUrls.push(req.url)
+            store.set(req.url, res)
+          },
+          async match(req: Request) {
+            matchUrls.push(req.url)
+            const hit = store.get(req.url)
+            return hit ? hit.clone() : undefined
+          },
+        },
+      },
+    })
+
+    try {
+      const { db, ids } = createMockCrmD1()
+      const pending: Promise<unknown>[] = []
+      const ctx: CloudflareExecutionContext = {
+        waitUntil(p) {
+          pending.push(p)
+        },
+        passThroughOnException() {},
+      }
+      const env: EdgeFastPathEnv = { CRM_DB: db, JWT_SECRET: jwtSecret }
+      const token = signStaffDerivedJwt(
+        {
+          sub: ids.USER_ADMIN,
+          sid: ids.SESSION_LIVE,
+          tenantId: ids.TENANT_A,
+          orgId: ids.ORG_A1,
+          roles: ['SuperAdmin'],
+        },
+        jwtSecret,
+      )
+
+      const loginReq = new Request('https://crm.pc911itglobal.com/login?role=superadmin', {
+        headers: { 'accept-language': 'en-US,en;q=0.9' },
+      })
+      const backendReq = new Request('https://crm.pc911itglobal.com/backend', {
+        headers: { cookie: `auth_token=${token}`, 'accept-language': 'en-US,en;q=0.9' },
+      })
+      const navReq = new Request('https://crm.pc911itglobal.com/api/auth/admin/nav', {
+        headers: { cookie: `auth_token=${token}`, 'accept-language': 'en-US,en;q=0.9' },
+      })
+
+      await maybePopulateEdgeCachesAfterUpstream({
+        request: loginReq,
+        env,
+        ctx,
+        response: new Response('<!doctype html><html><body>Login SuperAdmin</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      })
+      await maybePopulateEdgeCachesAfterUpstream({
+        request: backendReq,
+        env,
+        ctx,
+        response: new Response('<!doctype html><html><body>Backend Shell</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      })
+      await maybePopulateEdgeCachesAfterUpstream({
+        request: navReq,
+        env,
+        ctx,
+        response: Response.json({ sections: [{ title: 'CRM' }] }),
+      })
+      await Promise.all(pending.splice(0))
+
+      expect(putUrls).toHaveLength(3)
+      for (const putUrl of putUrls) {
+        const parsed = new URL(putUrl)
+        expect(parsed.pathname).toMatch(/\.txt$/)
+        expect(parsed.search).toBe('')
+      }
+
+      // Reset isolate-local memory caches to simulate a second MIA isolate reading from caches.default
+      resetEdgeFastPathCachesForTests()
+
+      const loginHit = await tryServeEdgeFastPath({ request: loginReq, env, ctx })
+      const backendHit = await tryServeEdgeFastPath({ request: backendReq, env, ctx })
+      const navHit = await tryServeEdgeFastPath({ request: navReq, env, ctx })
+
+      expect(loginHit?.slice).toBe('edge-cache')
+      expect(backendHit?.slice).toBe('edge-cache')
+      expect(navHit?.slice).toBe('edge-cache')
+      expect(matchUrls.length).toBeGreaterThanOrEqual(3)
+      for (const matchUrl of matchUrls) {
+        const parsed = new URL(matchUrl)
+        expect(parsed.pathname).toMatch(/\.txt$/)
+        expect(parsed.search).toBe('')
+      }
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'caches', originalDescriptor)
+      } else {
+        delete (globalThis as Record<string, unknown>).caches
+      }
+    }
   })
 })
