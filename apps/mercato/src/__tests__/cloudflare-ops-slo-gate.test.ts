@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'yaml'
@@ -69,9 +70,11 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     )
     const parsed = yaml.parse(rawYaml)
     expect(Object.keys(parsed.jobs)).toEqual(['verify', 'deploy', 'slo-gate'])
+    expect(Object.keys(parsed.on)).toEqual(['workflow_dispatch'])
     expect(rawYaml).toContain("node-version: '24'")
     expect(rawYaml).toContain('d1TenantIsolation.test.ts')
     expect(rawYaml).toContain('build:cloudflare')
+    expect(rawYaml).toContain('scripts/cloudflare/deploy-all.mjs')
     expect(rawYaml).toContain('node apps/mercato/cloudflare/bundle-slices.mjs')
     expect((rawYaml.match(/node apps\/mercato\/cloudflare\/bundle-slices\.mjs/g) ?? []).length).toBeGreaterThanOrEqual(2)
     expect(rawYaml).toContain('checkedFiles === 0')
@@ -98,5 +101,36 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
       expect(src).not.toMatch(/Map<[^,]+,\s*Promise</)
       expect(src).not.toContain('ssrPrefetchQueueTail')
     }
+  })
+
+  it('provides unified build-all.mjs and deploy-all.mjs entrypoints for Cloudflare Workers Builds', () => {
+    const repoRoot = path.resolve(__dirname, '../../../..')
+    const buildDryOut = execFileSync(
+      process.execPath,
+      [path.join(repoRoot, 'scripts/cloudflare/build-all.mjs'), '--dry-run'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    )
+    const buildPlan = JSON.parse(buildDryOut) as { executed: boolean; steps: string[] }
+    expect(buildPlan.executed).toBe(false)
+    const joinedBuild = buildPlan.steps.join('\n')
+    expect(joinedBuild).toContain('yarn build:packages')
+    expect(joinedBuild).toContain('apps/jobs-worker')
+    expect(joinedBuild).toContain('apps/agents-worker')
+    expect(joinedBuild).toContain('build:cloudflare')
+    expect(joinedBuild).toContain('bundle-slices.mjs')
+
+    const deployDryOut = execFileSync(
+      process.execPath,
+      [path.join(repoRoot, 'scripts/cloudflare/deploy-all.mjs'), '--dry-run'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    )
+    const deployPlan = JSON.parse(deployDryOut) as { executed: boolean; steps: string[] }
+    expect(deployPlan.executed).toBe(false)
+    const joinedDeploy = deployPlan.steps.join('\n')
+    expect(joinedDeploy).toContain('crm-edge-directory')
+    expect(joinedDeploy).toContain('open-mercato-d1')
+    expect(joinedDeploy).toContain('apps/jobs-worker/wrangler.jsonc')
+    expect(joinedDeploy).toContain('apps/agents-worker/wrangler.jsonc')
+    expect(joinedDeploy).toContain('apps/mercato/cloudflare/deploy-ext-and-web.mjs --all')
   })
 })

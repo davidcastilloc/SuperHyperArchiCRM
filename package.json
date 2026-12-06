@@ -139,7 +139,9 @@
     "experiments:dashboard": "node scripts/experiment-dashboard/cli.mjs",
     "test:experiments-dashboard": "node --test scripts/experiment-dashboard/__tests__/*.test.mjs",
     "test:experiments-dashboard:browser": "node --test scripts/experiment-dashboard/__integration__/*.test.mjs",
-    "test:experiments-dashboard:typecheck": "tsc --project scripts/experiment-dashboard/tsconfig.json"
+    "test:experiments-dashboard:typecheck": "tsc --project scripts/experiment-dashboard/tsconfig.json",
+    "cloudflare:build": "node scripts/cloudflare/build-all.mjs",
+    "cloudflare:deploy": "node scripts/cloudflare/deploy-all.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.50",
