@@ -40,18 +40,21 @@ class D1TestDealEntity {
 function createStrictD1Simulator(): { d1: D1DatabaseBindingLike; close: () => void } {
   const sqlite = new DatabaseSync(':memory:')
 
-  function assertAllowedD1Sql(sql: string): void {
-    const trimmed = sql.trim()
-    if (/^(begin|commit|rollback|savepoint|release\s+savepoint)\b/i.test(trimmed)) {
-      throw new Error(`D1_ERROR: Forbidden raw transaction statement in D1: ${trimmed}`)
+    function assertAllowedD1Sql(sql: string, boundCount = 0): void {
+      const trimmed = sql.trim()
+      if (/^(begin|commit|rollback|savepoint|release\s+savepoint)\b/i.test(trimmed)) {
+        throw new Error(`D1_ERROR: Forbidden raw transaction statement in D1: ${trimmed}`)
+      }
+      if (/^pragma\s+foreign_keys\b/i.test(trimmed)) {
+        throw new Error(`SQLITE_AUTH: Forbidden PRAGMA foreign_keys in remote D1: ${trimmed}`)
+      }
+      if (boundCount > 100) {
+        throw new Error(`D1_ERROR: too many SQL variables (${boundCount} > 100)`)
+      }
     }
-    if (/^pragma\s+foreign_keys\b/i.test(trimmed)) {
-      throw new Error(`SQLITE_AUTH: Forbidden PRAGMA foreign_keys in remote D1: ${trimmed}`)
-    }
-  }
 
-  function createStatement(sql: string, boundValues: unknown[] = []): D1PreparedStatementLike {
-    assertAllowedD1Sql(sql)
+    function createStatement(sql: string, boundValues: unknown[] = []): D1PreparedStatementLike {
+      assertAllowedD1Sql(sql, boundValues.length)
     return {
       bind(...values: unknown[]) {
         return createStatement(sql, values)
@@ -347,6 +350,191 @@ describe('Cloudflare D1 MikroORM v7 Driver & Request Scope', () => {
         ['6b6685a4-772b-49a0-a1f6-baa4231c8ab3'],
       )
       expect(notDistinct).toEqual([{ id: '22222222-3333-4444-8555-666666666666' }])
+
+      // 7. Exceeding Cloudflare D1's 100 bound parameters cap (e.g. 386 entity_type IN (?, ?, ...) in query_index/status)
+      const manyIds = Array.from({ length: 150 }, (_, idx) => `entity-${idx}`)
+      manyIds.push('22222222-3333-4444-8555-666666666666')
+      const kysely = (orm.em as unknown as { getKysely: () => any }).getKysely()
+      const largeInRows = await kysely
+        .selectFrom('d1_test_deals')
+        .select(['id', 'title'])
+        .where('id', 'in', manyIds)
+        .execute()
+      expect(largeInRows).toEqual([
+        { id: '22222222-3333-4444-8555-666666666666', title: 'Cloudflare Edge Deal' },
+      ])
+
+      await orm.close(true)
+    } finally {
+      close()
+    }
+  })
+
+  it('normalizes CRM, Workflows, Reconcile, and AI Usage PostgreSQL idioms (::date + interval, timestamp with time zone, COLLATE "C", #>>, unnest, &&, <@, to_regclass, array_agg, jsonb_array_elements) on D1', async () => {
+    const { d1, close } = createStrictD1Simulator()
+    try {
+      const orm = await createCloudflareD1MikroOrm({
+        d1,
+        entities: [D1TestDealEntity],
+      })
+      await d1.exec(sanitizeDdlForCloudflareD1(await orm.schema.getCreateSchemaSQL()))
+      await d1.exec(`
+        CREATE TABLE user_tasks (
+          id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL,
+          organization_id TEXT NOT NULL,
+          assigned_to_roles TEXT NULL,
+          entity_types TEXT NULL,
+          participants TEXT NULL,
+          due_date TEXT NULL
+        );
+      `)
+
+      const conn = orm.em.getConnection()
+      await conn.execute(
+        `INSERT INTO d1_test_deals (id, tenant_id, title, metadata, is_won, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          '33333333-4444-4555-8666-777777777777',
+          'tenant-audit',
+          'Andino Enterprise Renewal',
+          JSON.stringify({ labels: { parentInstanceId: 'parent-wf-1' }, attention: { reason: 'timeout' } }),
+          1,
+          '2026-12-06T15:30:00.000Z',
+        ],
+      )
+      await conn.execute(
+        `INSERT INTO user_tasks (id, tenant_id, organization_id, assigned_to_roles, entity_types, participants, due_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'task-1',
+          'tenant-audit',
+          'org-1',
+          'superadmin,sales_manager',
+          'customers:customer_deal,customers:customer_company_profile',
+          JSON.stringify([{ userId: 'user-abc' }]),
+          null,
+          'task-2',
+          'tenant-audit',
+          'org-1',
+          null,
+          null,
+          '[]',
+          '2026-12-10T00:00:00.000Z',
+        ],
+      )
+
+      // 1. ai_assistant/usage/sessions: ?::date and (?::date + interval '1 day')
+      const sessionCount = await conn.execute<Array<{ total: number }>>(
+        `SELECT count(*)::bigint AS total
+         FROM d1_test_deals
+         WHERE tenant_id = ?
+           AND created_at >= ?::date
+           AND created_at < (?::date + interval '1 day')`,
+        ['tenant-audit', '2026-12-06', '2026-12-06'],
+      )
+      expect(Number(sessionCount[0]?.total)).toBe(1)
+
+      // 2. customers/interactions: timestamp with time zone '...' literal + jsonb_array_elements + jsonb_typeof
+      const sortedInteractions = await conn.execute<Array<{ id: string; __sort_value: string }>>(
+        `SELECT id, coalesce(created_at, timestamp with time zone '9999-12-31T23:59:59.999Z') AS __sort_value
+         FROM d1_test_deals
+         WHERE tenant_id = ?
+         ORDER BY coalesce(created_at, timestamp with time zone '9999-12-31T23:59:59.999Z') ASC`,
+        ['tenant-audit'],
+      )
+      expect(sortedInteractions).toEqual([
+        { id: '33333333-4444-4555-8666-777777777777', __sort_value: '2026-12-06T15:30:00.000Z' },
+      ])
+
+      const participantRows = await conn.execute<Array<{ id: string }>>(
+        `SELECT id FROM user_tasks
+         WHERE exists (
+           SELECT 1
+           FROM jsonb_array_elements(case when jsonb_typeof(participants) = 'array' then participants else '[]'::jsonb end) as attendee
+           WHERE lower(attendee ->> 'userId') = ?
+         )`,
+        ['user-abc'],
+      )
+      expect(participantRows).toEqual([{ id: 'task-1' }])
+
+      // 3. workflows/definitions & work-inbox: COLLATE "C" and NULLS LAST
+      const collated = await conn.execute<Array<{ id: string }>>(
+        `SELECT id FROM user_tasks WHERE tenant_id = ? ORDER BY due_date ASC NULLS LAST, id COLLATE "C" ASC`,
+        ['tenant-audit'],
+      )
+      expect(collated.map((r) => r.id)).toEqual(['task-2', 'task-1'])
+
+      // 4. workflows/instances: #>> JSON path extraction (nested & root '{}')
+      const childInstances = await conn.execute<Array<{ id: string }>>(
+        `SELECT id FROM d1_test_deals
+         WHERE tenant_id = ?
+           AND (metadata #>> '{labels,parentInstanceId}') is not null
+           AND ((metadata -> 'attention' -> 'reason') #>> '{}') = ?`,
+        ['tenant-audit', 'timeout'],
+      )
+      expect(childInstances).toEqual([{ id: '33333333-4444-4555-8666-777777777777' }])
+
+      // 5. workflows/work-inbox: SELECT DISTINCT unnest(entity_types) AS entity_type FROM user_tasks
+      const unnested = await conn.execute<Array<{ entity_type: string }>>(
+        `SELECT DISTINCT unnest(entity_types) AS entity_type FROM user_tasks WHERE tenant_id = ? AND organization_id IN (?)`,
+        ['tenant-audit', 'org-1'],
+      )
+      expect(unnested.map((r) => r.entity_type).sort()).toEqual([
+        'customers:customer_company_profile',
+        'customers:customer_deal',
+      ])
+
+      // 6. workflows/work-inbox: && ($overlap) and <@ ($contained) on text[] columns
+      const overlapRows = await conn.execute<Array<{ id: string }>>(
+        'SELECT `u0`.`id` FROM `user_tasks` AS `u0` WHERE `u0`.`tenant_id` = ? AND `u0`.`assigned_to_roles` && ?',
+        ['tenant-audit', 'superadmin'],
+      )
+      expect(overlapRows).toEqual([{ id: 'task-1' }])
+
+      const containedRows = await conn.execute<Array<{ id: string }>>(
+        'SELECT `u0`.`id` FROM `user_tasks` AS `u0` WHERE `u0`.`tenant_id` = ? AND (`u0`.`entity_types` IS NULL OR `u0`.`entity_types` <@ ?)',
+        ['tenant-audit', 'customers:customer_deal,customers:customer_company_profile,customers:customer_person_profile'],
+      )
+      expect(containedRows.map((r) => r.id).sort()).toEqual(['task-1', 'task-2'])
+
+      // 7. customer_groups/reconcile: standalone to_regclass(?) + (array_agg(...))[1:5]
+      const presentCheck = await conn.execute<Array<{ present: number }>>(
+        'select to_regclass(?) is not null as present',
+        ['nonexistent_optional_table'],
+      )
+      expect(Boolean(presentCheck[0]?.present)).toBe(false)
+
+      const existingCheck = await conn.execute<Array<{ present: number }>>(
+        'select to_regclass(?) is not null as present',
+        ['d1_test_deals'],
+      )
+      expect(Boolean(existingCheck[0]?.present)).toBe(true)
+
+      const aggSample = await conn.execute<Array<{ sample_ids: string }>>(
+        `select (array_agg(t.id::text order by t.id))[1:5] as sample_ids from user_tasks t where t.tenant_id = ?`,
+        ['tenant-audit'],
+      )
+      expect(JSON.parse(aggSample[0]?.sample_ids ?? '[]')).toEqual(['task-1', 'task-2'])
+
+      // 8. entity_indexes.doc JSONB auto-hydration for Kysely search presenter enrichment
+      await d1.exec(`CREATE TABLE entity_indexes (entity_type TEXT, entity_id TEXT, doc TEXT);`)
+      await conn.execute(
+        `INSERT INTO entity_indexes (entity_type, entity_id, doc) VALUES (?, ?, ?)`,
+        ['customers:customer_company_profile', 'comp-1', JSON.stringify({ display_name: 'Grupo Financiero Andino' })],
+      )
+      const kysely = (orm.em as unknown as { getKysely: () => any }).getKysely()
+      const indexRows = await kysely
+        .selectFrom('entity_indexes')
+        .select(['entity_type', 'entity_id', 'doc'])
+        .execute()
+      expect(indexRows).toEqual([
+        {
+          entity_type: 'customers:customer_company_profile',
+          entity_id: 'comp-1',
+          doc: { display_name: 'Grupo Financiero Andino' },
+        },
+      ])
 
       await orm.close(true)
     } finally {

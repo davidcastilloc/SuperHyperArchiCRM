@@ -13,8 +13,11 @@ const esbuild = require(path.join(repoRoot, 'node_modules', 'esbuild'))
 
 process.chdir(appDir)
 
-const { normalizeRuntimeSqlForD1 } = await import(
+const { normalizeRuntimeSqlForD1, inlineExcessD1Parameters, hydrateD1ReaderRows } = await import(
   pathToFileURL(path.join(repoRoot, 'packages/shared/dist/lib/db/d1.js')).href
+)
+const { generateMarkdownFromOpenApi } = await import(
+  pathToFileURL(path.join(repoRoot, 'packages/shared/dist/lib/openapi/index.js')).href
 )
 const { compileConfig, getNormalizedOptions } = await import(
   pathToFileURL(
@@ -150,13 +153,29 @@ function preserveAwilixDiMetadata(keepChunkSet) {
         'parseParameterList)(fn.__awilixSrc || fn.toString())',
       )
     patched = patched.replace(
+      /\blet\s+([A-Z][A-Za-z0-9_$]*)\s*=\s*class\s*\{/g,
+      'let $1 = class $1 {',
+    )
+    patched = patched.replace(
       /\bclass\s+([A-Za-z0-9_$]*(?:Service|Engine|Resolver|Provider|Factory|Manager)(?:\s+extends\s+[A-Za-z0-9_$.]+)?)\s*\{\s*constructor\s*\(([A-Za-z0-9_$,\s]+)\)\s*\{/g,
       (_m, clsHeader, params) =>
         `class ${clsHeader} { static __awilixSrc = ${JSON.stringify(`class { constructor(${params.trim()}) {} }`)}; constructor(${params}) {`,
     )
     patched = patched.replace(
-      /function normalizeRuntimeSqlForD1\(sql\)\s*\{\s*return sql\.replace\([\s\S]*?\}\n/,
-      `${normalizeRuntimeSqlForD1.toString()}\n`,
+      /function normalizeRuntimeSqlForD1\(sql\)\s*\{\s*return sql\.replace\([\s\S]*?\}\r?\n/,
+      `const D1_SAFE_BOUND_PARAM_BUDGET = 80;\n${hydrateD1ReaderRows.toString()}\n${inlineExcessD1Parameters.toString()}\n${normalizeRuntimeSqlForD1.toString()}\n`,
+    )
+    patched = patched.replace(
+      /pg_try_advisory_xact_lock\\s\*\\\(\\s\*hashtextextended/g,
+      'pg_(?:try_)?advisory_xact_lock\\s*\\(\\s*hashtextextended',
+    )
+    patched = patched.replace(
+      /const sql = normalizeRuntimeSqlForD1\(rawSql\);\s*const params = compiledQuery\.parameters\.map\(normalizeD1BindParam\);/g,
+      'const { sql, params } = inlineExcessD1Parameters(normalizeRuntimeSqlForD1(rawSql), compiledQuery.parameters.map(normalizeD1BindParam));',
+    )
+    patched = patched.replace(
+      /if \(isReaderSql\(sql\)\)\s*\{\s*const (res\d*) = await stmt\.all\(\);\s*return \{\s*rows: \1\.results \?\? \[\]\s*\};\s*\}/g,
+      'if (isReaderSql(sql)) { const $1 = await stmt.all(); return { rows: hydrateD1ReaderRows(rawSql, $1.results ?? []) }; }',
     )
     if (patched !== src) fs.writeFileSync(f, patched, 'utf8')
   }
@@ -172,12 +191,17 @@ function filterApiCatchAllShards(routeCode, keepPredicate) {
   )
 }
 
-// Copy generated OpenAPI spec to Static Assets so /api/docs/openapi costs 0 Worker script bytes
+// Copy generated OpenAPI spec + pre-rendered Markdown to Static Assets so /api/docs/openapi & /api/docs/markdown cost 0 Worker script bytes
 const openApiSrc = path.join(appDir, '.mercato', 'generated', 'openapi.generated.json')
 if (fs.existsSync(openApiSrc)) {
   const assetsOutDir = path.join(appDir, '.open-next', 'assets', '_om-assets')
   fs.mkdirSync(assetsOutDir, { recursive: true })
-  fs.copyFileSync(openApiSrc, path.join(assetsOutDir, 'openapi.json'))
+  const prodOrigin = process.env.APP_URL || 'https://mercato-web.pc911itservices.workers.dev'
+  const parsedDoc = JSON.parse(fs.readFileSync(openApiSrc, 'utf8'))
+  parsedDoc.servers = [{ url: prodOrigin, description: 'Cloudflare Workers Edge' }]
+  fs.writeFileSync(path.join(assetsOutDir, 'openapi.json'), JSON.stringify(parsedDoc), 'utf8')
+  const markdownDoc = generateMarkdownFromOpenApi(parsedDoc)
+  fs.writeFileSync(path.join(assetsOutDir, 'openapi.md'), markdownDoc, 'utf8')
 }
 
 const openNextFnDir = path.join(appDir, '.open-next', 'server-functions', 'default')
@@ -204,9 +228,12 @@ const apiShardOnlyRouteFiles = ['app/api/[...slug]/route.js', 'instrumentation.j
 
 const catchAllRel = 'app/api/[...slug]/route.js'
 const origCatchAllCode = fs.readFileSync(path.join(fnServerDir, catchAllRel), 'utf8')
-const coreCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k < 'co')
-const opsCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k >= 'co' && k < 'n')
-const extCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k >= 'n')
+const coreCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k < 'bu' && k !== 'attachments')
+const opsCatchAllCode = filterApiCatchAllShards(
+  origCatchAllCode,
+  (k) => k === 'attachments' || (k >= 'bu' && k < 'p'),
+)
+const extCatchAllCode = filterApiCatchAllShards(origCatchAllCode, (k) => k >= 'p')
 
 const ssrChunks = walkReachableChunks(fnServerDir, ssrRouteFiles)
 const apiCoreChunks = walkReachableChunks(

@@ -74,7 +74,7 @@ export function sanitizeDdlForCloudflareD1(ddl: string): string {
     .replace(/\s+include\s*\([^)]+\)/gi, '')
     .replace(/\s+using\s+(?:gin|gist|btree|hash|brin)\b/gi, '')
     .replace(/\s+(?:jsonb_path_ops|jsonb_ops|gin_trgm_ops|varchar_pattern_ops|text_pattern_ops)\b/gi, '')
-    .replace(/\bcollate\s+"?C"?\b/gi, 'collate BINARY')
+    .replace(/\bcollate\s+(?:"C"|'C'|C\b)/gi, 'collate BINARY')
     .replace(/\bmd5\s*\(\s*([^)]+)\s*\)/gi, 'lower(hex(cast($1 as blob)))')
     .replace(/\bnum_nonnulls\s*\(([^()]+)\)/gi, (_match, argsRaw: string) => {
       const cols = argsRaw
@@ -100,14 +100,47 @@ export function sanitizeDdlForCloudflareD1(ddl: string): string {
  * `date_trunc`, `to_char`, and `INTERVAL '24 hours' * CASE ... END`) into Cloudflare D1 / SQLite syntax.
  */
 export function normalizeRuntimeSqlForD1(sql: string): string {
+  const uuidExpr =
+    "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))))"
   const infoSchemaTablesSubquery =
     "(select 'public' as \"table_schema\", name as \"table_name\", 'BASE TABLE' as \"table_type\" from sqlite_master where type in ('table', 'view'))"
   const infoSchemaColumnsSubquery =
     "(select 'public' as \"table_schema\", m.name as \"table_name\", p.name as \"column_name\", lower(p.type) as \"data_type\" from sqlite_master as m join pragma_table_info(m.name) as p where m.type in ('table', 'view'))"
+  const toJsonArrayExpr = (colRef: string): string =>
+    `(CASE WHEN ${colRef} IS NULL OR ${colRef} = '' OR ${colRef} = '{}' OR ${colRef} = '[]' THEN '[]' WHEN json_valid(${colRef}) AND json_type(${colRef}) = 'array' THEN ${colRef} ELSE '["' || replace(replace(replace(replace(${colRef}, '{', ''), '}', ''), '"', ''), ',', '","') || '"]' END)`
 
   return sql
     .replace(/\bILIKE\b/gi, 'LIKE')
-    .replace(/::(?:jsonb|json|text|uuid|varchar|timestamptz|timestamp|integer|int|bigint|numeric|boolean)\b(\[\])?/gi, '')
+    .replace(
+      /::(?:jsonb|json|text|uuid|varchar|char|timestamptz|timestamp|date|time|integer|int8|int4|int2|int|bigint|smallint|numeric|decimal|double\s+precision|float8|float4|float|real|boolean|bool|regclass|bytea)\b(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\[\])?/gi,
+      '',
+    )
+    .replace(
+      /\b(?:timestamp\s+(?:with|without)\s+time\s+zone|timestamptz)\s+('(?:[^']|'')*')/gi,
+      '$1',
+    )
+    .replace(/\bcollate\s+(?:"C"|'C'|C\b)/gi, 'COLLATE BINARY')
+    .replace(/\b(?:gen_random_uuid|uuid_generate_v4)\s*\(\s*\)/gi, uuidExpr)
+    .replace(/\bleast\s*\(/gi, 'min(')
+    .replace(/\bgreatest\s*\(/gi, 'max(')
+    .replace(/\bjsonb_typeof\s*\(/gi, 'json_type(')
+    .replace(
+      /\bfrom\s+jsonb?_array_elements(?:_text)?\s*\(((?:[^()]|\([^()]*\))+)\)\s+as\s+([`"']?\w+[`"']?)(?:\s*\(\s*[`"']?\w+[`"']?\s*\))?/gi,
+      'from (select value as $2 from json_each($1))',
+    )
+    .replace(
+      /\bSELECT\s+DISTINCT\s+unnest\s*\(\s*([`"']?\w+[`"']?)\s*\)\s+AS\s+([`"']?\w+[`"']?)\s+FROM\s+([`"']?\w+[`"']?)/gi,
+      (_m, col: string, alias: string, tbl: string) =>
+        `SELECT DISTINCT _unnest.value AS ${alias} FROM ${tbl}, json_each(${toJsonArrayExpr(`${tbl}.${col}`)}) AS _unnest`,
+    )
+    .replace(
+      /\(\s*array_agg\s*\(\s*([^()]+?)(?:\s+order\s+by\s+[^()]+)?\s*\)\s*\)\s*\[\s*\d+\s*:\s*\d+\s*\]/gi,
+      'json_group_array($1)',
+    )
+    .replace(
+      /\barray_remove\s*\(\s*array_agg\s*\(\s*DISTINCT\s+([^()]+)\)\s*,\s*NULL\s*\)/gi,
+      'json_group_array(DISTINCT $1)',
+    )
     .replace(/\bcurrent_schema\s*\(\s*\)/gi, "'public'")
     .replace(/\bnow\s*\(\s*\)/gi, 'CURRENT_TIMESTAMP')
     .replace(/\bis\s+not\s+distinct\s+from\b/gi, 'IS')
@@ -115,6 +148,10 @@ export function normalizeRuntimeSqlForD1(sql: string): string {
     .replace(
       /\(\s*select\s+nspname\s+from\s+pg_namespace\s+where\s+oid\s*=\s*\(\s*select\s+relnamespace\s+from\s+pg_class\s+where\s+oid\s*=\s*to_regclass\s*\(\s*(\?|\$\d+|'(?:[^']|'')*')\s*\)\s*\)\s*\)/gi,
       "(CASE WHEN $1 IS NOT NULL THEN 'public' ELSE 'public' END)",
+    )
+    .replace(
+      /\bto_regclass\s*\(\s*(\?|\$\d+|'(?:[^']|'')*')\s*\)/gi,
+      "(select name from sqlite_master where type in ('table', 'view') and name = replace(replace($1, 'public.', ''), '\"', '') limit 1)",
     )
     .replace(
       /(?:"information_schema"\."tables"|`information_schema`\.`tables`|information_schema\.tables)(\s+(?:where|order|group|limit)\b|\s*$)/gi,
@@ -147,12 +184,37 @@ export function normalizeRuntimeSqlForD1(sql: string): string {
     )
     .replace(/\bdate_trunc\s*\(\s*'milliseconds'\s*,\s*([^)]+)\)/gi, '$1')
     .replace(
+      /\(\s*(\?|\$\d+|'(?:[^']|'')*'|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*([+-])\s*interval\s+'(\d+)\s+(day|days|hour|hours|minute|minutes|second|seconds|month|months|year|years)'\s*\)/gi,
+      "strftime('%Y-%m-%dT%H:%M:%fZ', $1, '$2$3 $4')",
+    )
+    .replace(
       /(COALESCE\s*\([^)]+\)|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*<\s*(\?|\$\d+|'(?:[^']|'')*')\s*-\s*INTERVAL\s+'24 hours'\s*\*\s*(CASE\b[\s\S]*?\bEND)/gi,
       "(CASE WHEN typeof($1) = 'integer' THEN ($1) / 1000.0 ELSE unixepoch($1) END) < (unixepoch($2) - 86400.0 * ($3))",
     )
     .replace(
       /((?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*=\s*ANY\s*\(\s*(\?|\$\d+|'(?:[^']|'')*')\s*\)/gi,
       "(',' || replace(replace(replace(replace(replace($2, '{', ''), '}', ''), '[', ''), ']', ''), '\"', '') || ',') LIKE ('%,' || $1 || ',%')",
+    )
+    .replace(
+      /(\((?:[^()]|\([^()]*\))+\)|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*#>>\s*'\{([^}]*)\}'/g,
+      (_m, lhs: string, rawPath: string) => {
+        const parts = rawPath
+          .split(',')
+          .map((p) => p.trim())
+          .filter((p) => p.length > 0)
+        const jsonPath = parts.length === 0 ? '$' : `$.${parts.join('.')}`
+        return `json_extract(${lhs}, '${jsonPath}')`
+      },
+    )
+    .replace(
+      /(\([^()]+\)|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*&&\s*(\?|\$\d+|'(?:[^']|'')*')/g,
+      (_m, lhs: string, rhs: string) =>
+        `EXISTS (SELECT 1 FROM (SELECT ${lhs} AS _lhs, ${rhs} AS _rhs) AS _ov, json_each(${toJsonArrayExpr('_ov._lhs')}) AS _ol, json_each(${toJsonArrayExpr('_ov._rhs')}) AS _or WHERE _ol.value = _or.value)`,
+    )
+    .replace(
+      /(\([^()]+\)|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*<@\s*(\?|\$\d+|'(?:[^']|'')*')/g,
+      (_m, lhs: string, rhs: string) =>
+        `EXISTS (SELECT 1 FROM (SELECT ${lhs} AS _lhs, ${rhs} AS _rhs) AS _ct WHERE _ct._lhs IS NOT NULL AND NOT EXISTS (SELECT 1 FROM json_each(${toJsonArrayExpr('_ct._lhs')}) AS _cl WHERE NOT EXISTS (SELECT 1 FROM json_each(${toJsonArrayExpr('_ct._rhs')}) AS _cr WHERE _cr.value = _cl.value)))`,
     )
     .replace(
       /(\([^()]+\)|(?:["`]\w+["`]\.)?["`]?\w+["`]?)\s*@>\s*(\?|\$\d+|'(?:[^']|'')*')/gi,
@@ -182,7 +244,95 @@ function isReaderSql(sql: string): boolean {
 }
 
 const ADVISORY_LOCK_QUERY_RE =
-  /pg_try_advisory_xact_lock\s*\(\s*hashtextextended\s*\(\s*(?:\?|'((?:[^']|'')*)')\s*,\s*0\s*\)\s*\)/i
+  /pg_(?:try_)?advisory_xact_lock\s*\(\s*hashtextextended\s*\(\s*(?:\?|'((?:[^']|'')*)')\s*,\s*0\s*\)\s*\)/i
+
+const D1_SAFE_BOUND_PARAM_BUDGET = 80
+
+export function hydrateD1ReaderRows<TRow>(rawSql: string, rows: TRow[]): TRow[] {
+  if (rows.length === 0 || !/\bentity_indexes\b/i.test(rawSql)) return rows
+  return rows.map((row) => {
+    if (row && typeof row === 'object' && 'doc' in (row as Record<string, unknown>)) {
+      const docVal = (row as Record<string, unknown>).doc
+      if (typeof docVal === 'string') {
+        try {
+          return { ...(row as Record<string, unknown>), doc: JSON.parse(docVal) } as unknown as TRow
+        } catch {
+          return row
+        }
+      }
+    }
+    return row
+  })
+}
+
+export function inlineExcessD1Parameters(
+  sql: string,
+  params: readonly unknown[],
+): { readonly sql: string; readonly params: unknown[] } {
+  if (params.length <= D1_SAFE_BOUND_PARAM_BUDGET || /\?\d/.test(sql)) {
+    return { sql, params: [...params] }
+  }
+
+  let paramIdx = 0
+  const keptParams: unknown[] = []
+  let out = ''
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]!
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch
+      out += ch
+      i += 1
+      while (i < sql.length) {
+        const cur = sql[i]!
+        out += cur
+        i += 1
+        if (cur === quote) {
+          if (i < sql.length && sql[i] === quote) {
+            out += sql[i]!
+            i += 1
+          } else {
+            break
+          }
+        }
+      }
+      continue
+    }
+
+    if (ch === '?' && paramIdx < params.length) {
+      const value = params[paramIdx++]
+      const canInline =
+        keptParams.length >= D1_SAFE_BOUND_PARAM_BUDGET &&
+        !(value instanceof Uint8Array) &&
+        !ArrayBuffer.isView(value)
+
+      if (!canInline) {
+        keptParams.push(value)
+        out += '?'
+      } else if (value === null || value === undefined) {
+        out += 'NULL'
+      } else if (typeof value === 'number' && Number.isFinite(value)) {
+        out += String(value)
+      } else if (typeof value === 'boolean') {
+        out += value ? '1' : '0'
+      } else {
+        const str = String(value).replace(/\0/g, '').replace(/'/g, "''")
+        out += `'${str}'`
+      }
+      i += 1
+      continue
+    }
+
+    out += ch
+    i += 1
+  }
+
+  while (paramIdx < params.length) {
+    keptParams.push(params[paramIdx++])
+  }
+
+  return { sql: out, params: keptParams }
+}
 
 const initializedLockTableDbs = new WeakSet<D1DatabaseBindingLike>()
 
@@ -248,15 +398,16 @@ class CloudflareD1KyselyConnection implements DatabaseConnection {
       }
     }
 
-    const sql = normalizeRuntimeSqlForD1(rawSql)
-    const params = compiledQuery.parameters.map(normalizeD1BindParam)
+    const normalizedSql = normalizeRuntimeSqlForD1(rawSql)
+    const normalizedParams = compiledQuery.parameters.map(normalizeD1BindParam)
+    const { sql, params } = inlineExcessD1Parameters(normalizedSql, normalizedParams)
     const baseStmt = this.d1.prepare(sql)
     const stmt = params.length > 0 ? baseStmt.bind(...params) : baseStmt
 
     if (isReaderSql(sql)) {
       const res = await stmt.all<TRow>()
       return {
-        rows: res.results ?? [],
+        rows: hydrateD1ReaderRows(rawSql, res.results ?? []),
       }
     }
 

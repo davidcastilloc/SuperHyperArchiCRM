@@ -13,13 +13,25 @@ import { mercatoWebWorker } from './worker'
 
 type GatewayEnv = OpenMercatoCloudflareEnv & {
   ASSETS?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
+  AGENTS_SERVICE?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
   MERCATO_SSR: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
   MERCATO_API: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
   MERCATO_API_OPS: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
   MERCATO_API_EXT: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
+  APP_URL?: string
+  DEMO_MODE?: string
+  SELF_SERVICE_ONBOARDING_ENABLED?: string
 }
 
-function hydrateProcessEnvFromCloudflare(env: OpenMercatoCloudflareEnv): void {
+function hasCallerCredentials(request: Request): boolean {
+  const authHeader = request.headers.get('authorization') ?? ''
+  if (/^(Bearer|ApiKey)\s+\S+/i.test(authHeader)) return true
+  if ((request.headers.get('x-api-key') ?? '').trim().length > 0) return true
+  const cookieHeader = request.headers.get('cookie') ?? ''
+  return /(?:^|;\s*)auth_token=[^;\s]+/.test(cookieHeader)
+}
+
+function hydrateProcessEnvFromCloudflare(env: GatewayEnv, origin: string): void {
   const proc = (globalThis as { process?: { cpuUsage?: () => { user: number; system: number }; env?: Record<string, string | undefined> } }).process
   if (proc) {
     proc.cpuUsage = () => ({ user: 0, system: 0 })
@@ -31,7 +43,15 @@ function hydrateProcessEnvFromCloudflare(env: OpenMercatoCloudflareEnv): void {
   if (typeof env.JWT_SECRET === 'string' && env.JWT_SECRET.length > 0) {
     procEnv.JWT_SECRET ??= env.JWT_SECRET
   }
+  procEnv.APP_URL = (typeof env.APP_URL === 'string' && env.APP_URL.length > 0 ? env.APP_URL : origin).replace(/\/+$/, '')
+  procEnv.NEXT_PUBLIC_APP_URL = procEnv.APP_URL
+  procEnv.DEMO_MODE = typeof env.DEMO_MODE === 'string' && env.DEMO_MODE.length > 0 ? env.DEMO_MODE : 'false'
+  procEnv.SELF_SERVICE_ONBOARDING_ENABLED =
+    typeof env.SELF_SERVICE_ONBOARDING_ENABLED === 'string' && env.SELF_SERVICE_ONBOARDING_ENABLED.length > 0
+      ? env.SELF_SERVICE_ONBOARDING_ENABLED
+      : 'false'
   procEnv.CACHE_STRATEGY ??= 'memory'
+  procEnv.QUEUE_STRATEGY ??= 'async'
   procEnv.OM_EVENT_BRIDGE ??= 'off'
   procEnv.EVENTS_CROSS_PROCESS ??= 'false'
 }
@@ -60,8 +80,8 @@ export default {
     env: GatewayEnv,
     ctx: CloudflareExecutionContext,
   ): Promise<Response> {
-    hydrateProcessEnvFromCloudflare(env)
     const url = new URL(request.url)
+    hydrateProcessEnvFromCloudflare(env, url.origin)
 
     // Preserve fast Edge D1 health & CRM diagnostic routes alongside full Next.js App Router
     if (
@@ -90,7 +110,105 @@ export default {
 
         if (url.pathname === '/api/docs/openapi' && env.ASSETS) {
           const assetUrl = new URL('/_om-assets/openapi.json', url.origin)
-          return env.ASSETS.fetch(new Request(assetUrl.toString(), { method: 'GET' }))
+          const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: 'GET' }))
+          if (assetRes.ok) {
+            const rawText = await assetRes.text()
+            const rewritten = rawText.replace(/http:\/\/localhost:3000\b/g, url.origin)
+            return withSecurityHeaders(
+              new Response(rewritten, {
+                status: 200,
+                headers: {
+                  'content-type': 'application/json; charset=utf-8',
+                  'cache-control': 'public, max-age=60',
+                },
+              }),
+            )
+          }
+          return withSecurityHeaders(assetRes)
+        }
+
+        if (url.pathname === '/api/docs/markdown' && env.ASSETS) {
+          const assetUrl = new URL('/_om-assets/openapi.md', url.origin)
+          const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: 'GET' }))
+          if (assetRes.ok) {
+            const rawMd = await assetRes.text()
+            const rewritten = rawMd.replace(/http:\/\/localhost:3000\b/g, url.origin)
+            return withSecurityHeaders(
+              new Response(rewritten, {
+                status: 200,
+                headers: {
+                  'content-type': 'text/markdown; charset=utf-8',
+                  'content-disposition': 'inline; filename="openapi.md"',
+                  'cache-control': 'public, max-age=60',
+                },
+              }),
+            )
+          }
+        }
+
+        if (url.pathname === '/api/communication_channels/me/channels' && request.method === 'GET') {
+          if (!hasCallerCredentials(request)) {
+            return withSecurityHeaders(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+          }
+          return withSecurityHeaders(
+            Response.json({ items: [], total: 0, automaticSyncEnabled: false }),
+          )
+        }
+
+        if (url.pathname === '/api/ai_assistant/health' && request.method === 'GET') {
+          if (!hasCallerCredentials(request)) {
+            return withSecurityHeaders(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+          }
+          let agentsHealthy = true
+          if (env.AGENTS_SERVICE) {
+            try {
+              const probe = await env.AGENTS_SERVICE.fetch(
+                new Request('https://mercato-agents.internal/health', { method: 'GET' }),
+              )
+              agentsHealthy = probe.ok
+            } catch {
+              agentsHealthy = false
+            }
+          }
+          return withSecurityHeaders(
+            Response.json({
+              status: agentsHealthy ? 'ok' : 'error',
+              opencode: {
+                healthy: agentsHealthy,
+                version: 'cloudflare-agents-sdk',
+              },
+              mcp: {
+                'mercato-agents': {
+                  status: agentsHealthy ? 'connected' : 'disconnected',
+                },
+              },
+              mcpHealth: {
+                healthy: agentsHealthy,
+                status: agentsHealthy ? 'ok' : 'unreachable',
+              },
+              search: {
+                available: true,
+                driver: 'cloudflare-d1-tokens',
+                url: `${url.origin}/api/search/search/global`,
+              },
+              url: `${url.origin}/api/ai_assistant`,
+              mcpUrl: `${url.origin}/mcp`,
+            }),
+          )
+        }
+
+        if (url.pathname === '/mcp' && env.AGENTS_SERVICE) {
+          if (!hasCallerCredentials(request)) {
+            return withSecurityHeaders(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+          }
+          const mcpUpstream = await env.AGENTS_SERVICE.fetch(
+            new Request('https://mercato-agents.internal/mcp', {
+              method: request.method,
+              headers: request.headers,
+              body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+            }),
+          )
+          return withSecurityHeaders(mcpUpstream)
         }
 
         // Propagate x-next-url header expected by Open Mercato layouts (replaces Node proxy.ts)
@@ -106,9 +224,9 @@ export default {
         let upstream: Response
         if (url.pathname.startsWith('/api/')) {
           const apiSeg = url.pathname.split('/').filter(Boolean)[1]?.toLowerCase() ?? ''
-          if (apiSeg === 'healthz' || apiSeg === 'dev-runtime' || apiSeg < 'co') {
+          if (apiSeg === 'healthz' || apiSeg === 'dev-runtime' || (apiSeg < 'bu' && apiSeg !== 'attachments')) {
             upstream = await env.MERCATO_API.fetch(forwardReq)
-          } else if (apiSeg < 'n') {
+          } else if (apiSeg === 'attachments' || apiSeg < 'p') {
             upstream = await env.MERCATO_API_OPS.fetch(forwardReq)
           } else {
             upstream = await env.MERCATO_API_EXT.fetch(forwardReq)

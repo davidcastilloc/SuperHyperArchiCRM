@@ -137,6 +137,8 @@ export const jobsWorker = {
     await runWithCloudflareContext({ env, ctx }, async () => {
       await dispatchCloudflareQueueBatch(batch, {
         handlers: buildActiveQueueHandlers(),
+        defaultHandler: async () => 'ack',
+        d1: env.CRM_DB,
       })
     })
   },

@@ -100,7 +100,11 @@
   },
   "vars": {
     "OPEN_MERCATO_RUNTIME": "cloudflare",
+    "APP_URL": "https://mercato-web.pc911itservices.workers.dev",
+    "DEMO_MODE": "false",
+    "SELF_SERVICE_ONBOARDING_ENABLED": "false",
     "CACHE_STRATEGY": "memory",
+    "QUEUE_STRATEGY": "async",
     "TENANT_DATA_ENCRYPTION": "false",
     "AI_GATEWAY_ID": "open-mercato-crm"
   }

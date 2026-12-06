@@ -29,12 +29,14 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
     [
       "import 'reflect-metadata'",
       "import { registerGlobalD1CompiledFunctions } from '@open-mercato/shared/lib/db/d1'",
+      "import { registerCloudflareDefaultAsyncQueueProvider } from '@open-mercato/queue-provider-cloudflare'",
       "import { d1AllEntitiesCompiledFunctions } from '../.mercato/generated/d1-compiled-functions.generated.mjs'",
       '// @ts-expect-error',
       "import { runWithCloudflareRequestContext } from '../.open-next/cloudflare/init.js'",
       '// @ts-expect-error',
       `import { handler } from '../.open-next/split/${handlerFile}'`,
       'registerGlobalD1CompiledFunctions(d1AllEntitiesCompiledFunctions)',
+      'registerCloudflareDefaultAsyncQueueProvider()',
       'export { handler, runWithCloudflareRequestContext }',
       '',
     ].join('\n'),
@@ -69,7 +71,30 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
       contents: `
         import { runWithCloudflareContext } from '@open-mercato/cloudflare-runtime'
         let cached = null
-        function hydrateProcessEnv(env) {
+        let activeKvRef = null
+        let fetchHookInstalled = false
+        function ensureInternalDocsFetchHook() {
+          if (fetchHookInstalled) return
+          const origFetch = globalThis.fetch.bind(globalThis)
+          globalThis.fetch = async (input, init) => {
+            try {
+              const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+              const parsed = new URL(rawUrl)
+              if (parsed.pathname === '/api/docs/openapi' && activeKvRef) {
+                const spec = await activeKvRef.get('_om:openapi:v1')
+                if (spec) {
+                  return new Response(spec, {
+                    status: 200,
+                    headers: { 'content-type': 'application/json; charset=utf-8' },
+                  })
+                }
+              }
+            } catch {}
+            return origFetch(input, init)
+          }
+          fetchHookInstalled = true
+        }
+        function hydrateProcessEnv(env, origin) {
           if (globalThis.process) {
             globalThis.process.cpuUsage = () => ({ user: 0, system: 0 })
           }
@@ -80,13 +105,23 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
           if (typeof env.JWT_SECRET === 'string' && env.JWT_SECRET.length > 0) {
             procEnv.JWT_SECRET ??= env.JWT_SECRET
           }
+          procEnv.APP_URL = (typeof env.APP_URL === 'string' && env.APP_URL.length > 0 ? env.APP_URL : origin).replace(/\\/+$/, '')
+          procEnv.NEXT_PUBLIC_APP_URL = procEnv.APP_URL
+          procEnv.DEMO_MODE = typeof env.DEMO_MODE === 'string' && env.DEMO_MODE.length > 0 ? env.DEMO_MODE : 'false'
+          procEnv.SELF_SERVICE_ONBOARDING_ENABLED =
+            typeof env.SELF_SERVICE_ONBOARDING_ENABLED === 'string' && env.SELF_SERVICE_ONBOARDING_ENABLED.length > 0
+              ? env.SELF_SERVICE_ONBOARDING_ENABLED
+              : 'false'
           procEnv.CACHE_STRATEGY ??= 'memory'
+          procEnv.QUEUE_STRATEGY ??= 'async'
           procEnv.OM_EVENT_BRIDGE ??= 'off'
           procEnv.EVENTS_CROSS_PROCESS ??= 'false'
         }
         export default {
           async fetch(request, env, ctx) {
-            hydrateProcessEnv(env)
+            activeKvRef = env.CACHE_KV ?? null
+            ensureInternalDocsFetchHook()
+            hydrateProcessEnv(env, new URL(request.url).origin)
             cached ??= await import('./payload.mjs')
             return runWithCloudflareContext({ env, ctx }, () =>
               cached.runWithCloudflareRequestContext(request, env, ctx, () =>
@@ -120,6 +155,27 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
     { cwd: appDir, stdio: 'inherit', env },
   )
   if (dep.status !== 0) process.exit(dep.status ?? 1)
+}
+
+const openApiAssetPath = path.join(appDir, '.open-next', 'assets', '_om-assets', 'openapi.json')
+if (fs.existsSync(openApiAssetPath)) {
+  const kvPut = spawnSync(
+    process.execPath,
+    [
+      wranglerCli,
+      'kv',
+      'key',
+      'put',
+      '_om:openapi:v1',
+      '--path',
+      openApiAssetPath,
+      '--namespace-id',
+      '724114ad0680481a8a6f4112704131a7',
+      '--remote',
+    ],
+    { cwd: appDir, stdio: 'inherit', env },
+  )
+  if (kvPut.status !== 0) process.exit(kvPut.status ?? 1)
 }
 
 if (deployAll) {

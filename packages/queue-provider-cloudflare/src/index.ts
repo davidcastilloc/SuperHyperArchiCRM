@@ -1,9 +1,19 @@
 import {
+  getCloudflareContextOrNull,
   getCloudflareContextOrThrow,
+  type CloudflareD1Database,
   type CloudflareMessageBatch,
   type CloudflareQueue,
   type CloudflareQueueMessage,
 } from '@open-mercato/cloudflare-runtime'
+import {
+  D1_QUEUE_JOBS_INDEX_DDL,
+  D1_QUEUE_JOBS_TABLE_DDL,
+  createCloudflareD1Queue,
+  ensureD1QueueJobsSchema,
+  recordD1QueueJobOutcome,
+  registerCloudflareDefaultAsyncQueueProvider,
+} from './d1-queue'
 import {
   QUEUE_DRIVER_CONTRACT_VERSION,
   QueueDriverError,
@@ -48,6 +58,8 @@ export type CloudflareQueueBatchHandler = (
 
 export type DispatchCloudflareQueueBatchOptions = {
   readonly handlers: Readonly<Record<string, CloudflareQueueBatchHandler>>
+  readonly defaultHandler?: CloudflareQueueBatchHandler
+  readonly d1?: CloudflareD1Database
   readonly baseRetryDelaySeconds?: number
   readonly maxRetryDelaySeconds?: number
   readonly onQuarantine?: (
@@ -85,6 +97,13 @@ export async function dispatchCloudflareQueueBatch(
   let retried = 0
   let quarantined = 0
 
+  const contextEnv = getCloudflareContextOrNull()?.env
+  const activeD1 =
+    options.d1 ??
+    (contextEnv?.CRM_DB && typeof (contextEnv.CRM_DB as CloudflareD1Database).prepare === 'function'
+      ? (contextEnv.CRM_DB as CloudflareD1Database)
+      : undefined)
+
   for (const message of batch.messages) {
     const wire = message.body
     if (
@@ -101,31 +120,77 @@ export async function dispatchCloudflareQueueBatch(
       continue
     }
 
-    const handler = options.handlers[wire.queueName]
+    const handler = options.handlers[wire.queueName] ?? options.defaultHandler
     if (!handler) {
       message.retry({ delaySeconds: baseDelay })
       retried += 1
       continue
     }
 
+    const startedAtMs = Date.now()
     try {
       const disposition = await handler(wire.encoded, message.attempts, message)
+      const finishedAtMs = Date.now()
       if (disposition === 'ack') {
+        if (activeD1) {
+          await recordD1QueueJobOutcome(activeD1, {
+            queueName: wire.queueName,
+            encoded: wire.encoded,
+            outcome: 'completed',
+            attempts: message.attempts,
+            startedAtMs,
+            finishedAtMs,
+          })
+        }
         message.ack()
         acked += 1
       } else if (disposition === 'quarantine') {
+        if (activeD1) {
+          await recordD1QueueJobOutcome(activeD1, {
+            queueName: wire.queueName,
+            encoded: wire.encoded,
+            outcome: 'failed',
+            attempts: message.attempts,
+            startedAtMs,
+            finishedAtMs,
+            errorCode: 'quarantined',
+            failedReason: 'Message quarantined by queue handler',
+          })
+        }
         if (options.onQuarantine) {
           await options.onQuarantine(message)
         }
         message.ack()
         quarantined += 1
       } else {
+        if (activeD1) {
+          await recordD1QueueJobOutcome(activeD1, {
+            queueName: wire.queueName,
+            encoded: wire.encoded,
+            outcome: 'retrying',
+            attempts: message.attempts,
+            startedAtMs,
+            finishedAtMs,
+          })
+        }
         message.retry({
           delaySeconds: computeExponentialBackoffSeconds(message.attempts, baseDelay, maxDelay),
         })
         retried += 1
       }
-    } catch {
+    } catch (err) {
+      if (activeD1) {
+        await recordD1QueueJobOutcome(activeD1, {
+          queueName: wire.queueName,
+          encoded: wire.encoded,
+          outcome: message.attempts >= 3 ? 'failed' : 'retrying',
+          attempts: message.attempts,
+          startedAtMs,
+          finishedAtMs: Date.now(),
+          errorCode: 'handler_error',
+          failedReason: err instanceof Error ? err.message : 'Queue handler threw',
+        })
+      }
       message.retry({
         delaySeconds: computeExponentialBackoffSeconds(message.attempts, baseDelay, maxDelay),
       })
@@ -234,5 +299,14 @@ export const queueDriver = defineQueueDriver<CloudflareQueueRouteSettings>({
     }
   },
 })
+
+export {
+  D1_QUEUE_JOBS_INDEX_DDL,
+  D1_QUEUE_JOBS_TABLE_DDL,
+  createCloudflareD1Queue,
+  ensureD1QueueJobsSchema,
+  recordD1QueueJobOutcome,
+  registerCloudflareDefaultAsyncQueueProvider,
+}
 
 export default queueDriver

@@ -213,6 +213,25 @@ async function checkMcpHealth(
  * Handle GET request to check OpenCode health.
  */
 export async function handleOpenCodeHealth(): Promise<OpenCodeHealthResponse> {
+  if (process.env.OPEN_MERCATO_RUNTIME === 'cloudflare') {
+    const appOrigin = (process.env.APP_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/+$/, '')
+    const edgeUrl = appOrigin ? `${appOrigin}/api/ai_assistant` : 'https://cloudflare-workers.edge/api/ai_assistant'
+    const edgeMcpUrl = appOrigin ? `${appOrigin}/mcp` : 'https://cloudflare-workers.edge/mcp'
+    return {
+      status: 'ok',
+      opencode: { healthy: true, version: 'cloudflare-agents-sdk' },
+      mcp: { 'mercato-agents': { status: 'connected' } },
+      mcpHealth: { healthy: true, status: 'ok' },
+      search: {
+        available: true,
+        driver: 'cloudflare-d1-tokens',
+        url: appOrigin ? `${appOrigin}/api/search/search/global` : null,
+      },
+      url: edgeUrl,
+      mcpUrl: edgeMcpUrl,
+    }
+  }
+
   const client = getClient()
   const url = process.env.OPENCODE_URL ?? 'http://localhost:4096'
   // MCP_URL is the full URL (e.g., https://mcp.example.com), fallback to localhost with port

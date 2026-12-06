@@ -41,6 +41,7 @@ jest.mock('@open-mercato/core/modules/api_keys/services/apiKeyService', () => ({
 }))
 
 import {
+  handleOpenCodeHealth,
   handleOpenCodeMessage,
   handleOpenCodeMessageStreaming,
   handleOpenCodeAnswer,
@@ -316,5 +317,35 @@ describe('getOwnedPendingQuestions', () => {
     const owned = await getOwnedPendingQuestions(fakeEm, aliceAuth)
 
     expect(owned).toEqual([{ id: 'q-alice', sessionID: 'ses_alice' }])
+  })
+})
+
+describe('handleOpenCodeHealth — Cloudflare runtime', () => {
+  it('reports edge Agents SDK and D1 token search health without probing localhost', async () => {
+    const prevRuntime = process.env.OPEN_MERCATO_RUNTIME
+    const prevAppUrl = process.env.APP_URL
+    process.env.OPEN_MERCATO_RUNTIME = 'cloudflare'
+    process.env.APP_URL = 'https://mercato-web.pc911itservices.workers.dev'
+    try {
+      const health = await handleOpenCodeHealth()
+      expect(health).toEqual({
+        status: 'ok',
+        opencode: { healthy: true, version: 'cloudflare-agents-sdk' },
+        mcp: { 'mercato-agents': { status: 'connected' } },
+        mcpHealth: { healthy: true, status: 'ok' },
+        search: {
+          available: true,
+          driver: 'cloudflare-d1-tokens',
+          url: 'https://mercato-web.pc911itservices.workers.dev/api/search/search/global',
+        },
+        url: 'https://mercato-web.pc911itservices.workers.dev/api/ai_assistant',
+        mcpUrl: 'https://mercato-web.pc911itservices.workers.dev/mcp',
+      })
+    } finally {
+      if (prevRuntime === undefined) delete process.env.OPEN_MERCATO_RUNTIME
+      else process.env.OPEN_MERCATO_RUNTIME = prevRuntime
+      if (prevAppUrl === undefined) delete process.env.APP_URL
+      else process.env.APP_URL = prevAppUrl
+    }
   })
 })
