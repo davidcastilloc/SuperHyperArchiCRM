@@ -12,6 +12,7 @@ import {
   resolveRequestTenantD1,
   toTenantUnavailableResponse,
 } from '../../cloudflare/request-tenant-d1'
+import { tryServeEdgeFastPath } from '../../cloudflare/edge-fast-paths'
 
 function signTestStaffJwt(payload: Record<string, unknown>, baseSecret: string): string {
   const b64url = (input: Buffer | string) =>
@@ -216,5 +217,15 @@ describe('Production /start gate and credential rotation guard', () => {
       sharedSqlite.close()
       alphaSqlite.close()
     }
+  })
+
+  it('routes unauthenticated HEAD / directly to 307 /login when OM_ENABLE_START_PAGE is false', async () => {
+    const result = await tryServeEdgeFastPath({
+      request: new Request(`${origin}/`, { method: 'HEAD' }),
+      env: { OM_ENABLE_START_PAGE: 'false' },
+      ctx: { waitUntil() {}, passThroughOnException() {} },
+    })
+    expect(result?.response.status).toBe(307)
+    expect(result?.response.headers.get('location')).toBe(`${origin}/login`)
   })
 })

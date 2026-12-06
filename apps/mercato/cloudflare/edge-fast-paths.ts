@@ -3996,14 +3996,18 @@ export async function tryServeEdgeFastPath(params: {
   const url = new URL(request.url)
   const { pathname } = url
 
-  if (method !== 'GET' && !(method === 'POST' && pathname === '/api/auth/feature-check')) {
+  if (
+    method !== 'GET' &&
+    !(method === 'HEAD' && pathname === '/') &&
+    !(method === 'POST' && pathname === '/api/auth/feature-check')
+  ) {
     return null
   }
 
   const cookies = readCookieMap(request.headers.get('cookie'))
 
   // 0. Root `/` Pure Router Redirect (< 2ms instead of 2.5s cold SSR)
-  if (method === 'GET' && pathname === '/' && !hasApiKeyHeader(request)) {
+  if ((method === 'GET' || method === 'HEAD') && pathname === '/' && !hasApiKeyHeader(request)) {
     const rscVariant = computeRscVariantKey(request, url)
     if (!rscVariant) {
       try {
