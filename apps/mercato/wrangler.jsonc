@@ -31,14 +31,14 @@
     {
       "binding": "CRM_EDGE_DIRECTORY",
       "database_name": "crm-edge-directory",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "ce0eb2eb-802c-4470-862c-b9150161559e",
       "migrations_dir": "../../packages/cloudflare-runtime/migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "CACHE_KV",
-      "id": "00000000000000000000000000000000"
+      "id": "724114ad0680481a8a6f4112704131a7"
     }
   ],
   "r2_buckets": [
