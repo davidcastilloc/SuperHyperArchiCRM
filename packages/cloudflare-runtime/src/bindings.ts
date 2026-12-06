@@ -292,8 +292,9 @@ export interface CloudflareSecretsStoreSecret {
 export type CloudflareSecretInput = CloudflareSecretsStoreSecret | string | undefined | null
 
 export interface OpenMercatoCloudflareEnv {
-  readonly HYPERDRIVE?: CloudflareHyperdriveBinding
+  readonly CRM_DB?: CloudflareD1Database
   readonly CRM_EDGE_DIRECTORY?: CloudflareD1Database
+  readonly HYPERDRIVE?: CloudflareHyperdriveBinding
   readonly CACHE_KV?: CloudflareKvNamespace
   readonly ATTACHMENTS_BUCKET?: CloudflareR2Bucket
   readonly CRM_QUEUE?: CloudflareQueue

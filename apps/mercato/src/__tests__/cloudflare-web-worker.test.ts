@@ -26,6 +26,15 @@ describe('mercato-web Cloudflare Worker configuration & providers', () => {
       traces: { enabled: true },
     })
     expect(parsed.placement).toEqual({ mode: 'smart' })
+    expect(parsed.hyperdrive).toBeUndefined()
+    expect(parsed.d1_databases).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          binding: 'CRM_DB',
+          database_name: 'open-mercato-d1',
+        }),
+      ]),
+    )
     expect(openNextCloudflareConfig.incrementalCache.strategy).toBe('r2')
   })
 

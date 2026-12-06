@@ -21,8 +21,9 @@ test-results/
 playwright-report/
 published-app/
 
-# next.js
+# next.js & cloudflare wrangler
 .next/
+.wrangler/
 /out/
 
 # production

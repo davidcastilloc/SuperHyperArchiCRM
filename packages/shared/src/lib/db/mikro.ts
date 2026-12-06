@@ -8,6 +8,7 @@ import { performance } from 'node:perf_hooks'
 import { getSslConfig } from './ssl'
 import { beginDatabaseInitialization, configureDatabasePool, currentDatabaseExecutionContext, resolveDatabaseConnectionUrl, type DatabasePoolLifecycle, type DatabaseTableMetadata } from './runtime'
 import { transactionCommitSubscriber } from './afterCommit'
+import { createCloudflareD1MikroOrm, type D1DatabaseBindingLike } from './d1'
 import { countPoolStatementsPerRequest } from './requestCost'
 import { createLogger } from '../logger'
 import {
@@ -510,6 +511,34 @@ export async function runWithWorkerRequestOrm<TResult>(
       }
     }
   }
+}
+
+export type D1WorkerRequestOrmOptions = {
+  readonly d1: D1DatabaseBindingLike
+  readonly entities?: any[]
+  readonly waitUntil?: (promise: Promise<unknown>) => void
+}
+
+export async function runWithD1WorkerOrm<TResult>(
+  options: D1WorkerRequestOrmOptions,
+  callback: () => Promise<TResult>,
+): Promise<TResult> {
+  return runWithWorkerRequestOrm(
+    {
+      connectionString: 'd1://cloudflare-edge',
+      maxConnections: 1,
+      waitUntil: options.waitUntil,
+      initOrmOverride: async () => {
+        const orm = await createCloudflareD1MikroOrm({
+          d1: options.d1,
+          entities: options.entities ?? getOrmEntities(),
+          subscribers: [transactionCommitSubscriber],
+        })
+        return orm as unknown as AppMikroORM
+      },
+    },
+    callback,
+  )
 }
 
 export async function getOrm() {

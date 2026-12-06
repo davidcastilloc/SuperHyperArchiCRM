@@ -8,6 +8,8 @@ import {
   resolveSecretValue,
   runWithCloudflareContext,
   waitUntilCloudflare,
+  withD1Orm,
+  type CloudflareD1Database,
   type CloudflareExecutionContext,
   type OpenMercatoCloudflareEnv,
 } from '../index'
@@ -180,5 +182,31 @@ describe('@open-mercato/cloudflare-runtime', () => {
     ).resolves.toBe('secrets-store-kek-v1')
     await expect(resolveSecretValue(undefined)).resolves.toBeNull()
     await expect(resolveSecretValue('   ')).resolves.toBeNull()
+  })
+
+  it('withD1Orm extracts CRM_DB binding and schedules cleanup via ctx.waitUntil', async () => {
+    const { ctx, trackedPromises } = createStrictExecutionContext()
+    const fakeD1 = {
+      prepare: () => {
+        throw new Error('unused')
+      },
+      batch: async () => [],
+      exec: async () => ({ count: 0, duration: 0 }),
+    } as unknown as CloudflareD1Database
+
+    const outcome = await runWithCloudflareContext({ env: { CRM_DB: fakeD1 }, ctx }, () =>
+      withD1Orm(
+        async (opts, cb) => {
+          expect(opts.d1).toBe(fakeD1)
+          opts.waitUntil?.(Promise.resolve('d1-orm-closed'))
+          return cb()
+        },
+        async () => 'd1-ok',
+      ),
+    )
+
+    expect(outcome).toBe('d1-ok')
+    expect(trackedPromises).toHaveLength(1)
+    await expect(trackedPromises[0]).resolves.toBe('d1-orm-closed')
   })
 })

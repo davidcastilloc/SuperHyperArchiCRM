@@ -18,9 +18,12 @@
   "browser": {
     "binding": "BROWSER"
   },
-  // Enable Hyperdrive once provisioned with: wrangler hyperdrive create crm-pg --connection-string="postgres://..."
-  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],
   "d1_databases": [
+    {
+      "binding": "CRM_DB",
+      "database_name": "open-mercato-d1",
+      "database_id": "3831ddbc-49a4-42e3-9739-274445c12e32"
+    },
     {
       "binding": "CRM_EDGE_DIRECTORY",
       "database_name": "crm-edge-directory",

@@ -119,7 +119,11 @@ export const jobsWorker = {
     return runWithCloudflareContext({ env, ctx }, async () => {
       const url = new URL(request.url)
       if (url.pathname === '/health') {
-        return Response.json({ status: 'ok', worker: 'mercato-jobs' })
+        return Response.json({
+          status: 'ok',
+          worker: 'mercato-jobs',
+          database: env.CRM_DB ? 'cloudflare-d1' : 'unconfigured',
+        })
       }
       return Response.json({ error: 'Not Found' }, { status: 404 })
     })

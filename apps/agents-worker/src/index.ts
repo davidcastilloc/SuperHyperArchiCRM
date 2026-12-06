@@ -8,6 +8,7 @@ import { CrmCopilotAgent } from './agents/crm-copilot.agent'
 import { DealPipelineAgent } from './agents/deal-pipeline.agent'
 import { DocumentCollabDO } from './agents/document-collab.do'
 import { InboxEnrichmentWorkflow, InboxOpsTriageAgent } from './agents/inbox-triage.agent'
+import { ensureDefaultD1CrmMcpTools } from './mcp/d1-crm-tools'
 import { handleEdgeMcpRequest } from './mcp/edge-mcp-handler'
 
 export {
@@ -100,9 +101,14 @@ export const agentsWorker = {
     return runWithCloudflareContext({ env, ctx }, async () => {
       const url = new URL(request.url)
       if (url.pathname === '/health') {
-        return Response.json({ status: 'ok', worker: 'mercato-agents' })
+        return Response.json({
+          status: 'ok',
+          worker: 'mercato-agents',
+          database: env.CRM_DB ? 'cloudflare-d1' : 'unconfigured',
+        })
       }
       if (url.pathname === '/mcp') {
+        ensureDefaultD1CrmMcpTools()
         return handleEdgeMcpRequest(request, env)
       }
       const routed = await routeAgentHttpRequest(request, env)

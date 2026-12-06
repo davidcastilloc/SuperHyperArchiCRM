@@ -4,14 +4,14 @@ import {
   EdgeDirectoryRepository,
   normalizeEdgeHostname,
   runWithCloudflareContext,
-  withHyperdriveOrm,
+  withD1Orm,
   type CloudflareExecutionContext,
   type OpenMercatoCloudflareEnv,
 } from '@open-mercato/cloudflare-runtime'
 import kmsPackageMetadata from '@open-mercato/kms-driver-cloudflare/package.json' with { type: 'json' }
 import queuePackageMetadata from '@open-mercato/queue-provider-cloudflare/package.json' with { type: 'json' }
 import { defineQueueProviderRegistration } from '@open-mercato/queue/driver'
-import { runWithWorkerRequestOrm } from '@open-mercato/shared/lib/db/mikro'
+import { runWithD1WorkerOrm } from '@open-mercato/shared/lib/db/mikro'
 import { defineKmsDriverRegistration } from '@open-mercato/shared/lib/encryption/kms-driver'
 
 export const cloudflareCacheProviders: CacheProviderRegistration[] = [
@@ -97,8 +97,8 @@ export async function withMercatoWebRequestContext<TResponse>(
       },
     },
     async () => {
-      if (env.HYPERDRIVE) {
-        return withHyperdriveOrm(runWithWorkerRequestOrm, () => handler(metadata))
+      if (env.CRM_DB) {
+        return withD1Orm(runWithD1WorkerOrm, () => handler(metadata))
       }
       return handler(metadata)
     },
