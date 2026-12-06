@@ -117,7 +117,7 @@ describe('Production /start gate and credential rotation guard', () => {
     expect(sanitizeStartRedirectTarget('/backend/customers/deals', origin)).toBe('/backend/customers/deals')
   })
 
-  it('enforces OM_FORCE_CREDENTIAL_ROTATION via KV and builds parameterized D1 rotation SQL', async () => {
+  it('enforces OM_FORCE_CREDENTIAL_ROTATION via sub/global KV keys, allows /backend/profile*, and builds D1 rotation SQL', async () => {
     const sub = '11111111-1111-4111-8111-111111111111'
     const hmacKey = 'unit-test-hmac-material'
     const jwt = signTestStaffJwt({ sub, roles: ['superadmin'] }, hmacKey)
@@ -136,8 +136,21 @@ describe('Production /start gate and credential rotation guard', () => {
     })
     expect(pageRes?.headers.get('location')).toBe(`${origin}/login?reason=password_rotation_required`)
 
+    const profileRes = await enforceStartAndRotationGates({
+      request: new Request(`${origin}/backend/profile/security`, { headers: { cookie: `auth_token=${jwt}` } }),
+      env, url: new URL(`${origin}/backend/profile/security`),
+    })
+    expect(profileRes).toBeNull()
+
+    const globalEnv = { OM_FORCE_CREDENTIAL_ROTATION: 'true', JWT_SECRET: hmacKey, CACHE_KV: { get: async (k: string) => (k === '_om:sec:force_rotate:global' ? '1' : null) } as never }
+    const globalRes = await enforceStartAndRotationGates({
+      request: new Request(`${origin}/api/customers/deals`, { method: 'POST', headers: { authorization: `Bearer ${jwt}` } }),
+      env: globalEnv, url: new URL(`${origin}/api/customers/deals`),
+    })
+    expect(globalRes?.status).toBe(403)
+
     const plan = buildPasswordRotationSql({ email: 'Admin@Example.com', passwordHash: `$2b$10$${'a'.repeat(53)}`, nowIso: '2026-12-06T00:00:00.000Z' })
-    expect(plan.sql).toContain('UPDATE users SET password_hash = ?, updated_at = ? WHERE lower(email) = lower(?)')
+    expect(plan.sql).toContain('UPDATE users SET password_hash = ?, updated_at = ? WHERE lower(email) = lower(?) AND deleted_at IS NULL')
   })
 })
 ```
@@ -150,7 +163,7 @@ Expected: FAIL with `Cannot find module '../../cloudflare/credential-rotation-gu
 - [ ] **Step 3: Implement `/start` gate, rotation guard, and rotation CLI**
 
 1. Add `OM_ENABLE_START_PAGE?: string` and `OM_FORCE_CREDENTIAL_ROTATION?: string` to `OpenMercatoCloudflareEnv` (`packages/cloudflare-runtime/src/bindings.ts:294-313`), `GatewayEnv` (`apps/mercato/cloudflare/entry.ts:25-42`), `EdgeFastPathEnv` (`apps/mercato/cloudflare/edge-fast-paths.ts:9-14`), and `vars` (`"false"`) in `apps/mercato/wrangler.jsonc:103-116`.
-2. Implement `apps/mercato/cloudflare/credential-rotation-guard.ts`: `sanitizeStartRedirectTarget` rejects empty, non-`/`, `//`, `/\`, `[\x00-\x1f\x7f]`, and cross-origin URLs; `enforceStartAndRotationGates` returns `302 /login` on `/start*` when `OM_ENABLE_START_PAGE !== 'true'`, and checks `_om:sec:force_rotate:${claims.sub} === '1'` in `CACHE_KV` when `OM_FORCE_CREDENTIAL_ROTATION === 'true'` on `/backend*` (`302`) and mutating `/api/*` (`403`, excluding `/api/auth/*` and `/api/ops/*`).
+2. Implement `apps/mercato/cloudflare/credential-rotation-guard.ts`: `sanitizeStartRedirectTarget` rejects empty, non-`/`, `//`, `/\`, `[\x00-\x1f\x7f]`, and cross-origin URLs; `enforceStartAndRotationGates` returns `302 /login` on `/start*` when `OM_ENABLE_START_PAGE !== 'true'`, and checks `_om:sec:force_rotate:${claims.sub} === '1'` or `_om:sec:force_rotate:global === '1'` in `CACHE_KV` when `OM_FORCE_CREDENTIAL_ROTATION === 'true'` on `/backend*` (`302`, excluding `/backend/profile*`) and mutating `/api/*` (`403`, excluding `/api/auth/*` and `/api/ops/*`).
 3. Wire `enforceStartAndRotationGates` into `apps/mercato/cloudflare/entry.ts:304-326` after `handleOpsRoute`, and update `handleRootRouterFastPath` (`apps/mercato/cloudflare/edge-fast-paths.ts:2805-2815`) so `/` only redirects to `/start` when `env.OM_ENABLE_START_PAGE === 'true' && !dismissed`.
 4. Create `scripts/cloudflare/rotate-initial-credentials.mjs` hashing `process.env.OM_NEW_ADMIN_PASSWORD` (or `crypto.randomBytes(18).toString('base64url')`) via `createPasswordHasher()` without logging plaintext credentials.
 
@@ -174,11 +187,11 @@ git commit -m "feat(security): gate /start in production and add credential rota
 **Files:**
 - Create: `apps/mercato/cloudflare/edge-email-transport.ts`
 - Modify: `packages/cloudflare-runtime/src/bindings.ts:294-313`
-- Modify: `apps/mercato/cloudflare/api-entry.ts:11-35`
-- Modify: `apps/mercato/cloudflare/api-ops-entry.ts:11-35`
-- Modify: `apps/mercato/cloudflare/api-ext-entry.ts:11-35`
-- Modify: `apps/mercato/cloudflare/ssr-entry.ts:11-35`
-- Modify: `apps/mercato/cloudflare/deploy-ext-and-web.mjs:28-46`
+- Modify: `apps/mercato/cloudflare/api-entry.ts:11-83`
+- Modify: `apps/mercato/cloudflare/api-ops-entry.ts:11-83`
+- Modify: `apps/mercato/cloudflare/api-ext-entry.ts:11-83`
+- Modify: `apps/mercato/cloudflare/ssr-entry.ts:11-121`
+- Modify: `apps/mercato/cloudflare/deploy-ext-and-web.mjs:28-159`
 - Test: `apps/mercato/src/__tests__/cloudflare-edge-email-transport.test.ts`
 
 **Interfaces:**
@@ -229,16 +242,30 @@ describe('Cloudflare Edge outbound transactional email transport', () => {
     expect(rawSent).toHaveLength(1)
   })
 
-  it('rejects CRLF header injection and scrubs provider credentials on 503/timeout failures (Review Focus #2)', async () => {
+  it('rejects CRLF header injection and scrubs provider credentials on 503 and AbortError timeouts (Review Focus #2)', async () => {
     const cred = 'stub-sensitive-provider-credential'
-    const transport = createCloudflareEdgeEmailTransport(
+    const transport503 = createCloudflareEdgeEmailTransport(
       () => ({ RESEND_API_KEY: cred }),
       { fetchImpl: async () => new Response(`Upstream error for Bearer ${cred}`, { status: 503 }) },
     )
-    await expect(transport.send({ to: 'a@example.com\r\nBcc: b@evil.example', from: 'noreply@crm.pc911itglobal.com', subject: 'Hi', text: 'Body' }))
+    await expect(transport503.send({ to: 'a@example.com\r\nBcc: b@evil.example', from: 'noreply@crm.pc911itglobal.com', subject: 'Hi', text: 'Body' }))
       .rejects.toThrow(EdgeEmailValidationError)
-    await expect(transport.send({ to: 'a@example.com', from: 'noreply@crm.pc911itglobal.com', subject: 'Hi', text: 'Body' }))
-      .rejects.toSatisfy((err: unknown) => err instanceof EdgeEmailDeliveryError && err.retryable && !err.message.includes(cred))
+
+    let err503: unknown
+    try { await transport503.send({ to: 'a@example.com', from: 'noreply@crm.pc911itglobal.com', subject: 'Hi', text: 'Body' }) } catch (e) { err503 = e }
+    expect(err503).toBeInstanceOf(EdgeEmailDeliveryError)
+    expect((err503 as EdgeEmailDeliveryError).retryable).toBe(true)
+    expect((err503 as Error).message).not.toContain(cred)
+
+    const transportTimeout = createCloudflareEdgeEmailTransport(
+      () => ({ RESEND_API_KEY: cred }),
+      { fetchImpl: async () => { throw new DOMException(`Timed out calling Resend with ${cred}`, 'AbortError') } },
+    )
+    let errTimeout: unknown
+    try { await transportTimeout.send({ to: 'a@example.com', from: 'noreply@crm.pc911itglobal.com', subject: 'Hi', text: 'Body' }) } catch (e) { errTimeout = e }
+    expect(errTimeout).toBeInstanceOf(EdgeEmailDeliveryError)
+    expect((errTimeout as EdgeEmailDeliveryError).retryable).toBe(true)
+    expect((errTimeout as Error).message).not.toContain(cred)
   })
 })
 ```
@@ -252,7 +279,7 @@ Expected: FAIL with `Cannot find module '../../cloudflare/edge-email-transport'`
 
 1. Add `CloudflareSendEmailBinding`, `SEND_EMAIL`, `RESEND_API_KEY`, `EMAIL_FROM`, and `NOTIFICATIONS_EMAIL_FROM` to `packages/cloudflare-runtime/src/bindings.ts:294-313`.
 2. Create `apps/mercato/cloudflare/edge-email-transport.ts`: reject `/[\r\n\0]/` across `to`, `from`, `replyTo`, `subject`, and `headers`; lazily render `payload.react` via `import('react-dom/server')`; send via `https://api.resend.com/emails` with `AbortSignal.timeout(timeoutMs ?? 8_000)` when `RESEND_API_KEY` resolves, scrubbing credential substrings on failure; otherwise build an RFC-5322 MIME message and invoke `env.SEND_EMAIL.send(...)`.
-3. Call `registerCloudflareEdgeEmailTransport` inside `ensureInitialized()` in `apps/mercato/cloudflare/api-entry.ts:11-35`, `api-ops-entry.ts:11-35`, `api-ext-entry.ts:11-35`, `ssr-entry.ts:11-35`, and `tmpPayloadTs` in `deploy-ext-and-web.mjs:28-46`.
+3. Call `registerCloudflareEdgeEmailTransport` inside `ensureInitialized()` and hydrate `procEnv.EMAIL_FROM` / `procEnv.NOTIFICATIONS_EMAIL_FROM` from `env.EMAIL_FROM` / `env.NOTIFICATIONS_EMAIL_FROM` inside `hydrateProcessEnv()` (so `isEmailDeliveryConfigured()` returns `true`) across `apps/mercato/cloudflare/api-entry.ts:11-83`, `api-ops-entry.ts:11-83`, `api-ext-entry.ts:11-83`, `ssr-entry.ts:11-121`, and `deploy-ext-and-web.mjs:28-159`.
 
 - [ ] **Step 4: Run tests and repo guards to verify they pass**
 
@@ -387,6 +414,7 @@ git commit -m "perf(d1): add StaticD1MetadataProvider and build-time entity meta
   ```ts
   // Exported from apps/mercato/cloudflare/edge-fast-paths.ts:
   export type { ResolvedEdgePrincipal }; export { resolveEdgePrincipal }
+  // resolveEdgePrincipal returns Promise<{ principal: ResolvedEdgePrincipal | null; epoch: number; tenantDb?: CloudflareD1Database } | 'unsupported'>
   // apps/mercato/cloudflare/edge-write-fast-paths.ts:
   export interface EdgeMutationSideEffectPayload {
     readonly mutationKind: 'interaction.created' | 'interaction.deleted' | 'deal.updated' | 'dashboard.layout.saved'
@@ -469,7 +497,7 @@ Expected: FAIL with `Cannot find module '../../cloudflare/edge-write-fast-paths'
 - [ ] **Step 3: Implement `edge-write-fast-paths.ts` and wire into Gateway `entry.ts`**
 
 1. Export `ResolvedEdgePrincipal` and `resolveEdgePrincipal` in `apps/mercato/cloudflare/edge-fast-paths.ts:51-72` & `895`.
-2. Create `apps/mercato/cloudflare/edge-write-fast-paths.ts`: clone request (`request.clone().json()`) so upstream fallback keeps an unread stream whenever `TENANT_DATA_ENCRYPTION === 'true'`, `hasApiKeyHeader(request)`, or `customFields`/`cf_*`/`cfs_*` are present; enforce RBAC (`customers.interactions.manage`, `customers.deals.manage`, `dashboards.configure`) and `(tenant_id, organization_id)` ownership via parameterized D1 queries (`<= 18` binds); bump affected epoch via `bumpTenantMutationEpoch`; enqueue `edge_mutation:side_effects` to `CRM_QUEUE` and write synchronously to `_om_edge_mutation_outbox` if `CRM_QUEUE` is missing or `.send()` rejects.
+2. Create `apps/mercato/cloudflare/edge-write-fast-paths.ts`: clone request (`request.clone().json()`) so upstream fallback keeps an unread stream whenever `TENANT_DATA_ENCRYPTION === 'true'`, `hasApiKeyHeader(request)`, or `customFields`/`cf_*`/`cfs_*` are present; use `const d1 = resolved.tenantDb ?? env.CRM_DB`; enforce RBAC (`customers.interactions.manage`, `customers.deals.manage`, `dashboards.configure`) and `(tenant_id, organization_id)` ownership via parameterized D1 queries (`<= 18` binds); bump affected epoch via `bumpTenantMutationEpoch`; enqueue `edge_mutation:side_effects` to `CRM_QUEUE` and write synchronously to `_om_edge_mutation_outbox` if `CRM_QUEUE` is missing or `.send()` rejects.
 3. Invoke `tryServeEdgeWriteFastPath` in `apps/mercato/cloudflare/entry.ts:489-494` right after `tryServeEdgeFastPath`.
 
 - [ ] **Step 4: Run tests and repo guards to verify they pass**
@@ -589,7 +617,7 @@ git commit -m "feat(ci): add non-destructive archive/legacy-pnpm main branch pro
     readonly window: string
     readonly kpis: { readonly totalRequests: number; readonly errorCount5xx: number; readonly errorRatePct: number; readonly p50Ms: number; readonly p95Ms: number; readonly p99Ms: number }
   }
-  export interface OpsSloThresholds { readonly maxErrorCount5xx?: number; readonly maxP95Ms?: number; readonly minSamples?: number }
+  export interface OpsSloThresholds { readonly maxErrorCount5xx?: number; readonly maxErrorRatePct?: number; readonly maxP95Ms?: number; readonly minSamples?: number }
   export function evaluateOpsSloSummary(summary: OpsSummaryPayload, thresholds?: OpsSloThresholds): { readonly passed: boolean; readonly reasons: string[] }
   export function verifyOpsSloGate(options: {
     readonly baseUrl: string; readonly bearerToken: string; readonly window?: '15m' | '1h' | '24h'
@@ -647,7 +675,7 @@ Expected: FAIL with `Cannot find module '../../cloudflare/ops-slo-gate'`.
 
 - [ ] **Step 3: Implement `ops-slo-gate.ts`, `verify-ops-slo.mjs`, and `.github/workflows/cloudflare-deploy.yml`**
 
-1. Create `apps/mercato/cloudflare/ops-slo-gate.ts`: check `/health` and `/api/docs/openapi`; poll `/api/ops/summary?window=${window}`; if `totalRequests < (minSamples ?? 5)`, fire `minSamples` requests with `x-ops-synthetic-probe: 1` (never `x-om-warmup: 1`), wait `settleDelayMs ?? 1_500`, re-poll, and enforce `totalRequests >= minSamples`, `errorCount5xx === 0`, and `p95Ms <= 200`.
+1. Create `apps/mercato/cloudflare/ops-slo-gate.ts`: check `/health` and `/api/docs/openapi`; poll `/api/ops/summary?window=${window}`; if `totalRequests < (minSamples ?? 5)`, fire `minSamples` requests with `x-ops-synthetic-probe: 1` (never `x-om-warmup: 1`), wait `settleDelayMs ?? 1_500`, re-poll, and enforce `totalRequests >= minSamples`, `errorCount5xx === 0`, `errorRatePct === 0`, and `p95Ms <= 200`.
 2. Create `scripts/cloudflare/verify-ops-slo.mjs` exiting `0` on pass and `1` on breach.
 3. Create `.github/workflows/cloudflare-deploy.yml` with jobs `verify` (repo guards, Jest suites, `< 10_485_760` bytes gzip slice budget), `deploy` (`push` only, D1 migrations + Worker deploys via GitHub Secrets), and `slo-gate` (`verify-ops-slo.mjs --window 15m`).
 
@@ -676,15 +704,24 @@ git commit -m "ci(cloudflare): add GitHub Actions deployment workflow and /ops 1
 - Modify: `packages/cloudflare-runtime/src/context.ts:21-51`
 - Modify: `packages/cloudflare-runtime/src/index.ts:1-6`
 - Modify: `packages/cloudflare-runtime/package.json:21-34`
-- Modify: `packages/shared/src/lib/db/mikro.ts:544-565`
+- Modify: `packages/shared/src/lib/db/mikro.ts:544-583`
 - Modify: `apps/mercato/cloudflare/edge-fast-paths.ts:895-906`
+- Modify: `apps/mercato/cloudflare/edge-fast-paths.ts:4143-4235`
+- Modify: `apps/mercato/cloudflare/api-entry.ts:85-99`
+- Modify: `apps/mercato/cloudflare/api-ops-entry.ts:85-99`
+- Modify: `apps/mercato/cloudflare/api-ext-entry.ts:85-99`
+- Modify: `apps/mercato/cloudflare/ssr-entry.ts:123-143`
+- Modify: `apps/mercato/cloudflare/deploy-ext-and-web.mjs:160-177`
 - Test: `packages/cloudflare-runtime/src/__tests__/tenant-d1-router.test.ts`
+- Test: `packages/shared/src/lib/db/__tests__/d1TenantIsolation.test.ts`
 
 **Interfaces:**
 - Consumes: `OpenMercatoCloudflareEnv` (preserving Tasks 1–2 fields), `CloudflareD1Database`, `resolveSecretValue`, `CloudflareRuntimeError`, `runWithCloudflareContext` from `@open-mercato/cloudflare-runtime`; `resolveEdgePrincipal` exported in Task 4.
 - Produces:
   ```ts
   // packages/cloudflare-runtime/src/context.ts (CloudflareRequestStore addition): readonly tenantD1?: CloudflareD1Database
+  // packages/shared/src/lib/db/mikro.ts (exported for ALS proxy verification):
+  export { ambientContextD1Proxy, resolveAmbientCloudflareD1 }
   // packages/cloudflare-runtime/src/tenant-d1-router.ts:
   export type TenantDatabaseTier = 'shared' | 'dedicated'
   export interface ResolvedTenantD1Route {
@@ -733,6 +770,40 @@ describe('TenantD1Router database-per-tenant horizontal scaling', () => {
 })
 ```
 
+And create `packages/shared/src/lib/db/__tests__/d1TenantIsolation.test.ts` pinning `ambientContextD1Proxy` isolation:
+
+```ts
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { ambientContextD1Proxy, resolveAmbientCloudflareD1 } from '../mikro'
+
+describe('ambientContextD1Proxy per-request tenantD1 isolation (Review Focus #5)', () => {
+  it('routes concurrent AsyncLocalStorage requests to their own tenantD1 without cross-tenant bleed', async () => {
+    const als = new AsyncLocalStorage<{ env: Record<string, unknown>; tenantD1?: unknown }>()
+    ;(globalThis as Record<symbol, unknown>)[Symbol.for('@open-mercato/cloudflare-runtime.als.v1')] = als
+    const alphaQueries: string[] = []
+    const sharedQueries: string[] = []
+    const mkDb = (log: string[]) => ({ prepare: (q: string) => { log.push(q); return {} as never }, batch: async () => [], exec: async () => ({ count: 0, duration: 0 }) })
+    const alphaDb = mkDb(alphaQueries)
+    const sharedDb = mkDb(sharedQueries)
+
+    await Promise.all([
+      als.run({ env: { CRM_DB: sharedDb }, tenantD1: alphaDb }, async () => {
+        await new Promise((r) => setTimeout(r, 10))
+        expect(resolveAmbientCloudflareD1()).toBe(alphaDb)
+        ambientContextD1Proxy.prepare('SELECT * FROM customer_deals -- alpha')
+      }),
+      als.run({ env: { CRM_DB: sharedDb } }, async () => {
+        await new Promise((r) => setTimeout(r, 5))
+        expect(resolveAmbientCloudflareD1()).toBe(sharedDb)
+        ambientContextD1Proxy.prepare('SELECT * FROM customer_deals -- shared')
+      }),
+    ])
+    expect(alphaQueries).toEqual(['SELECT * FROM customer_deals -- alpha'])
+    expect(sharedQueries).toEqual(['SELECT * FROM customer_deals -- shared'])
+  })
+})
+```
+
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `yarn --cwd packages/cloudflare-runtime test src/__tests__/tenant-d1-router.test.ts`
@@ -740,20 +811,21 @@ Expected: FAIL with `resolveTenantD1Database is not a function`.
 
 - [ ] **Step 3: Implement `0002_tenant_databases.sql`, `tenant-d1-router.ts`, and `mikro.ts` isolation**
 
-1. Create `packages/cloudflare-runtime/migrations/0002_tenant_databases.sql` per Spec §4.4.1; add `CLOUDFLARE_D1_API_TOKEN?: CloudflareSecretInput` (`bindings.ts:294-313`), `'tenant_db_unavailable'` (`errors.ts:3-7`), and `tenantD1?: CloudflareD1Database` (`context.ts:21-51`).
+1. Create `packages/cloudflare-runtime/migrations/0002_tenant_databases.sql` per Spec §4.4.1; add `CLOUDFLARE_D1_API_TOKEN?: CloudflareSecretInput` (`bindings.ts:294-313`), `'tenant_db_unavailable'` (`errors.ts:3-7`), and `tenantD1?: CloudflareD1Database` (`context.ts:21-51`, ensuring `runWithCloudflareContext` at `context.ts:45-50` copies `...(store.tenantD1 ? { tenantD1: store.tenantD1 } : {})` onto `normalizedStore`).
 2. Implement `packages/cloudflare-runtime/src/tenant-d1-router.ts` (exported via `src/index.ts` and `package.json`) with `60s` memory/KV caching and fail-closed `tenant_db_unavailable` errors whenever a dedicated or non-active tenant cannot resolve its isolated D1 target.
-3. Update `resolveAmbientCloudflareD1()` in `packages/shared/src/lib/db/mikro.ts:544-565` to return `runtimeStore?.tenantD1` before `runtimeStore?.env?.CRM_DB`, and wire `resolveTenantD1Database` into `resolveEdgePrincipal` (`apps/mercato/cloudflare/edge-fast-paths.ts:895-906`) preserving its return signature.
+3. Export `resolveAmbientCloudflareD1` and `ambientContextD1Proxy` in `packages/shared/src/lib/db/mikro.ts:544-583`, returning `runtimeStore?.tenantD1` before `runtimeStore?.env?.CRM_DB`.
+4. Populate `tenantDb` via `resolveTenantD1Database` in `resolveEdgePrincipal` (`apps/mercato/cloudflare/edge-fast-paths.ts:895-906`) and use `const d1 = resolved.tenantDb ?? env.CRM_DB` in `edge-fast-paths.ts:4143-4235` (matching `edge-write-fast-paths.ts`), plus pass `tenantD1: (await resolveTenantD1Database(candidateTenantId, env)).db` into `runWithCloudflareContext` across `api-entry.ts:85-99`, `api-ops-entry.ts:85-99`, `api-ext-entry.ts:85-99`, `ssr-entry.ts:123-143`, and `deploy-ext-and-web.mjs:160-177`.
 
 - [ ] **Step 4: Run tests and repo guards to verify they pass**
 
-Run: `yarn --cwd packages/cloudflare-runtime build && yarn --cwd packages/cloudflare-runtime test && yarn --cwd packages/shared test src/lib/db/__tests__/d1Driver.test.ts && yarn --cwd apps/mercato test src/__tests__/cloudflare-edge-fast-paths.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
+Run: `yarn --cwd packages/cloudflare-runtime build && yarn --cwd packages/cloudflare-runtime test && yarn --cwd packages/shared test src/lib/db/__tests__/d1TenantIsolation.test.ts src/lib/db/__tests__/d1Driver.test.ts && yarn --cwd apps/mercato test src/__tests__/cloudflare-edge-fast-paths.test.ts && yarn check:module-coupling --fail && yarn check:dep-versions`
 Expected: PASS (`0` errors).
 
 - [ ] **Step 5: Mark checkbox, update DECISIONS.md if needed, and commit**
 
 ```bash
 git config user.name "David Castillo" && git config user.email "vikruzdavid@gmail.com"
-git add packages/cloudflare-runtime/migrations/0002_tenant_databases.sql packages/cloudflare-runtime/src/bindings.ts packages/cloudflare-runtime/src/errors.ts packages/cloudflare-runtime/src/context.ts packages/cloudflare-runtime/src/tenant-d1-router.ts packages/cloudflare-runtime/src/index.ts packages/cloudflare-runtime/package.json packages/cloudflare-runtime/src/__tests__/tenant-d1-router.test.ts packages/shared/src/lib/db/mikro.ts apps/mercato/cloudflare/edge-fast-paths.ts docs/superpowers/plans/2026-12-06-saas-commercial-hardening-scale.md
+git add packages/cloudflare-runtime/migrations/0002_tenant_databases.sql packages/cloudflare-runtime/src/bindings.ts packages/cloudflare-runtime/src/errors.ts packages/cloudflare-runtime/src/context.ts packages/cloudflare-runtime/src/tenant-d1-router.ts packages/cloudflare-runtime/src/index.ts packages/cloudflare-runtime/package.json packages/cloudflare-runtime/src/__tests__/tenant-d1-router.test.ts packages/shared/src/lib/db/mikro.ts packages/shared/src/lib/db/__tests__/d1TenantIsolation.test.ts apps/mercato/cloudflare/edge-fast-paths.ts apps/mercato/cloudflare/api-entry.ts apps/mercato/cloudflare/api-ops-entry.ts apps/mercato/cloudflare/api-ext-entry.ts apps/mercato/cloudflare/ssr-entry.ts apps/mercato/cloudflare/deploy-ext-and-web.mjs docs/superpowers/plans/2026-12-06-saas-commercial-hardening-scale.md
 git commit -m "feat(cloudflare): add database-per-tenant D1 router and ALS connection isolation"
 ```
 
@@ -765,7 +837,7 @@ git commit -m "feat(cloudflare): add database-per-tenant D1 router and ALS conne
 - Create: `apps/jobs-worker/src/webhooks/inbound-connector-router.ts`
 - Modify: `packages/cloudflare-runtime/src/bindings.ts:294-313`
 - Modify: `apps/jobs-worker/src/email/inbound-email.ts:106-155`
-- Modify: `apps/jobs-worker/src/index.ts:113-130`
+- Modify: `apps/jobs-worker/src/index.ts:97-130`
 - Modify: `apps/jobs-worker/src/index.ts:167-176`
 - Test: `apps/jobs-worker/src/__tests__/inbound-connector-router.test.ts`
 
@@ -828,6 +900,16 @@ describe('Unified InboundConnectorRouter (Stripe, Shopify, MS365, Email Routing)
     await jobsWorker.email(mkMime(), env, ctx)
     await jobsWorker.email(mkMime(), env, ctx)
     expect(r2Keys).toHaveLength(1)
+
+    const acked: string[] = []
+    await jobsWorker.queue({
+      queue: 'crm-main-queue', ackAll: () => undefined, retryAll: () => undefined,
+      messages: [{
+        id: 'm-side-1', timestamp: new Date(), attempts: 1, ack: () => acked.push('m-side-1'), retry: () => undefined,
+        body: { version: 1, queueName: 'edge_mutation:side_effects', encoded: JSON.stringify({ id: 'e1', payload: { mutationKind: 'deal.updated', resourceKind: 'customers.deal', resourceId: 'd-1', tenantId: 't-1', organizationId: 'o-1', actorUserId: 'u-1', occurredAt: '2026-12-06T00:00:00.000Z', changes: { status: 'won' } } }) },
+      }],
+    }, env, ctx)
+    expect(acked).toEqual(['m-side-1'])
   })
 })
 ```
@@ -841,7 +923,7 @@ Expected: FAIL with `received 404` on `/webhooks/stripe`.
 
 1. Add `STRIPE_WEBHOOK_SECRET`, `SHOPIFY_WEBHOOK_SECRET`, and `MS365_WEBHOOK_CLIENT_SECRET` to `OpenMercatoCloudflareEnv` (`packages/cloudflare-runtime/src/bindings.ts:294-313`).
 2. Create `apps/jobs-worker/src/webhooks/inbound-connector-router.ts`: validate MS365 `?validationToken=` against `/^[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{1,512}$/`; verify Stripe (`t,v1`, `<= 300s` tolerance), Shopify (`X-Shopify-Hmac-Sha256`), and MS365 (`clientState`) via constant-time Web Crypto `crypto.subtle.verify('HMAC', ...)`; claim idempotency in `CRM_EDGE_DIRECTORY` via `EdgeDirectoryRepository.claimWebhookDelivery` (`200 { ok: true, deduplicated: true }` on duplicates) and enqueue `webhooks:inbound:${provider}` to `CRM_QUEUE`.
-3. Deduplicate `messageId` via `claimWebhookDelivery` in `apps/jobs-worker/src/email/inbound-email.ts:119-130` and mount `/webhooks/*` in `apps/jobs-worker/src/index.ts:113-130`.
+3. Deduplicate `messageId` via `claimWebhookDelivery` in `apps/jobs-worker/src/email/inbound-email.ts:119-130`, register `'edge_mutation:side_effects'` (persisting `action_logs` audit entries to tenant D1 via `resolveTenantD1Database`) plus `'webhooks:inbound:stripe'`, `'webhooks:inbound:shopify'`, and `'webhooks:inbound:ms365'` inside `buildActiveQueueHandlers()` (`apps/jobs-worker/src/index.ts:97-111`), and mount `/webhooks/*` in `apps/jobs-worker/src/index.ts:113-130`.
 
 - [ ] **Step 4: Run tests and repo guards to verify they pass**
 
