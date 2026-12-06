@@ -408,4 +408,27 @@ describe('@open-mercato/agents-worker (Cloudflare Agents SDK + Durable Objects +
     const callJson = (await callRes.json()) as { result: { content: Array<{ text: string }> } }
     expect(callJson.result.content[0]?.text).toContain('vip@acme.com')
   })
+
+  it('returns 400 instead of throwing unhandled SyntaxError on malformed JSON payloads', async () => {
+    const state = createInMemoryAgentState()
+    const copilot = new CrmCopilotAgent(state, {})
+    const badRpcRes = await copilot.fetch(
+      new Request('https://agents.internal/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{invalid-json',
+      }),
+    )
+    expect(badRpcRes.status).toBe(400)
+
+    const collab = new DocumentCollabDO(createInMemoryAgentState(), {})
+    const badCollabRes = await collab.fetch(
+      new Request('https://collab.internal/updates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{invalid-json',
+      }),
+    )
+    expect(badCollabRes.status).toBe(400)
+  })
 })

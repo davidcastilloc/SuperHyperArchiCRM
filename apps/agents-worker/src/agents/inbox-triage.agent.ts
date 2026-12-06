@@ -1,3 +1,4 @@
+import { WorkflowEntrypoint } from 'cloudflare:workers'
 import { randomUUID } from 'node:crypto'
 import type { OpenMercatoCloudflareEnv } from '@open-mercato/cloudflare-runtime'
 import { QUEUE_DRIVER_CONTRACT_VERSION } from '@open-mercato/queue/driver'
@@ -149,16 +150,11 @@ export class InboxOpsTriageAgent extends StatefulCrmAgent<InboxTriageState> {
   }
 }
 
-export class InboxEnrichmentWorkflow {
-  constructor(
-    private readonly ctx: unknown,
-    private readonly env: OpenMercatoCloudflareEnv,
-  ) {
-    void this.ctx
-    void this.env
-  }
-
-  async run(
+export class InboxEnrichmentWorkflow extends WorkflowEntrypoint<
+  OpenMercatoCloudflareEnv,
+  TriageInboundMessageInput
+> {
+  override async run(
     event: { readonly payload: TriageInboundMessageInput },
     step: { do<TResult>(name: string, fn: () => Promise<TResult>): Promise<TResult> },
   ) {

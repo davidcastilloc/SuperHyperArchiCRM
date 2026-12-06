@@ -1,3 +1,4 @@
+import { DurableObject, WorkflowEntrypoint } from 'cloudflare:workers'
 import {
   handleTenantCacheTagDoRequest,
   type SqliteStorageLike,
@@ -38,28 +39,24 @@ export interface DurableObjectStateWithSql {
   }
 }
 
-export class TenantCacheTagDO {
+export class TenantCacheTagDO extends DurableObject<OpenMercatoCloudflareEnv> {
   constructor(
-    private readonly state: DurableObjectStateWithSql,
-    private readonly env: OpenMercatoCloudflareEnv,
+    state: DurableObjectStateWithSql,
+    env: OpenMercatoCloudflareEnv,
   ) {
-    void this.env
+    super(state, env)
   }
 
-  async fetch(request: Request): Promise<Response> {
-    return handleTenantCacheTagDoRequest(request, this.state.storage.sql)
+  override async fetch(request: Request): Promise<Response> {
+    return handleTenantCacheTagDoRequest(request, this.ctx.storage.sql)
   }
 }
 
-export class MarketingCampaignWorkflow {
-  constructor(
-    private readonly ctx: unknown,
-    private readonly env: OpenMercatoCloudflareEnv,
-  ) {
-    void this.ctx
-  }
-
-  async run(
+export class MarketingCampaignWorkflow extends WorkflowEntrypoint<
+  OpenMercatoCloudflareEnv,
+  MarketingCampaignWorkflowPayload
+> {
+  override async run(
     event: { readonly payload: MarketingCampaignWorkflowPayload },
     step: CloudflareWorkflowStepRunner,
   ) {

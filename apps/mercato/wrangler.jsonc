@@ -1,5 +1,6 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
+  "account_id": "aedd0159259bcb5220041dfe0f088976",
   "name": "mercato-web",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-11-23",
@@ -21,12 +22,8 @@
   "ai": {
     "binding": "AI"
   },
-  "hyperdrive": [
-    {
-      "binding": "HYPERDRIVE",
-      "id": "00000000000000000000000000000000"
-    }
-  ],
+  // Enable Hyperdrive once provisioned with: wrangler hyperdrive create crm-pg --connection-string="postgres://..."
+  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],
   "d1_databases": [
     {
       "binding": "CRM_EDGE_DIRECTORY",

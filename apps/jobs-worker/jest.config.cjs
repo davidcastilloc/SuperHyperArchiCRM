@@ -7,6 +7,10 @@ module.exports = {
   watchman: false,
   rootDir: '.',
   moduleFileExtensions: ['ts', 'js', 'json'],
+  moduleNameMapper: {
+    ...(base.moduleNameMapper || {}),
+    '^cloudflare:workers$': '<rootDir>/src/__tests__/cloudflare-workers-shim.ts',
+  },
   transform: {
     '^.+\\.(t|j)sx?$': [
       '<rootDir>/../../scripts/jest-mikroorm-transformer.cjs',

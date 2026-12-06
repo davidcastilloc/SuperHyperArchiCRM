@@ -1,3 +1,4 @@
+import { DurableObject } from 'cloudflare:workers'
 import type { OpenMercatoCloudflareEnv } from '@open-mercato/cloudflare-runtime'
 
 export interface AgentSqlStorage {
@@ -42,14 +43,15 @@ export function callable() {
   }
 }
 
-export abstract class StatefulCrmAgent<TState extends object> {
+export abstract class StatefulCrmAgent<TState extends object> extends DurableObject<OpenMercatoCloudflareEnv> {
   abstract readonly initialState: TState
   private cachedState: TState | null = null
 
   constructor(
-    protected readonly ctx: AgentSqlStateContext,
-    protected readonly env: OpenMercatoCloudflareEnv,
+    ctx: AgentSqlStateContext,
+    env: OpenMercatoCloudflareEnv,
   ) {
+    super(ctx, env)
     void this.ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS agent_state (
@@ -113,7 +115,12 @@ export abstract class StatefulCrmAgent<TState extends object> {
     }
 
     if (request.method === 'POST' && url.pathname === '/rpc') {
-      const payload = (await request.json()) as { method?: unknown; args?: unknown }
+      let payload: { method?: unknown; args?: unknown }
+      try {
+        payload = (await request.json()) as { method?: unknown; args?: unknown }
+      } catch {
+        return Response.json({ error: 'Invalid JSON payload' }, { status: 400 })
+      }
       const methodName = typeof payload.method === 'string' ? payload.method : ''
       const callables = this.getCallableMethodSet()
       if (!methodName || !callables.has(methodName)) {

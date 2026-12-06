@@ -1,3 +1,4 @@
+import { DurableObject } from 'cloudflare:workers'
 import type { OpenMercatoCloudflareEnv } from '@open-mercato/cloudflare-runtime'
 import type { AgentSqlStateContext } from '../runtime/agent-base'
 
@@ -8,12 +9,12 @@ export interface StoredCollabUpdate {
   readonly createdAt: string
 }
 
-export class DocumentCollabDO {
+export class DocumentCollabDO extends DurableObject<OpenMercatoCloudflareEnv> {
   constructor(
-    private readonly ctx: AgentSqlStateContext,
-    private readonly env: OpenMercatoCloudflareEnv,
+    ctx: AgentSqlStateContext,
+    env: OpenMercatoCloudflareEnv,
   ) {
-    void this.env
+    super(ctx, env)
     void this.ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS collab_updates (
@@ -30,7 +31,12 @@ export class DocumentCollabDO {
     const url = new URL(request.url)
 
     if (request.method === 'POST' && url.pathname === '/updates') {
-      const body = (await request.json()) as { senderId?: unknown; updateBase64?: unknown }
+      let body: { senderId?: unknown; updateBase64?: unknown }
+      try {
+        body = (await request.json()) as { senderId?: unknown; updateBase64?: unknown }
+      } catch {
+        return Response.json({ error: 'Invalid JSON payload' }, { status: 400 })
+      }
       const senderId = typeof body.senderId === 'string' ? body.senderId.trim() : ''
       const updateBase64 = typeof body.updateBase64 === 'string' ? body.updateBase64.trim() : ''
       if (!senderId || !updateBase64) {

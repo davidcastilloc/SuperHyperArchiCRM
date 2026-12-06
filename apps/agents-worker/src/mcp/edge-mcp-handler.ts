@@ -50,7 +50,15 @@ export async function handleEdgeMcpRequest(
   const grantedFeatures = parseGrantedFeaturesHeader(
     request.headers.get('x-mercato-granted-features'),
   )
-  const rpc = (await request.json()) as JsonRpcRequest
+  let rpc: JsonRpcRequest
+  try {
+    rpc = (await request.json()) as JsonRpcRequest
+  } catch {
+    return Response.json(
+      { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
+      { status: 400 },
+    )
+  }
   const rpcId = rpc.id ?? null
   const registry = getActiveAgentToolRegistry()
 
