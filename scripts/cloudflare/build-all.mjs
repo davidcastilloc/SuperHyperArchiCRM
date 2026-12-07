@@ -11,12 +11,19 @@ const dryRun = process.argv.includes('--dry-run')
 const isWin = process.platform === 'win32'
 
 const BUILD_STEPS = [
-  { cmd: 'yarn', args: ['build:packages'], label: 'yarn build:packages' },
+  { cmd: 'yarn', args: ['build:packages'], label: 'yarn build:packages (bootstrap)' },
+  { cmd: 'yarn', args: ['generate'], label: 'yarn generate' },
+  { cmd: 'yarn', args: ['build:packages'], label: 'yarn build:packages (generated)' },
   { cmd: 'yarn', args: ['--cwd', 'apps/jobs-worker', 'build'], label: 'yarn --cwd apps/jobs-worker build' },
   { cmd: 'yarn', args: ['--cwd', 'apps/agents-worker', 'build'], label: 'yarn --cwd apps/agents-worker build' },
   { cmd: 'yarn', args: ['--cwd', 'apps/mercato', 'build:cloudflare'], label: 'yarn --cwd apps/mercato build:cloudflare' },
   { cmd: process.execPath, args: ['apps/mercato/cloudflare/bundle-slices.mjs'], label: 'node apps/mercato/cloudflare/bundle-slices.mjs' },
 ]
+
+const buildEnv = {
+  ...process.env,
+  NODE_OPTIONS: process.env.NODE_OPTIONS || '--max-old-space-size=6144',
+}
 
 if (dryRun) {
   console.log(
@@ -42,7 +49,7 @@ for (const step of BUILD_STEPS) {
     cwd: repoRoot,
     stdio: 'inherit',
     shell: isWin && step.cmd !== process.execPath,
-    env: process.env,
+    env: buildEnv,
   })
   if (res.status !== 0) {
     process.exit(res.status ?? 1)

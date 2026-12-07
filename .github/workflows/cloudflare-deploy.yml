@@ -32,6 +32,8 @@ jobs:
       - name: Build Cloudflare runtime, workers, and AOT metadata
         run: |
           yarn build:packages
+          yarn generate
+          yarn build:packages
           yarn --cwd apps/jobs-worker build
           yarn --cwd apps/agents-worker build
           yarn --cwd apps/mercato build:cloudflare
@@ -96,6 +98,8 @@ jobs:
 
       - name: Build Cloudflare workers & OpenNext bundles
         run: |
+          yarn build:packages
+          yarn generate
           yarn build:packages
           yarn --cwd apps/jobs-worker build
           yarn --cwd apps/agents-worker build

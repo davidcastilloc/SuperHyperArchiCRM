@@ -112,11 +112,19 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     )
     const buildPlan = JSON.parse(buildDryOut) as { executed: boolean; steps: string[] }
     expect(buildPlan.executed).toBe(false)
+    const firstPkgIdx = buildPlan.steps.findIndex((s) => s.startsWith('yarn build:packages'))
+    const generateIdx = buildPlan.steps.indexOf('yarn generate')
+    const secondPkgIdx = buildPlan.steps.findIndex(
+      (s, i) => i > generateIdx && s.startsWith('yarn build:packages'),
+    )
+    const buildCfIdx = buildPlan.steps.findIndex((s) => s.includes('build:cloudflare'))
+    expect(firstPkgIdx).toBeGreaterThanOrEqual(0)
+    expect(generateIdx).toBeGreaterThan(firstPkgIdx)
+    expect(secondPkgIdx).toBeGreaterThan(generateIdx)
+    expect(buildCfIdx).toBeGreaterThan(secondPkgIdx)
     const joinedBuild = buildPlan.steps.join('\n')
-    expect(joinedBuild).toContain('yarn build:packages')
     expect(joinedBuild).toContain('apps/jobs-worker')
     expect(joinedBuild).toContain('apps/agents-worker')
-    expect(joinedBuild).toContain('build:cloudflare')
     expect(joinedBuild).toContain('bundle-slices.mjs')
 
     const deployDryOut = execFileSync(
