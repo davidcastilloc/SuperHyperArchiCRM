@@ -11,38 +11,65 @@ const dryRun = process.argv.includes('--dry-run')
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || 'aedd0159259bcb5220041dfe0f088976'
 const appUrl = (process.env.APP_URL || 'https://crm.pc911itglobal.com').replace(/\/+$/, '')
 
-const env = {
+const WRANGLER_SINGLE_WORKER_CI_ENV_KEYS = [
+  'WRANGLER_CI_OVERRIDE_NAME',
+  'WRANGLER_CI_MATCH_TAG',
+  'WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST',
+  'WRANGLER_CI_GENERATE_PREVIEW_ALIAS',
+  'WRANGLER_OUTPUT_FILE_DIRECTORY',
+  'WRANGLER_OUTPUT_FILE_PATH',
+]
+
+function stripSingleWorkerCiEnv(baseEnv) {
+  const clean = { ...baseEnv }
+  for (const key of WRANGLER_SINGLE_WORKER_CI_ENV_KEYS) {
+    delete clean[key]
+  }
+  return clean
+}
+
+const primaryEnv = {
   ...process.env,
   CI: 'true',
   CLOUDFLARE_ACCOUNT_ID: accountId,
   APP_URL: appUrl,
 }
 
+// Companion D1/Worker steps must NOT inherit Workers Builds' primary-worker
+// WRANGLER_CI_OVERRIDE_NAME / WRANGLER_CI_MATCH_TAG, or Wrangler would upload
+// mercato-jobs/mercato-agents onto mercato-web.
+const companionEnv = stripSingleWorkerCiEnv(primaryEnv)
+
 const DEPLOY_STEPS = [
   {
     cmd: process.execPath,
     args: [wranglerCli, 'd1', 'migrations', 'apply', 'crm-edge-directory', '--remote', '--config', 'apps/mercato/wrangler.jsonc'],
     label: 'wrangler d1 migrations apply crm-edge-directory --remote --config apps/mercato/wrangler.jsonc',
+    env: companionEnv,
   },
   {
     cmd: process.execPath,
     args: [wranglerCli, 'd1', 'migrations', 'apply', 'open-mercato-d1', '--remote', '--config', 'apps/mercato/wrangler.jsonc'],
     label: 'wrangler d1 migrations apply open-mercato-d1 --remote --config apps/mercato/wrangler.jsonc',
+    env: companionEnv,
   },
   {
     cmd: process.execPath,
     args: [wranglerCli, 'deploy', '--config', 'apps/jobs-worker/wrangler.jsonc'],
     label: 'wrangler deploy --config apps/jobs-worker/wrangler.jsonc',
+    env: companionEnv,
   },
   {
     cmd: process.execPath,
     args: [wranglerCli, 'deploy', '--config', 'apps/agents-worker/wrangler.jsonc'],
     label: 'wrangler deploy --config apps/agents-worker/wrangler.jsonc',
+    env: companionEnv,
   },
   {
     cmd: process.execPath,
     args: ['apps/mercato/cloudflare/deploy-ext-and-web.mjs', '--all'],
     label: 'node apps/mercato/cloudflare/deploy-ext-and-web.mjs --all',
+    env: primaryEnv,
   },
 ]
 
@@ -67,7 +94,7 @@ for (const step of DEPLOY_STEPS) {
   const res = spawnSync(step.cmd, step.args, {
     cwd: repoRoot,
     stdio: 'inherit',
-    env,
+    env: step.env,
   })
   if (res.status !== 0) {
     process.exit(res.status ?? 1)

@@ -140,5 +140,29 @@ describe('Cloudflare CI/CD workflow and /ops SLO gate', () => {
     expect(joinedDeploy).toContain('apps/jobs-worker/wrangler.jsonc')
     expect(joinedDeploy).toContain('apps/agents-worker/wrangler.jsonc')
     expect(joinedDeploy).toContain('apps/mercato/cloudflare/deploy-ext-and-web.mjs --all')
+
+    const deployAllSrc = fs.readFileSync(
+      path.join(repoRoot, 'scripts/cloudflare/deploy-all.mjs'),
+      'utf8',
+    )
+    const deployExtSrc = fs.readFileSync(
+      path.join(repoRoot, 'apps/mercato/cloudflare/deploy-ext-and-web.mjs'),
+      'utf8',
+    )
+    for (const ciVar of [
+      'WRANGLER_CI_OVERRIDE_NAME',
+      'WRANGLER_CI_MATCH_TAG',
+      'WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST',
+      'WRANGLER_CI_GENERATE_PREVIEW_ALIAS',
+      'WRANGLER_OUTPUT_FILE_DIRECTORY',
+      'WRANGLER_OUTPUT_FILE_PATH',
+    ]) {
+      expect(deployAllSrc).toContain(ciVar)
+      expect(deployExtSrc).toContain(ciVar)
+    }
+    expect(deployAllSrc).toContain('companionEnv')
+    expect(deployAllSrc).toContain('primaryEnv')
+    expect(deployExtSrc).toContain('companionEnv')
+    expect(deployExtSrc).toContain('primaryWebEnv')
   })
 })

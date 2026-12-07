@@ -13,12 +13,32 @@ const wranglerCli = path.join(repoRoot, 'node_modules', 'wrangler', 'bin', 'wran
 const deployAll = process.argv.includes('--all')
 
 const DEFAULT_APP_URL = 'https://crm.pc911itglobal.com'
-const env = {
+const WRANGLER_SINGLE_WORKER_CI_ENV_KEYS = [
+  'WRANGLER_CI_OVERRIDE_NAME',
+  'WRANGLER_CI_MATCH_TAG',
+  'WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST',
+  'WRANGLER_CI_GENERATE_PREVIEW_ALIAS',
+  'WRANGLER_OUTPUT_FILE_DIRECTORY',
+  'WRANGLER_OUTPUT_FILE_PATH',
+]
+
+function stripSingleWorkerCiEnv(baseEnv) {
+  const clean = { ...baseEnv }
+  for (const key of WRANGLER_SINGLE_WORKER_CI_ENV_KEYS) {
+    delete clean[key]
+  }
+  return clean
+}
+
+const primaryWebEnv = {
   ...process.env,
   CLOUDFLARE_ACCOUNT_ID: 'aedd0159259bcb5220041dfe0f088976',
   APP_URL: (process.env.APP_URL || DEFAULT_APP_URL).replace(/\/+$/, ''),
   OPEN_NEXT_DEPLOY: 'true',
 }
+
+// Only the final mercato-web deploy should retain Workers Builds' single-worker CI overrides.
+const companionEnv = stripSingleWorkerCiEnv(primaryWebEnv)
 
 async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
   const distDir = path.join(appDir, '.open-next', 'split', `${name}-dist`)
@@ -62,7 +82,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
         '--config',
         path.join(__dirname, wranglerConfigFile),
       ],
-      { cwd: appDir, stdio: 'inherit', env },
+      { cwd: appDir, stdio: 'inherit', env: companionEnv },
     )
     if (dry.status !== 0) process.exit(dry.status ?? 1)
   } finally {
@@ -215,7 +235,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
       '--config',
       path.join(__dirname, wranglerConfigFile),
     ],
-    { cwd: appDir, stdio: 'inherit', env },
+    { cwd: appDir, stdio: 'inherit', env: companionEnv },
   )
   if (dep.status !== 0) process.exit(dep.status ?? 1)
 }
@@ -223,7 +243,7 @@ async function deployMultiModuleSlice(name, handlerFile, wranglerConfigFile) {
 const openApiAssetPath = path.join(appDir, '.open-next', 'assets', '_om-assets', 'openapi.json')
 if (fs.existsSync(openApiAssetPath)) {
   const parsedSpec = JSON.parse(fs.readFileSync(openApiAssetPath, 'utf8'))
-  parsedSpec.servers = [{ url: env.APP_URL, description: 'Cloudflare Workers Edge' }]
+  parsedSpec.servers = [{ url: primaryWebEnv.APP_URL, description: 'Cloudflare Workers Edge' }]
   fs.writeFileSync(openApiAssetPath, JSON.stringify(parsedSpec), 'utf8')
   const kvPut = spawnSync(
     process.execPath,
@@ -239,7 +259,7 @@ if (fs.existsSync(openApiAssetPath)) {
       '724114ad0680481a8a6f4112704131a7',
       '--remote',
     ],
-    { cwd: appDir, stdio: 'inherit', env },
+    { cwd: appDir, stdio: 'inherit', env: companionEnv },
   )
   if (kvPut.status !== 0) process.exit(kvPut.status ?? 1)
 }
@@ -254,7 +274,7 @@ await deployMultiModuleSlice('api-ext', 'api-ext-handler.mjs', 'wrangler.api-ext
 const deployWeb = spawnSync(
   process.execPath,
   [wranglerCli, 'deploy', '--minify', '--config', path.join(appDir, 'wrangler.jsonc')],
-  { cwd: appDir, stdio: 'inherit', env },
+  { cwd: appDir, stdio: 'inherit', env: primaryWebEnv },
 )
 if (deployWeb.status !== 0) process.exit(deployWeb.status ?? 1)
 
@@ -269,7 +289,7 @@ const WARMUP_PATHS = [
 
 await Promise.all(
   WARMUP_PATHS.map(async (warmupPath) => {
-    const targetUrl = `${env.APP_URL}${warmupPath}`
+    const targetUrl = `${primaryWebEnv.APP_URL}${warmupPath}`
     try {
       const res = await fetch(targetUrl, {
         method: 'GET',
