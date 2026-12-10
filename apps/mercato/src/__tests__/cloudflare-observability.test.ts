@@ -484,5 +484,50 @@ describe('Cloudflare Edge Observability, Auto GitHub Issues & Ops Dashboard', ()
     expect(summary15m.kpis.totalRequests).toBe(2)
     expect(summary15m.kpis.fastPathPct).toBe(100)
     expect(summary15m.kpis.p95Ms).toBeLessThan(20)
+
+    // 6. Non-superadmin tenant admin sessions must receive 403 on /ops, /api/ops/summary, and /api/ops/issues/resolve
+    const tenantAdminToken = signTestJwt(
+      {
+        sub: '55555555-5555-4555-8555-555555555555',
+        email: 'admin@pc911itglobal.com',
+        roles: ['admin'],
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      jwtSecret,
+    )
+    const adminOpsHtmlRes = await handleOpsRoute(
+      new Request('https://crm.pc911itglobal.com/ops', {
+        headers: { cookie: `auth_token=${tenantAdminToken}` },
+      }),
+      env,
+      ctx,
+      mockFetch,
+    )
+    expect(adminOpsHtmlRes?.status).toBe(403)
+
+    const adminOpsSummaryRes = await handleOpsRoute(
+      new Request('https://crm.pc911itglobal.com/api/ops/summary?window=15m', {
+        headers: { cookie: `auth_token=${tenantAdminToken}` },
+      }),
+      env,
+      ctx,
+      mockFetch,
+    )
+    expect(adminOpsSummaryRes?.status).toBe(403)
+
+    const adminOpsResolveRes = await handleOpsRoute(
+      new Request('https://crm.pc911itglobal.com/api/ops/issues/resolve', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `auth_token=${tenantAdminToken}`,
+        },
+        body: JSON.stringify({ fingerprint: 'fp-test' }),
+      }),
+      env,
+      ctx,
+      mockFetch,
+    )
+    expect(adminOpsResolveRes?.status).toBe(403)
   })
 })

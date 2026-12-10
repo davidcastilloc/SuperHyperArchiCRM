@@ -16,6 +16,7 @@ export interface OpsSessionClaims {
   readonly sub: string
   readonly email?: string
   readonly roles: string[]
+  readonly isSuperAdmin: boolean
 }
 
 const DEFAULT_GITHUB_REPO = 'davidcastilloc/SuperHyperArchiCRM'
@@ -224,14 +225,22 @@ export function verifyOpsSession(request: Request, env: OpsGatewayEnv): OpsSessi
     const roles = Array.isArray(payload.roles)
       ? payload.roles.filter((r): r is string => typeof r === 'string')
       : []
+    const isSuperAdmin =
+      payload.isSuperAdmin === true ||
+      roles.some((r) => r.trim().toLowerCase() === 'superadmin')
     return {
       sub: payload.sub,
       email: typeof payload.email === 'string' ? payload.email : undefined,
       roles,
+      isSuperAdmin,
     }
   } catch {
     return null
   }
+}
+
+function isSuperAdminOpsSession(session: OpsSessionClaims | null): session is OpsSessionClaims {
+  return Boolean(session?.isSuperAdmin)
 }
 
 interface StoredIssueRow {
@@ -1101,6 +1110,12 @@ export async function handleOpsRoute(
       const loginUrl = new URL('/login?redirect=%2Fops', url.origin)
       return Response.redirect(loginUrl.toString(), 302)
     }
+    if (!isSuperAdminOpsSession(session)) {
+      return new Response('Forbidden', {
+        status: 403,
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    }
     const repo =
       typeof env.GITHUB_ISSUES_REPO === 'string' && env.GITHUB_ISSUES_REPO.trim().length > 0
         ? env.GITHUB_ISSUES_REPO.trim()
@@ -1292,6 +1307,9 @@ export async function handleOpsRoute(
     const session = verifyOpsSession(request, env)
     if (!session) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+    if (!isSuperAdminOpsSession(session)) {
+      return Response.json({ error: 'Forbidden' }, { status: 403 })
     }
     const d1 = env.CRM_DB
     if (!d1) {
@@ -1490,6 +1508,9 @@ export async function handleOpsRoute(
     const session = verifyOpsSession(request, env)
     if (!session) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+    if (!isSuperAdminOpsSession(session)) {
+      return Response.json({ error: 'Forbidden' }, { status: 403 })
     }
     const d1 = env.CRM_DB
     if (!d1) {
