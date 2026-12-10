@@ -7,6 +7,7 @@ import {
   buildCompletedReceiptSnapshot,
   buildDefaultPosCustomer,
   buildPosCheckoutPayload,
+  ensureOpenShiftForCheckout,
   loadPersistedPosState,
   mapCloseShiftResponseToZReport,
   resolveCheckoutCustomerOverride,
@@ -29,6 +30,7 @@ export {
   buildCompletedReceiptSnapshot,
   buildDefaultPosCustomer,
   buildPosCheckoutPayload,
+  ensureOpenShiftForCheckout,
   loadPersistedPosState,
   mapCloseShiftResponseToZReport,
   resolveCheckoutCustomerOverride,
@@ -108,20 +110,22 @@ export function usePosShiftAndCheckout({
   const usdAccountId = accountIdsByCurrency[baseCurr] ?? 'acc_usd_cash';
   const vesAccountId = accountIdsByCurrency[secCurr] ?? 'acc_ves_pm';
 
+  async function postOpenShift() {
+    const res = await rpc.api.pos.shifts.open.$post({
+      json: {
+        clientMutationId: crypto.randomUUID(),
+        registerId: registerId.trim() || 'CAJA-01',
+        cashierName: cashierName.trim() || 'Cajero',
+        initialBalancesMinor: secondaryCurrency ? { [baseCurr]: openingUsdMinor, [secCurr]: openingVesMinor } : { [baseCurr]: openingUsdMinor },
+      },
+    });
+    if (!res.ok) throw await readApiError(res);
+    return res.json();
+  }
+
   const openShiftMutation = useMutation({
     retry: false,
-    mutationFn: async () => {
-      const res = await rpc.api.pos.shifts.open.$post({
-        json: {
-          clientMutationId: crypto.randomUUID(),
-          registerId: registerId.trim(),
-          cashierName: cashierName.trim() || 'Cajero',
-          initialBalancesMinor: secondaryCurrency ? { [baseCurr]: openingUsdMinor, [secCurr]: openingVesMinor } : { [baseCurr]: openingUsdMinor },
-        },
-      });
-      if (!res.ok) throw await readApiError(res);
-      return res.json();
-    },
+    mutationFn: postOpenShift,
     onSuccess: (data) => {
       setLastClosedReport(null);
       setVarianceChallenge(null);
@@ -147,7 +151,7 @@ export function usePosShiftAndCheckout({
     retry: false,
     mutationFn: async (input: CloseShiftPayload | Record<string, number>) => {
       setCloseError(null);
-      const json = buildCloseShiftRequestBody(shiftId, input, recountAttempts);
+      const json = buildCloseShiftRequestBody(shiftId, input, recountAttempts, registerId);
       const res = await rpc.api.pos.shifts.close.$post({ json });
       if (!res.ok) throw await readApiError(res);
       return res.json();
@@ -180,18 +184,37 @@ export function usePosShiftAndCheckout({
         ...(customerSnapshot ? { baseCustomerSnapshot: customerSnapshot } : {}),
         ...(override ? { override } : {}),
       });
-      const payload = buildPosCheckoutPayload({
-        shiftId, orderCurrency: baseCurr, cart, usdMinor: parseMajorToMinor(usdInput), vesMinor: parseMajorToMinor(vesInput),
-        rateMicros, usdAccountId, vesAccountId, secondaryCurrencyAccountId: vesAccountId, accountIdsByCurrency, usdMethod,
-        tipMinor, tenderSurchargeMinor, isTaxExempt,
-        ...(tenderSurchargeLabel ? { tenderSurchargeLabel } : {}),
-        ...(taxExemptCertificateRef ? { taxExemptCertificateRef } : {}),
-        ...(resolvedCustomer.partyId ? { partyId: resolvedCustomer.partyId } : {}),
-        ...(resolvedCustomer.customerSnapshot ? { customerSnapshot: resolvedCustomer.customerSnapshot } : {}),
-        ...(methodDrafts ? { methodDrafts } : {}),
-      });
+      const buildPayload = (resolvedShiftId: string) =>
+        buildPosCheckoutPayload({
+          shiftId: resolvedShiftId,
+          registerId: registerId.trim() || 'CAJA-01',
+          orderCurrency: baseCurr, cart, usdMinor: parseMajorToMinor(usdInput), vesMinor: parseMajorToMinor(vesInput),
+          rateMicros, usdAccountId, vesAccountId, secondaryCurrencyAccountId: vesAccountId, accountIdsByCurrency, usdMethod,
+          tipMinor, tenderSurchargeMinor, isTaxExempt,
+          ...(tenderSurchargeLabel ? { tenderSurchargeLabel } : {}),
+          ...(taxExemptCertificateRef ? { taxExemptCertificateRef } : {}),
+          ...(resolvedCustomer.partyId ? { partyId: resolvedCustomer.partyId } : {}),
+          ...(resolvedCustomer.customerSnapshot ? { customerSnapshot: resolvedCustomer.customerSnapshot } : {}),
+          ...(methodDrafts ? { methodDrafts } : {}),
+        });
+      let activeShiftId = shiftId.trim();
+      if (!activeShiftId) {
+        try {
+          activeShiftId = await ensureOpenShiftForCheckout({ shiftId, openShift: postOpenShift, onShiftResolved: setShiftId });
+        } catch (openErr) {
+          if (!(openErr instanceof TypeError)) throw openErr;
+        }
+      }
+      let payload = buildPayload(activeShiftId);
       try {
-        const res = await rpc.api.pos.sales.checkout.$post({ json: payload });
+        let res = await rpc.api.pos.sales.checkout.$post({ json: payload });
+        if (!res.ok && res.status < 500) {
+          const apiErr = await readApiError(res);
+          if (apiErr.code !== 'SHIFT_NOT_OPEN') throw apiErr;
+          const freshShiftId = await ensureOpenShiftForCheckout({ shiftId: '', openShift: postOpenShift, onShiftResolved: setShiftId });
+          payload = buildPayload(freshShiftId);
+          res = await rpc.api.pos.sales.checkout.$post({ json: payload });
+        }
         if (res.status >= 500) {
           await enqueueOfflineMutation({ clientMutationId: payload.clientMutationId, endpoint: '/api/pos/sales/checkout', kind: 'pos.sales.checkout', payload });
           return { queued: true as const };

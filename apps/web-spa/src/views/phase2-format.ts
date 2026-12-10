@@ -89,6 +89,26 @@ export class ShacApiError extends Error {
   }
 }
 
+function formatValidationDetails(details?: Record<string, unknown>): string {
+  if (!details) return '';
+  const parts: string[] = [];
+  if (Array.isArray(details.formErrors)) {
+    for (const msg of details.formErrors) {
+      if (typeof msg === 'string' && msg.trim()) parts.push(msg.trim());
+    }
+  }
+  const fieldErrors = details.fieldErrors;
+  if (fieldErrors && typeof fieldErrors === 'object' && !Array.isArray(fieldErrors)) {
+    for (const [field, msgs] of Object.entries(fieldErrors as Record<string, unknown>)) {
+      if (Array.isArray(msgs)) {
+        const first = msgs.find((m): m is string => typeof m === 'string' && m.trim().length > 0);
+        if (first) parts.push(`${field}: ${first.trim()}`);
+      }
+    }
+  }
+  return parts.join(', ');
+}
+
 /** Parses structured `{ error: { code, message, details } }` payloads safely. */
 export async function readApiError(res: {
   status: number;
@@ -100,7 +120,9 @@ export async function readApiError(res: {
       error?: { code?: string; message?: string; details?: Record<string, unknown> };
     };
     const code = body?.error?.code ?? `HTTP_${res.status}`;
-    const message = body?.error?.message ?? fallbackMsg;
+    const baseMessage = body?.error?.message ?? fallbackMsg;
+    const detailSummary = formatValidationDetails(body?.error?.details);
+    const message = detailSummary ? `${baseMessage} (${detailSummary})` : baseMessage;
     return new ShacApiError(res.status, code, message, body?.error?.details);
   } catch {
     return new ShacApiError(res.status, `HTTP_${res.status}`, fallbackMsg);

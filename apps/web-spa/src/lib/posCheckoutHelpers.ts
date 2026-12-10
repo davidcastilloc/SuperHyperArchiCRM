@@ -59,7 +59,7 @@ export interface CloseShiftPayload {
 }
 
 export interface CloseShiftRequestBody {
-  clientMutationId: string; shiftId: string; actualCountedBalancesMinor: Record<string, number>; confirmVariance: boolean;
+  clientMutationId: string; shiftId?: string; registerId?: string; actualCountedBalancesMinor: Record<string, number>; confirmVariance: boolean;
   observations?: string; supervisorPin?: string; denominationCounts?: Record<string, Record<string, number>>; recountAttempts?: number;
 }
 
@@ -85,6 +85,7 @@ export interface CompletedPosReceiptSnapshot {
 
 export interface PosCheckoutPayloadInput {
   shiftId: string;
+  registerId?: string;
   orderCurrency: string;
   cart: PosCartLine[];
   usdMinor: number;
@@ -150,8 +151,13 @@ export function buildPosCheckoutPayload(input: PosCheckoutPayloadInput) {
     if (input.usdMinor > 0) payments.push({ financialAccountId: input.usdAccountId, currency: input.orderCurrency, methodCode: input.usdMethod, amountMinor: input.usdMinor, exchangeRateMicros: 1_000_000 });
     if (input.vesMinor > 0) payments.push({ financialAccountId: secAccId, currency: 'VES', methodCode: 'PAGO_MOVIL', amountMinor: input.vesMinor, exchangeRateMicros: input.rateMicros });
   }
+  const cleanShiftId = input.shiftId.trim();
+  const cleanRegisterId = input.registerId?.trim() ?? '';
   return {
-    clientMutationId, shiftId: input.shiftId.trim(), orderCurrency: input.orderCurrency, exchangeRateMicros: input.rateMicros,
+    clientMutationId,
+    ...(cleanShiftId ? { shiftId: cleanShiftId } : {}),
+    ...(cleanRegisterId ? { registerId: cleanRegisterId } : {}),
+    orderCurrency: input.orderCurrency, exchangeRateMicros: input.rateMicros,
     ...(input.partyId ? { partyId: input.partyId } : {}),
     ...(input.customerSnapshot ? { customerSnapshot: input.customerSnapshot } : {}),
     items: input.cart.map((line) => ({
@@ -191,16 +197,45 @@ function isCloseShiftPayload(input: CloseShiftPayload | Record<string, number>):
   return 'counted' in input && typeof input.counted === 'object' && input.counted !== null;
 }
 
+export async function ensureOpenShiftForCheckout(params: {
+  shiftId: string;
+  openShift: () => Promise<{ shiftId: string }>;
+  onShiftResolved: (shiftId: string) => void;
+}): Promise<string> {
+  const clean = params.shiftId.trim();
+  if (clean) return clean;
+  try {
+    const opened = await params.openShift();
+    params.onShiftResolved(opened.shiftId);
+    return opened.shiftId;
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined;
+    const details = err && typeof err === 'object' && 'details' in err ? (err as { details?: Record<string, unknown> }).details : undefined;
+    const recovered = typeof details?.openShiftId === 'string' ? details.openShiftId.trim() : '';
+    if (code === 'SHIFT_ALREADY_OPEN' && recovered) {
+      params.onShiftResolved(recovered);
+      return recovered;
+    }
+    throw err;
+  }
+}
+
 export function buildCloseShiftRequestBody(
-  shiftId: string, input: CloseShiftPayload | Record<string, number>, recountAttemptsFallback = 0,
+  shiftId: string, input: CloseShiftPayload | Record<string, number>, recountAttemptsFallback = 0, registerIdFallback?: string,
 ): CloseShiftRequestBody {
+  const cleanShiftId = shiftId.trim();
+  const cleanRegisterId = registerIdFallback?.trim() ?? '';
+  const target = {
+    ...(cleanShiftId ? { shiftId: cleanShiftId } : {}),
+    ...(cleanRegisterId ? { registerId: cleanRegisterId } : {}),
+  };
   if (!isCloseShiftPayload(input)) {
-    return { clientMutationId: crypto.randomUUID(), shiftId: shiftId.trim(), actualCountedBalancesMinor: input, confirmVariance: true };
+    return { clientMutationId: crypto.randomUUID(), ...target, actualCountedBalancesMinor: input, confirmVariance: true };
   }
   const observations = input.observations?.trim();
   const supervisorPin = input.supervisorPin?.trim();
   return {
-    clientMutationId: crypto.randomUUID(), shiftId: shiftId.trim(), actualCountedBalancesMinor: input.counted,
+    clientMutationId: crypto.randomUUID(), ...target, actualCountedBalancesMinor: input.counted,
     confirmVariance: input.confirmVariance ?? false, recountAttempts: input.recountAttempts ?? recountAttemptsFallback,
     ...(observations ? { observations } : {}),
     ...(supervisorPin ? { supervisorPin } : {}),

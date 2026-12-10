@@ -131,4 +131,98 @@ describe('POS Omni-Turbo scanner & integer math', () => {
     );
     expect(total).toBe(1710);
   });
+
+  it('omits empty shiftId, carries registerId fallback, and preserves both when present', async () => {
+    const { buildPosCheckoutPayload } = await import('../src/lib/usePosShiftAndCheckout.js');
+    const withoutShift = buildPosCheckoutPayload({
+      shiftId: '   ',
+      registerId: ' CAJA-01 ',
+      orderCurrency: 'USD',
+      cart: [{ productId: 'p1', sku: 'SKU-1', name: 'Café', unitPriceMinor: 750, qty: 1 }],
+      usdMinor: 750,
+      vesMinor: 0,
+      rateMicros: 54_750_000,
+      usdAccountId: 'acc_usd_cash',
+      vesAccountId: 'acc_ves_pm',
+      usdMethod: 'USD_CASH',
+    });
+    expect('shiftId' in withoutShift).toBe(false);
+    expect((withoutShift as { registerId?: string }).registerId).toBe('CAJA-01');
+
+    const withShift = buildPosCheckoutPayload({
+      shiftId: ' sh_1 ',
+      registerId: ' CAJA-01 ',
+      orderCurrency: 'USD',
+      cart: [{ productId: 'p1', sku: 'SKU-1', name: 'Café', unitPriceMinor: 750, qty: 1 }],
+      usdMinor: 750,
+      vesMinor: 0,
+      rateMicros: 54_750_000,
+      usdAccountId: 'acc_usd_cash',
+      vesAccountId: 'acc_ves_pm',
+      usdMethod: 'USD_CASH',
+    });
+    expect(withShift.shiftId).toBe('sh_1');
+    expect((withShift as { registerId?: string }).registerId).toBe('CAJA-01');
+  });
+
+  it('auto-opens or recovers open shift via ensureOpenShiftForCheckout', async () => {
+    const posModule = await import('../src/lib/usePosShiftAndCheckout.js');
+    const { ShacApiError } = await import('../src/views/phase2-format.js');
+    const ensureOpenShiftForCheckout = (
+      posModule as unknown as {
+        ensureOpenShiftForCheckout: (p: {
+          shiftId: string;
+          openShift: () => Promise<{ shiftId: string }>;
+          onShiftResolved: (id: string) => void;
+        }) => Promise<string>;
+      }
+    ).ensureOpenShiftForCheckout;
+
+    let openCalls = 0;
+    const resolved: string[] = [];
+    const existing = await ensureOpenShiftForCheckout({
+      shiftId: 'sh_existing',
+      openShift: async () => {
+        openCalls += 1;
+        return { shiftId: 'should_not_use' };
+      },
+      onShiftResolved: (id) => resolved.push(id),
+    });
+    expect(existing).toBe('sh_existing');
+    expect(openCalls).toBe(0);
+
+    const created = await ensureOpenShiftForCheckout({
+      shiftId: '',
+      openShift: async () => ({ shiftId: 'sh_new_1' }),
+      onShiftResolved: (id) => resolved.push(id),
+    });
+    expect(created).toBe('sh_new_1');
+    expect(resolved).toContain('sh_new_1');
+
+    const recovered = await ensureOpenShiftForCheckout({
+      shiftId: '',
+      openShift: async () => {
+        throw new ShacApiError(409, 'SHIFT_ALREADY_OPEN', 'Shift open', { openShiftId: 'sh_recovered_9' });
+      },
+      onShiftResolved: (id) => resolved.push(id),
+    });
+    expect(recovered).toBe('sh_recovered_9');
+    expect(resolved).toContain('sh_recovered_9');
+  });
+
+  it('formats VALIDATION_ERROR field details in readApiError without dropping error code', async () => {
+    const { readApiError } = await import('../src/views/phase2-format.js');
+    const err = await readApiError({
+      status: 400,
+      json: async () => ({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid command input',
+          details: { fieldErrors: { shiftId: ['Too small'] }, formErrors: [] },
+        },
+      }),
+    });
+    expect(err.code).toBe('VALIDATION_ERROR');
+    expect(err.message).toBe('Invalid command input (shiftId: Too small)');
+  });
 });
