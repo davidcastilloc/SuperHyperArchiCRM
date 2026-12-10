@@ -93,4 +93,11 @@ pnpm --filter @shac/node-worker exec wrangler dev --local
 
 # Auditoría de peso y empaquetado del Worker All-in-One (< 1024 KiB gzip)
 pnpm --filter @shac/node-worker exec wrangler deploy --dry-run --outdir .wrangler/dist
+
+# Build y despliegue Cloudflare Workers Builds (CI/CD + companion workers)
+pnpm cloudflare:build
+pnpm cloudflare:deploy
+
+# Preflight QA no destructivo (public/bootstrap + Zero-Trust 401 + read-only autenticado opcional)
+pnpm qa:preflight
 ```

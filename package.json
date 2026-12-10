@@ -7,7 +7,8 @@
     "typecheck": "pnpm -r typecheck",
     "test:run": "pnpm -r test:run",
     "cloudflare:build": "node scripts/cloudflare-build.mjs",
-    "cloudflare:deploy": "node scripts/cloudflare-deploy.mjs"
+    "cloudflare:deploy": "node scripts/cloudflare-deploy.mjs",
+    "qa:preflight": "node scripts/qa-preflight.mjs"
   },
   "devDependencies": {
     "typescript": "^5.8.2",
