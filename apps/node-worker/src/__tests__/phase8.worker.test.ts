@@ -235,4 +235,40 @@ describe('@shac/node-worker Phase 8 workerd integration (physical IoT, LPR, R2 c
     expect(mcpTamper.severity).toBe('CRITICAL');
     expect(mcpTamper.status).toBe('OPEN');
   });
+
+  it('provisions phy_lpr_gates when registering an LPR_GATE device so /api/physical/lpr/scan works without 404', async () => {
+    await env.CONFIG_KV.put('profile:current', JSON.stringify(makeProfile(['iam', 'physical'])));
+    const testEnv: WorkerEnv = { ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson };
+
+    const upsertRes = await callWorkerJson<{ ok: boolean; deviceCode: string }>(
+      workerApp,
+      testEnv,
+      '/api/physical/devices/upsert-or-toggle',
+      tokenTen1,
+      {
+        deviceCode: 'GATE-MAIN-01',
+        name: 'Portón LPR Principal',
+        deviceKind: 'LPR_GATE',
+        lockState: 'LOCKED',
+      },
+    );
+    expect(upsertRes.status).toBe(201);
+
+    const scanRes = await callWorkerJson<{ gateCode: string; decision: string }>(
+      workerApp,
+      testEnv,
+      '/api/physical/lpr/scan',
+      tokenTen1,
+      {
+        clientMutationId: 'p8-lpr-auto-gate-1',
+        gateId: 'GATE-MAIN-01',
+        licensePlate: 'XYZ999',
+        confidenceBps: 9850,
+        nowSec,
+      },
+    );
+    expect(scanRes.status).toBe(200);
+    expect(scanRes.data.gateCode).toBe('GATE-MAIN-01');
+    expect(scanRes.data.decision).toBe('DENIED');
+  });
 });

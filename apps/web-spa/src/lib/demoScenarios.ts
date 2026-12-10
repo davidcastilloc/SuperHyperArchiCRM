@@ -232,7 +232,9 @@ export async function executeLiveScenarioStep(
   let res: { ok: boolean; status?: number; json: () => Promise<unknown> };
   if (step.endpointSummary === 'POST /api/wms/catalog-csv-import') {
     res = await rpc.api.wms['catalog-csv-import'].$post({
-      json: { clientMutationId: mutId, csvText: 'sku,name,priceMinor,taxRateBps\nDEMO-001,Producto Demo,1250,1600' },
+      json: {
+        rows: [{ sku: 'DEMO-001', name: 'Producto Demo', basePriceMinor: 1250, primaryCurrency: 'USD' }],
+      },
     });
   } else if (step.endpointSummary === 'POST /api/pos/shifts/open') {
     res = await rpc.api.pos.shifts.open.$post({

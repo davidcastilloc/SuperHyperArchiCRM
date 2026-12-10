@@ -56,12 +56,15 @@ const commerceCashClosingSchema = z.object({
   requireSupervisorPinOnVariance: z.boolean(),
 });
 
+const operationalPinLengthSchema = z.union([z.literal(4), z.literal(6)]);
+
 const regionalCommerceSchema = z.object({
   taxRates: z.array(commerceTaxRateSchema),
   paymentMethods: z.array(commercePaymentMethodSchema),
   tipping: commerceTippingSchema,
   localization: commerceLocalizationSchema,
   cashClosing: commerceCashClosingSchema.optional(),
+  pinLength: operationalPinLengthSchema.optional(),
 });
 
 const branchCommerceOverrideSchema = z.object({

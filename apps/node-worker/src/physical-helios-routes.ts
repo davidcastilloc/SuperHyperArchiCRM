@@ -58,16 +58,34 @@ export function createPhysicalHeliosRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
-      await c.env.DB.prepare(
-        `INSERT INTO phy_devices_and_locks
-          (id, tenant_id, org_id, device_code, name, device_kind, battery_pct, lock_state, last_heartbeat_at, watchdog_status, is_active, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, 100), ?8, ?9, 'ONLINE', 1, ?9, ?9)
-         ON CONFLICT(tenant_id, device_code) DO UPDATE SET
-           lock_state = excluded.lock_state,
-           battery_pct = COALESCE(?7, phy_devices_and_locks.battery_pct, 100),
-           last_heartbeat_at = excluded.last_heartbeat_at,
-           updated_at = excluded.updated_at`,
-      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.deviceCode.trim().toUpperCase(), d.name.trim(), d.deviceKind, d.batteryPct ?? null, d.lockState, nowSec).run();
+      const deviceCode = d.deviceCode.trim().toUpperCase();
+      const deviceName = d.name.trim();
+      const statements = [
+        c.env.DB.prepare(
+          `INSERT INTO phy_devices_and_locks
+            (id, tenant_id, org_id, device_code, name, device_kind, battery_pct, lock_state, last_heartbeat_at, watchdog_status, is_active, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, 100), ?8, ?9, 'ONLINE', 1, ?9, ?9)
+           ON CONFLICT(tenant_id, device_code) DO UPDATE SET
+             lock_state = excluded.lock_state,
+             battery_pct = COALESCE(?7, phy_devices_and_locks.battery_pct, 100),
+             last_heartbeat_at = excluded.last_heartbeat_at,
+             updated_at = excluded.updated_at`,
+        ).bind(id, auth.actor.tenantId, auth.actor.orgId, deviceCode, deviceName, d.deviceKind, d.batteryPct ?? null, d.lockState, nowSec),
+      ];
+      if (d.deviceKind === 'LPR_GATE') {
+        statements.push(
+          c.env.DB.prepare(
+            `INSERT INTO phy_lpr_gates
+              (id, tenant_id, org_id, gate_code, name, lane_direction, whitelist_mode, notify_channel, is_active, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'ENTRY', 'STRICT', 'whatsapp', 1, ?6, ?6)
+             ON CONFLICT(tenant_id, gate_code) DO UPDATE SET
+               name = excluded.name,
+               is_active = 1,
+               updated_at = excluded.updated_at`,
+          ).bind(id, auth.actor.tenantId, auth.actor.orgId, deviceCode, deviceName, nowSec),
+        );
+      }
+      await c.env.DB.batch(statements);
       return c.json({ ok: true, id, ...d }, 201);
     })
     .post('/physical/devices/lockdown', async (c) => {

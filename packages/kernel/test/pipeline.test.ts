@@ -273,6 +273,7 @@ describe('@shac/kernel pipeline guards', () => {
           requireReasonOnVariance: true,
           requireSupervisorPinOnVariance: true,
         },
+        pinLength: 6,
       },
       branchCommerceOverrides: {
         org_miami: {
@@ -281,6 +282,7 @@ describe('@shac/kernel pipeline guards', () => {
           commerce: {
             tipping: { enabled: true, presetsBps: [1500, 1800, 2000], allowCustom: true, basis: 'pre_tax_subtotal' },
             cashClosing: { requireSupervisorPinOnVariance: false, varianceToleranceMinor: 500 },
+            pinLength: 6,
           },
         },
       },
@@ -303,5 +305,7 @@ describe('@shac/kernel pipeline guards', () => {
       requireSupervisorPinOnVariance: false,
       varianceToleranceMinor: 500,
     });
+    expect(loaded.commerce?.pinLength).toBe(6);
+    expect(loaded.branchCommerceOverrides?.['org_miami']?.commerce?.pinLength).toBe(6);
   });
 });

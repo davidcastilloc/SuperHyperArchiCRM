@@ -94,10 +94,19 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
 
   const lprMutation = useMutation({
     mutationFn: async () => {
+      const currentDevs = (overviewQuery.data?.devices ?? []) as Array<{ device_code: string; device_kind: string }>;
+      const existingGate = currentDevs.find((d) => d.device_kind === 'LPR_GATE');
+      const gateCode = existingGate?.device_code ?? 'GATE-MAIN-01';
+      if (!existingGate) {
+        const regRes = await rpc.api.physical.devices['upsert-or-toggle'].$post({
+          json: { deviceCode: gateCode, name: 'Portón LPR Principal', deviceKind: 'LPR_GATE', lockState: 'LOCKED' },
+        });
+        if (!regRes.ok) throw await readApiError(regRes);
+      }
       const res = await rpc.api.physical.lpr.scan.$post({
         json: {
           clientMutationId: crypto.randomUUID(),
-          gateId: 'GATE-MAIN-01',
+          gateId: gateCode,
           licensePlate: lprScanPlate.trim().toUpperCase(),
           confidenceBps: 9850,
         },
@@ -255,7 +264,7 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
             <label className="min-w-48 flex-1 space-y-1 text-xs"><span className="font-medium text-muted-foreground">Verificar Placa Manualmente</span><input placeholder="Ej. AB123CD" value={lprScanPlate} onChange={(e) => setLprScanPlate(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono uppercase`} required /></label>
             <button type="submit" disabled={lprMutation.isPending} className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground">Escanear LPR</button>
           </form>
-          <DataTable columns={[{ id: 'plate', header: 'Placa', cell: (r) => <span className="font-mono font-semibold">{r.license_plate}</span> }, { id: 'gate', header: 'Portón', cell: (r) => <span className="font-mono text-xs">{r.gate_id}</span> }, { id: 'conf', header: 'Confianza', cell: (r) => <span className="font-mono tabular-nums">{(r.confidence_bps / 100).toFixed(1)}%</span> }, { id: 'dec', header: 'Decisión', cell: (r) => <StatusBadge label={r.decision} tone={r.decision === 'ALLOWED' ? 'success' : 'error'} /> }]} data={lprEvents} getRowId={(r) => r.id} emptyTitle="Sin lecturas LPR registradas" />
+          <DataTable columns={[{ id: 'plate', header: 'Placa', cell: (r) => <span className="font-mono font-semibold">{r.license_plate}</span> }, { id: 'gate', header: 'Portón', cell: (r) => <span className="font-mono text-xs">{r.gate_id}</span> }, { id: 'conf', header: 'Confianza', cell: (r) => <span className="font-mono tabular-nums">{(r.confidence_bps / 100).toFixed(1)}%</span> }, { id: 'dec', header: 'Decisión', cell: (r) => <StatusBadge label={r.decision} tone={r.decision === 'GRANTED' || r.decision === 'ALLOWED' ? 'success' : 'error'} /> }]} data={lprEvents} getRowId={(r) => r.id} emptyTitle="Sin lecturas LPR registradas" />
         </div>
       ) : null}
 

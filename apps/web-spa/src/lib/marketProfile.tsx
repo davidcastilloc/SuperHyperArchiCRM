@@ -32,6 +32,63 @@ export type ActiveMarketProfile = Pick<
   branches?: ActiveBranchOption[];
 };
 
+type BootstrapMarketInput = Omit<ActiveMarketProfile, 'orgId' | 'activeOrgId' | 'branches'>;
+
+const stableProfileCache = new WeakMap<BootstrapMarketInput, Map<string, ActiveMarketProfile>>();
+
+/** Returns a referentially stable ActiveMarketProfile so shell re-renders (e.g. offline toggle) do not reset POS tender state. */
+export function buildStableActiveProfile(
+  bootstrapData: BootstrapMarketInput | undefined,
+  activeBranchId: string | undefined,
+  branches: ActiveBranchOption[],
+  fallback: ActiveMarketProfile,
+): ActiveMarketProfile {
+  if (!bootstrapData) return fallback;
+  let byBranch = stableProfileCache.get(bootstrapData);
+  if (!byBranch) {
+    byBranch = new Map();
+    stableProfileCache.set(bootstrapData, byBranch);
+  }
+  const key = `${activeBranchId ?? ''}::${branches.map((b) => b.id).join(',')}`;
+  const cached = byBranch.get(key);
+  if (cached && cached.branches === branches) return cached;
+  const next: ActiveMarketProfile = {
+    tenantId: bootstrapData.tenantId,
+    editionPreset: bootstrapData.editionPreset,
+    activeModules: bootstrapData.activeModules,
+    vocabulary: bootstrapData.vocabulary,
+    regionPack: bootstrapData.regionPack,
+    currency: bootstrapData.currency,
+    commerce: bootstrapData.commerce,
+    branchCommerceOverrides: bootstrapData.branchCommerceOverrides,
+    orgId: activeBranchId,
+    activeOrgId: activeBranchId,
+    branches,
+  };
+  byBranch.set(key, next);
+  return next;
+}
+
+const resolvedCommerceCache = new WeakMap<ActiveMarketProfile, Map<string, ResolvedBranchCommerce>>();
+
+/** Returns a referentially stable ResolvedBranchCommerce for a given profile reference and orgId. */
+export function resolveStableEffectiveCommerce(
+  profile: ActiveMarketProfile,
+  orgId?: string,
+): ResolvedBranchCommerce {
+  let byOrg = resolvedCommerceCache.get(profile);
+  if (!byOrg) {
+    byOrg = new Map();
+    resolvedCommerceCache.set(profile, byOrg);
+  }
+  const cacheKey = orgId ?? '';
+  const hit = byOrg.get(cacheKey);
+  if (hit) return hit;
+  const computed = resolveEffectiveBranchCommerce(profile, orgId);
+  byOrg.set(cacheKey, computed);
+  return computed;
+}
+
 const MarketProfileContext = createContext<ActiveMarketProfile>(DEFAULT_PROFILE);
 export const LocaleContext = createContext<[UiLocale, (next: UiLocale) => void]>(['es', () => {}]);
 
@@ -58,7 +115,7 @@ export function MarketProfileProvider({
   const session = useAuthSession();
   const effectiveOrgId = profile.orgId ?? profile.activeOrgId ?? session?.actor.orgId;
   const resolved = useMemo(
-    () => resolveEffectiveBranchCommerce(profile, effectiveOrgId),
+    () => resolveStableEffectiveCommerce(profile, effectiveOrgId),
     [profile, effectiveOrgId],
   );
 
@@ -103,7 +160,7 @@ export function useEffectiveCommerce(orgId?: string): ResolvedBranchCommerce {
   const session = useAuthSession();
   const effectiveOrgId = orgId ?? profile.orgId ?? profile.activeOrgId ?? session?.actor.orgId;
   return useMemo(
-    () => resolveEffectiveBranchCommerce(profile, effectiveOrgId),
+    () => resolveStableEffectiveCommerce(profile, effectiveOrgId),
     [profile, effectiveOrgId],
   );
 }

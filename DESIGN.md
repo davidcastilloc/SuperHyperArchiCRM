@@ -129,13 +129,13 @@ La fuente de verdad CSS vive en `packages/ui/src/styles/globals.css` (exportada 
 | 5 | `WMS & Fleet Console` | `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx` | `compact` (`1280×800`) + móvil `360px` (`touch`) | `FROZEN (v1)` |
 | 6 | `Control Plane, Market App Store & Regional Commerce` | `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`, `IamAdminView.tsx`, `AuditLogsView.tsx` | `compact` (`.dark` o `light`) | **`6A` `FROZEN (v1)`** |
 | 7 | `B2B Mesh & Buffer 24h` | `IntegrationsHubView.tsx`, `B2bReorderEvaluatorCard.tsx`, `QuotesView.tsx`, `QuoteInspectorCard.tsx`, `SalesOrdersView.tsx`, `OrderInspectorCard.tsx` | `compact` (`1280×800`) + móvil `360px` | `FROZEN (v1)` |
-| 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` | Pendiente |
-| 9 | `Case, EHR & RMA Workstation` | `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `LegalPracticeView.tsx`, `ClaimsAndServicesView.tsx` | `compact` | Pendiente |
-| 10 | `Tactile Gatehouse & Smart Locks Deck` | `HeliosSecurityView.tsx`, `HeliosPassAndLprModal.tsx`, `SmartCheckKioskView.tsx` | `touch` (`56px`) | Pendiente |
+| 8 | `Live Space Rack & Lease Desk` | `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `SplitRentLeaseModal.tsx`, `CondoResidentHubView.tsx` | `compact` (`1280×800`) + móvil `360px` | `FROZEN (v1)` |
+| 9 | `Case, EHR & RMA Workstation` | `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `LegalPracticeView.tsx`, `ClaimsAndServicesView.tsx` | `compact` (`1280×800`) + móvil `360px` | `FROZEN (v1)` |
+| 10 | `Tactile Gatehouse & Smart Locks Deck` | `HeliosSecurityView.tsx`, `HeliosPassAndLprModal.tsx`, `SmartCheckKioskView.tsx` | `touch` (`56px`) + móvil `360px` | `FROZEN (v1)` |
 
 ### 7.1 Registro de Pantallas Selladas (`FROZEN / IMMUTABLE`)
 
-Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real (`/browser` a `1280×800` y `360×780`), selladas en código por [`apps/web-spa/test/ui-freeze-guard.test.ts`](apps/web-spa/test/ui-freeze-guard.test.ts) y etiquetadas en los hitos Git **`ui-freeze-screens-1-3-4-5-6a`**, **`ui-freeze-screen-2-catalog-studio`** y **`ui-freeze-screen-7-b2b-mesh`**. Queda prohibido modificar su layout, densidad, contratos o copiar reglas CSS conflictivas sin petición explícita del usuario y re-verificación completa en `/browser`:
+Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real (`/browser` a `1280×800` y `360×780`), selladas en código por [`apps/web-spa/test/ui-freeze-guard.test.ts`](apps/web-spa/test/ui-freeze-guard.test.ts) y [`apps/web-spa/test/ui-freeze-screens-8-9-10.test.ts`](apps/web-spa/test/ui-freeze-screens-8-9-10.test.ts), y etiquetadas en los hitos Git **`ui-freeze-screens-1-3-4-5-6a`**, **`ui-freeze-screen-2-catalog-studio`** y **`ui-freeze-screen-7-b2b-mesh`**. Queda prohibido modificar su layout, densidad, contratos o copiar reglas CSS conflictivas sin petición explícita del usuario y re-verificación completa en `/browser`:
 
 - **Shell Común (`FROZEN (v1)`):** `ShacAppShell.tsx`, `RootShellFrame.tsx`, `DashboardView.tsx`, `nav.ts`, `globals.css`.
 - **#1 Auth & Gate:** `AuthPage.tsx`, `AuthBranchGate.tsx` (selector nativo único centrado sin parpadeo `/hq`).
@@ -145,6 +145,9 @@ Las pantallas marcadas **`FROZEN (v1)`** quedaron verificadas en navegador real 
 - **#5 WMS FEFO, Bins Code128 & Flota e-POD (`5A–5C`):** `WmsView.tsx`, `WmsFefoInspectorCard.tsx`, `WmsPickingWorkbench.tsx`, `WmsLocationsView.tsx`, `FleetDispatchPanel.tsx`, `LabelsAndFleetView.tsx`, `wmsLocale.ts`.
 - **#6A App Store & Comercio Regional:** `AppStoreView.tsx`, `RegionalCommerceSettingsPanel.tsx`.
 - **#7 B2B Mesh, Cotizaciones & Órdenes (`7A–7C`):** `IntegrationsHubView.tsx`, `B2bReorderEvaluatorCard.tsx`, `QuotesView.tsx`, `QuoteInspectorCard.tsx`, `SalesOrdersView.tsx`, `OrderInspectorCard.tsx`, `b2bMeshHelpers.ts`, `b2bMeshLocale.ts`.
+- **#8 Live Space Rack & Lease Desk (`8A–8B`):** `HospitalityPmsView.tsx`, `SpaceBookingAndFolioModal.tsx`, `CondoResidentHubView.tsx`, `SplitRentLeaseModal.tsx` (`ui-freeze-screens-8-9-10.test.ts`).
+- **#9 Case, EHR & RMA Workstation (`9A–9C`):** `ClinicalEhrView.tsx`, `ClinicalAiScribeModal.tsx`, `ClinicalLabsRcmPanel.tsx`, `LegalPracticeView.tsx`, `LegalEdiscoveryAndEthicsPanel.tsx`, `ClaimsAndServicesView.tsx` (`ui-freeze-screens-8-9-10.test.ts`).
+- **#10 Tactile Gatehouse & Smart Locks Deck (`10A–10B`):** `HeliosSecurityView.tsx`, `HeliosPassAndLprModal.tsx`, `SmartCheckKioskView.tsx` (`ui-freeze-screens-8-9-10.test.ts`).
 
 ---
 

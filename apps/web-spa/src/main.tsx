@@ -1,6 +1,6 @@
 import '@shac/ui/globals.css';
 
-import { StrictMode, useEffect, useState, type ComponentType } from 'react';
+import { StrictMode, useEffect, useMemo, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-router';
 import { clearAuthSession, setAuthSession, useAuthSession, type AuthSession } from './lib/authSession';
 import {
-  MarketProfileProvider, resolveRouteDensity,
+  buildStableActiveProfile, MarketProfileProvider, resolveRouteDensity,
   useMarketVocabulary, useNetworkOnline, usePersistedTheme, type ActiveMarketProfile,
 } from './lib/marketProfile';
 import { listOfflineQueue } from './lib/offlineQueue';
@@ -70,21 +70,10 @@ function RootLayout() {
   });
 
   const branches = bootstrapQuery.data?.branches ?? DEFAULT_BRANCHES;
-  const activeProfile: ActiveMarketProfile = bootstrapQuery.data
-    ? {
-        tenantId: bootstrapQuery.data.tenantId,
-        editionPreset: bootstrapQuery.data.editionPreset,
-        activeModules: bootstrapQuery.data.activeModules,
-        vocabulary: bootstrapQuery.data.vocabulary,
-        regionPack: bootstrapQuery.data.regionPack,
-        currency: bootstrapQuery.data.currency,
-        commerce: bootstrapQuery.data.commerce,
-        branchCommerceOverrides: bootstrapQuery.data.branchCommerceOverrides,
-        orgId: activeBranchId,
-        activeOrgId: activeBranchId,
-        branches,
-      }
-    : DEFAULT_PROFILE;
+  const activeProfile: ActiveMarketProfile = useMemo(
+    () => buildStableActiveProfile(bootstrapQuery.data, activeBranchId, branches, DEFAULT_PROFILE),
+    [bootstrapQuery.data, activeBranchId, branches],
+  );
 
   useEffect(() => {
     if (!session) return undefined;
