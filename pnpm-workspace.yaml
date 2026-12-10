@@ -4,7 +4,7 @@ packages:
   - 'apps/*'
   - 'editions/*'
 allowBuilds:
-  core-js-pure: set this to true or false
+  core-js-pure: false
   esbuild: true
   workerd: true
 minimumReleaseAgeExclude:
