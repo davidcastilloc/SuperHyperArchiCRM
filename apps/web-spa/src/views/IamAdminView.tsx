@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, Key, KeyRound, Plus, Users } from 'lucide-react';
+import { DEFAULT_PIN_LENGTH, type OperationalPinLength } from '@shac/kernel';
 import { DataTable, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
+import { useEffectiveCommerce } from '../lib/marketProfile';
 import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
 export const STAFF_ROLE_PRESETS: Record<string, { label: string; perms: string[] }> = {
@@ -48,6 +50,8 @@ export function IamAdminView({ rpc }: Phase2ViewProps) {
       return res.json();
     },
   });
+  const configuredPinLength: OperationalPinLength =
+    useEffectiveCommerce(defaultOrgId || orgsQuery.data?.items?.[0]?.id).commerce.pinLength ?? DEFAULT_PIN_LENGTH;
 
   const keysQuery = useQuery({
     queryKey: ['iam', 'api-keys'],
@@ -68,7 +72,7 @@ export function IamAdminView({ rpc }: Phase2ViewProps) {
           realm: rolePreset === 'admin' ? 'admin' : 'staff',
           defaultOrgId: defaultOrgId || orgs[0]?.id,
           password: password || undefined,
-          floorPin: floorPin.trim().length === 4 ? floorPin.trim() : undefined,
+          floorPin: /^\d{4}(\d{2})?$/.test(floorPin.trim()) ? floorPin.trim() : undefined,
           perms: role.perms,
         },
       });
@@ -104,6 +108,20 @@ export function IamAdminView({ rpc }: Phase2ViewProps) {
     onSuccess: (d) => {
       setDelegationPinOut(d.pin);
       setFeedback({ kind: 'info', text: `PIN de delegación emitido (válido 60 min): ${d.pin}` });
+    },
+    onError: (err) => setFeedback({ kind: 'error', text: err.message }),
+  });
+
+  const pinLengthMutation = useMutation({
+    mutationFn: async (pinLength: OperationalPinLength) => {
+      const res = await rpc.api.system['app-store'].toggle.$post({ json: { commerceOverride: { pinLength } } });
+      if (!res.ok) throw await readApiError(res);
+      return res.json();
+    },
+    onSuccess: (_data, pinLength) => {
+      setFeedback({ kind: 'info', text: `Longitud de PIN operativo actualizada a ${pinLength} dígitos.` });
+      void queryClient.invalidateQueries({ queryKey: ['auth', 'bootstrap'] });
+      void queryClient.invalidateQueries({ queryKey: ['system', 'profile'] });
     },
     onError: (err) => setFeedback({ kind: 'error', text: err.message }),
   });
@@ -183,15 +201,25 @@ export function IamAdminView({ rpc }: Phase2ViewProps) {
           void keysQuery.refetch();
         }}
         actions={
-          <button
-            type="button"
-            disabled={delegationPinMutation.isPending}
-            onClick={() => delegationPinMutation.mutate()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium shadow-xs hover:bg-muted"
-          >
-            <KeyRound className="size-3.5" />
-            <span>Emitir PIN Delegación (6 dígitos)</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div data-slot="iam-pin-length-toggle" className="inline-flex items-center rounded-md border border-border bg-card p-0.5 text-xs">
+              <span className="px-2 text-[11px] font-medium text-muted-foreground">PIN Acceso:</span>
+              {([4, 6] as const).map((len) => (
+                <button key={len} type="button" disabled={pinLengthMutation.isPending} aria-pressed={configuredPinLength === len} onClick={() => pinLengthMutation.mutate(len)} className={`rounded px-2 py-1 font-mono text-[11px] font-medium ${configuredPinLength === len ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+                  {len} dígitos
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={delegationPinMutation.isPending}
+              onClick={() => delegationPinMutation.mutate()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium shadow-xs hover:bg-muted"
+            >
+              <KeyRound className="size-3.5" />
+              <span>Emitir PIN Delegación (6 dígitos)</span>
+            </button>
+          </div>
         }
       />
 
@@ -243,7 +271,7 @@ export function IamAdminView({ rpc }: Phase2ViewProps) {
               </select>
             </label>
             <div className="flex items-end gap-2">
-              <label className="flex-1 space-y-1 text-xs"><span className="font-medium text-muted-foreground">PIN Piso (4 dígitos)</span><input maxLength={4} value={floorPin} onChange={(e) => setFloorPin(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="4829" className={`${INPUT_CLS} font-mono`} /></label>
+              <label className="flex-1 space-y-1 text-xs"><span className="font-medium text-muted-foreground">PIN Piso ({configuredPinLength} dígitos)</span><input maxLength={configuredPinLength} value={floorPin} onChange={(e) => setFloorPin(e.target.value.replace(/\D/g, '').slice(0, configuredPinLength))} placeholder={configuredPinLength === 6 ? '482915' : '4829'} className={`${INPUT_CLS} font-mono`} /></label>
               <button type="submit" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground"><Plus className="size-3.5" /><span>Guardar</span></button>
             </div>
           </>

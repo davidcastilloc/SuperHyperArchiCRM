@@ -22,6 +22,7 @@ export {
   type McpCommandMetadata,
   type McpToolMetadata,
   type ModuleManifest,
+  type OperationalPinLength,
   type RegionalCommerceConfig,
   type RegionalCommerceOverride,
   type RegionPackId,
@@ -85,6 +86,7 @@ export {
 export {
   cloneRegionalCommerceConfig,
   DEFAULT_CASH_CLOSING_CONFIG,
+  DEFAULT_PIN_LENGTH,
   getDefaultCurrencyProfile,
   getDefaultRegionalCommerceConfig,
   mergeRegionalCommerceConfig,

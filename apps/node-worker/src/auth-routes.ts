@@ -14,7 +14,7 @@ import {
   issueSession,
   parseUserPrefs,
 } from './auth-setup-routes.js';
-import type { HonoEnv } from './command-registry.js';
+import type { HonoEnv, WorkerEnv } from './command-registry.js';
 
 const LOGIN_TTL_SECONDS = 12 * 3600;
 const CASHIER_PIN_TTL_SECONDS = 8 * 3600;
@@ -42,6 +42,92 @@ const delegationSessionSchema = z.object({
   delegatedById: z.string().min(1),
   expiresAt: z.number().int(),
 });
+
+async function resolveDelegationPin(
+  env: WorkerEnv,
+  tenantId: string,
+  pinHash: string,
+  branchId: string,
+  nowSec: number,
+) {
+  const raw = await env.SESSION_KV.get(`delegation:${pinHash}`, 'text');
+  if (!raw) return null;
+  const deleg = delegationSessionSchema.safeParse(JSON.parse(raw));
+  if (
+    !deleg.success ||
+    deleg.data.expiresAt <= nowSec ||
+    deleg.data.tenantId !== tenantId ||
+    deleg.data.orgId !== branchId
+  ) {
+    throw new AppError('INVALID_DELEGATION_PIN', 401, 'Delegation PIN expired or invalid for branch');
+  }
+  const orgRow = await env.DB.prepare(
+    'SELECT name FROM iam_organizations WHERE tenant_id = ? AND id = ? LIMIT 1',
+  ).bind(tenantId, deleg.data.orgId).first<{ name: string }>();
+
+  return issueSession(
+    env.SESSION_KV,
+    {
+      userId: deleg.data.userId,
+      fullName: 'Operador Delegado',
+      tenantId: deleg.data.tenantId,
+      orgId: deleg.data.orgId,
+      orgPath: deleg.data.orgPath,
+      branchName: orgRow?.name ?? deleg.data.orgId,
+      actorType: 'delegated_staff',
+      perms: deleg.data.perms,
+      delegatedById: deleg.data.delegatedById,
+    },
+    Math.max(60, deleg.data.expiresAt - nowSec),
+  );
+}
+
+async function resolveCashierPin(
+  env: WorkerEnv,
+  tenantId: string,
+  pinHash: string,
+  branchId: string,
+) {
+  const [userRes, orgRes] = await env.DB.batch([
+    env.DB.prepare(
+      'SELECT id, default_org_id, full_name, preferences_json FROM iam_users WHERE tenant_id = ? AND floor_pin_hash = ? AND is_active = 1 AND deleted_at IS NULL LIMIT 1',
+    ).bind(tenantId, pinHash),
+    env.DB.prepare(
+      'SELECT id, name, tree_path FROM iam_organizations WHERE tenant_id = ? AND id = ? AND is_active = 1 AND deleted_at IS NULL LIMIT 1',
+    ).bind(tenantId, branchId),
+  ]);
+
+  const user = (userRes?.results?.[0] ?? null) as {
+    id: string;
+    default_org_id: string;
+    full_name: string;
+    preferences_json: string;
+  } | null;
+  const org = (orgRes?.results?.[0] ?? null) as {
+    id: string;
+    name: string;
+    tree_path: string;
+  } | null;
+
+  if (!user || !org) return null;
+  const prefs = parseUserPrefs(user.preferences_json);
+  await assertUserBranchScope(env.DB, tenantId, user.default_org_id, org, prefs);
+
+  return issueSession(
+    env.SESSION_KV,
+    {
+      userId: user.id,
+      fullName: user.full_name,
+      tenantId,
+      orgId: org.id,
+      orgPath: org.tree_path,
+      branchName: org.name,
+      actorType: 'staff',
+      perms: prefs.perms,
+    },
+    CASHIER_PIN_TTL_SECONDS,
+  );
+}
 
 /** Mounts /bootstrap, /setup, /login, /pin, /switch-branch, and /logout under /api/auth. */
 export function createAuthRoutes(profileLoader: ProfileLoader) {
@@ -140,78 +226,19 @@ export function createAuthRoutes(profileLoader: ProfileLoader) {
       const nowSec = Math.floor(Date.now() / 1000);
 
       if (parsed.data.mode === 'delegation') {
-        const raw = await c.env.SESSION_KV.get(`delegation:${pinHash}`, 'text');
-        if (!raw) throw new AppError('INVALID_DELEGATION_PIN', 401, 'Invalid delegation PIN');
-        const deleg = delegationSessionSchema.safeParse(JSON.parse(raw));
-        if (
-          !deleg.success ||
-          deleg.data.expiresAt <= nowSec ||
-          deleg.data.tenantId !== profile.tenantId ||
-          deleg.data.orgId !== parsed.data.branchId
-        ) {
-          throw new AppError('INVALID_DELEGATION_PIN', 401, 'Delegation PIN expired or invalid for branch');
-        }
-        const orgRow = await c.env.DB.prepare(
-          'SELECT name FROM iam_organizations WHERE tenant_id = ? AND id = ? LIMIT 1',
-        ).bind(profile.tenantId, deleg.data.orgId).first<{ name: string }>();
-
-        const session = await issueSession(
-          c.env.SESSION_KV,
-          {
-            userId: deleg.data.userId,
-            fullName: 'Operador Delegado',
-            tenantId: deleg.data.tenantId,
-            orgId: deleg.data.orgId,
-            orgPath: deleg.data.orgPath,
-            branchName: orgRow?.name ?? deleg.data.orgId,
-            actorType: 'delegated_staff',
-            perms: deleg.data.perms,
-            delegatedById: deleg.data.delegatedById,
-          },
-          Math.max(60, deleg.data.expiresAt - nowSec),
-        );
+        const session =
+          (await resolveDelegationPin(c.env, profile.tenantId, pinHash, parsed.data.branchId, nowSec)) ??
+          (await resolveCashierPin(c.env, profile.tenantId, pinHash, parsed.data.branchId));
+        if (!session) throw new AppError('INVALID_DELEGATION_PIN', 401, 'Invalid delegation PIN');
         return c.json(session, 200);
       }
 
-      const [userRes, orgRes] = await c.env.DB.batch([
-        c.env.DB.prepare(
-          'SELECT id, default_org_id, full_name, preferences_json FROM iam_users WHERE tenant_id = ? AND floor_pin_hash = ? AND is_active = 1 AND deleted_at IS NULL LIMIT 1',
-        ).bind(profile.tenantId, pinHash),
-        c.env.DB.prepare(
-          'SELECT id, name, tree_path FROM iam_organizations WHERE tenant_id = ? AND id = ? AND is_active = 1 AND deleted_at IS NULL LIMIT 1',
-        ).bind(profile.tenantId, parsed.data.branchId),
-      ]);
-
-      const user = (userRes?.results?.[0] ?? null) as {
-        id: string;
-        default_org_id: string;
-        full_name: string;
-        preferences_json: string;
-      } | null;
-      const org = (orgRes?.results?.[0] ?? null) as {
-        id: string;
-        name: string;
-        tree_path: string;
-      } | null;
-
-      if (!user || !org) throw new AppError('UNAUTHORIZED', 401, 'Invalid cashier PIN or branch');
-      const prefs = parseUserPrefs(user.preferences_json);
-      await assertUserBranchScope(c.env.DB, profile.tenantId, user.default_org_id, org, prefs);
-
-      const session = await issueSession(
-        c.env.SESSION_KV,
-        {
-          userId: user.id,
-          fullName: user.full_name,
-          tenantId: profile.tenantId,
-          orgId: org.id,
-          orgPath: org.tree_path,
-          branchName: org.name,
-          actorType: 'staff',
-          perms: prefs.perms,
-        },
-        CASHIER_PIN_TTL_SECONDS,
-      );
+      const session =
+        (await resolveCashierPin(c.env, profile.tenantId, pinHash, parsed.data.branchId)) ??
+        (parsed.data.pin.length === 6
+          ? await resolveDelegationPin(c.env, profile.tenantId, pinHash, parsed.data.branchId, nowSec)
+          : null);
+      if (!session) throw new AppError('UNAUTHORIZED', 401, 'Invalid cashier PIN or branch');
       return c.json(session, 200);
     })
     .post('/logout', async (c) => {

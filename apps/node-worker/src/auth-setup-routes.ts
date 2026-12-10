@@ -27,7 +27,7 @@ const SetupSchema = z.object({
   adminName: z.string().min(1).max(120),
   email: z.string().email(),
   password: z.string().min(8).max(128),
-  floorPin: z.string().regex(/^\d{4}$/).optional(),
+  floorPin: z.string().regex(/^\d{4}(\d{2})?$/).optional(),
   initialUsdToLocalRate: z.number().positive().optional(),
 });
 

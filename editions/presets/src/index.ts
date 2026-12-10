@@ -47,6 +47,7 @@ export {
   CurrencyOverrideSchema,
   getDefaultRegionalCommerceConfig,
   mergeRegionalCommerceConfig,
+  OperationalPinLengthSchema,
   RegionalCommerceConfigSchema,
   RegionalCommerceOverrideSchema,
   resolveEffectiveBranchCommerce,

@@ -227,6 +227,41 @@ describe('Interactive Auth Routes (/api/auth/*)', () => {
     expect(delegSession.token.startsWith('shac_sess_')).toBe(true);
     expect(delegSession.actor.type).toBe('delegated_staff');
     expect(delegSession.actor.delegatedById).toBe('usr_admin_1');
+
+    const pin6 = '654987';
+    const pin6Hash = await sha256Hex(pin6);
+    const { createD1Client } = await import('@shac/db-d1');
+    const db = createD1Client(env.DB);
+    await db.insert(iamUsers).values({
+      id: 'usr_floor6_1',
+      tenantId: 'ten_1',
+      defaultOrgId: 'org_1',
+      realm: 'staff',
+      email: 'floor6@shac.test',
+      emailHash: await sha256Hex('floor6@shac.test'),
+      fullName: 'Supervisor 6 Digitos',
+      passwordHashWebcrypto: await hashPasswordPbkdf2('Supervisor!2026'),
+      floorPinHash: pin6Hash,
+      isVerified: true,
+      preferencesJson: JSON.stringify({ perms: ['*'] }),
+      isActive: true,
+      createdAt: Math.floor(Date.now() / 1000),
+      updatedAt: Math.floor(Date.now() / 1000),
+    });
+
+    const floor6Res = await workerApp.fetch(
+      new Request('https://edge.shac.local/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: pin6, branchId: 'org_1', mode: 'cashier' }),
+      }),
+      testEnv,
+    );
+    expect(floor6Res.status).toBe(200);
+    const floor6Session = (await floor6Res.json()) as { token: string; actor: { id: string; type: string } };
+    expect(floor6Session.token.startsWith('shac_sess_')).toBe(true);
+    expect(floor6Session.actor.id).toBe('usr_floor6_1');
+    expect(floor6Session.actor.type).toBe('staff');
   });
 
   it('enforces defaultOrgId orgPath ceiling on login and POST /api/auth/switch-branch', async () => {

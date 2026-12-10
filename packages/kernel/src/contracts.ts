@@ -76,12 +76,15 @@ export interface CommerceCashClosingConfig {
   requireSupervisorPinOnVariance: boolean;
 }
 
+export type OperationalPinLength = 4 | 6;
+
 export interface RegionalCommerceConfig {
   taxRates: CommerceTaxRateConfig[];
   paymentMethods: CommercePaymentMethodConfig[];
   tipping: CommerceTippingConfig;
   localization: CommerceLocalizationConfig;
   cashClosing?: CommerceCashClosingConfig;
+  pinLength?: OperationalPinLength;
 }
 
 export type RegionalCommerceOverride = Omit<Partial<RegionalCommerceConfig>, 'cashClosing'> & {

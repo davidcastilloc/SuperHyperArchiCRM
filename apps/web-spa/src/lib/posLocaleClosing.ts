@@ -9,6 +9,7 @@ export interface PosClosingStrings {
     toleranceLabel: string; toleranceHint: string;
     requireReasonLabel: string;
     requireSupervisorPinLabel: string; requireSupervisorPinHint: string;
+    pinLengthLabel: string; pinLengthHint: string;
   };
   screen4a: {
     modalTitle: string; blindBadge: string; standardBadge: string;
@@ -47,6 +48,8 @@ const ES_CLOSING: PosClosingStrings = {
     requireReasonLabel: 'Motivo Obligatorio',
     requireSupervisorPinLabel: 'PIN de Supervisor (Require Supervisor PIN)',
     requireSupervisorPinHint: 'Exige PIN de piso o delegación (4–6 dígitos) si el descuadre supera la tolerancia',
+    pinLengthLabel: 'Longitud de PIN Operativo',
+    pinLengthHint: 'Teclado de acceso por defecto y PIN de piso (4 o 6 dígitos)',
   },
   screen4a: {
     modalTitle: 'Cierre de Turno · Arqueo Ciego',
@@ -95,6 +98,8 @@ const EN_CLOSING: PosClosingStrings = {
     requireReasonLabel: 'Require Reason on Variance',
     requireSupervisorPinLabel: 'Require Supervisor PIN',
     requireSupervisorPinHint: 'Require valid 4–6 digit branch supervisor or delegation PIN when variance exceeds tolerance',
+    pinLengthLabel: 'Operational PIN Length',
+    pinLengthHint: 'Default login keypad and floor PIN length (4 or 6 digits)',
   },
   screen4a: {
     modalTitle: 'Shift Closing · Blind Cash Count',

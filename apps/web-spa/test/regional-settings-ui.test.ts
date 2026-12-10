@@ -7,7 +7,7 @@ import {
   MarketProfileProvider,
   type ActiveMarketProfile,
 } from '../src/lib/marketProfile';
-import { updateDraftTipping } from '../src/lib/regionalCommerceDraft';
+import { updateDraftPinLength, updateDraftTipping } from '../src/lib/regionalCommerceDraft';
 import { AppStoreView, submitAppStoreToggle } from '../src/views/AppStoreView';
 import {
   applyRegionPresetToDraft,
@@ -146,11 +146,13 @@ describe('Regional Commerce Settings Panel (Stitch 6A), Header ES|EN Switch & On
     let draft = createRegionalDraft(BASE_PROFILE);
     draft = applyRegionPresetToDraft(draft, 'us');
     draft = updateDraftTipping(draft, { enabled: true });
+    draft = updateDraftPinLength(draft, 6);
 
     const payload = buildRegionalSavePayload(draft);
     expect(payload.regionPack).toBe('us');
     expect(payload.resetCommerceToRegionPreset).toBe(true);
     expect(payload.commerceOverride?.tipping?.enabled).toBe(true);
+    expect(payload.commerceOverride?.pinLength).toBe(6);
     expect(payload.currencyOverride?.operatingCurrencies).toEqual(['USD']);
 
     await submitAppStoreToggle(rpc as never, payload);
@@ -236,6 +238,9 @@ describe('Regional Commerce Settings Panel (Stitch 6A), Header ES|EN Switch & On
       }),
     );
     expect(panelHtml).toContain('IGTF 3% (VE)');
+    expect(panelHtml).toContain('data-slot="pin-length-selector"');
+    expect(panelHtml).toContain('4 dígitos');
+    expect(panelHtml).toContain('6 dígitos');
 
     const { rpc } = createMockRpc();
     const usSetupHtml = renderToStaticMarkup(

@@ -28,11 +28,11 @@ const PROFILE: Pick<
 };
 
 describe('@shac/ui smoke tests', () => {
-  it('renders AuthBranchGate with branch selector and 56px (min-h-14) 6-digit PIN keypad', () => {
+  it('defaults AuthBranchGate to 4-digit cashier PIN and supports configurable 6-digit PINs', () => {
     const onSelectBranch = vi.fn();
     const onPinSubmit = vi.fn();
 
-    const { container } = render(
+    const { container, rerender } = render(
       <AuthBranchGate
         vocabulary={VOCAB}
         branches={[
@@ -53,21 +53,51 @@ describe('@shac/ui smoke tests', () => {
     fireEvent.change(branchSelect, { target: { value: 'br_2' } });
     expect(onSelectBranch).toHaveBeenCalledWith('br_2');
 
-    const pinSlots = container.querySelectorAll('[data-slot="pin-slot"]');
-    expect(pinSlots).toHaveLength(6);
-
+    expect(container.querySelectorAll('[data-slot="pin-slot"]')).toHaveLength(4);
     const key1 = screen.getByRole('button', { name: '1' });
     expect(key1.className).toContain('min-h-14');
 
+    for (const digit of ['1', '2', '3', '4']) {
+      fireEvent.click(screen.getByRole('button', { name: digit }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar PIN' }));
+    expect(onPinSubmit).toHaveBeenLastCalledWith({
+      pin: '1234',
+      branchId: 'br_1',
+      mode: 'cashier',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar a 6 dígitos' }));
+    expect(container.querySelectorAll('[data-slot="pin-slot"]')).toHaveLength(6);
     for (const digit of ['1', '2', '3', '4', '5', '6']) {
       fireEvent.click(screen.getByRole('button', { name: digit }));
     }
-
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar PIN' }));
-    expect(onPinSubmit).toHaveBeenCalledWith({
+    expect(onPinSubmit).toHaveBeenLastCalledWith({
       pin: '123456',
       branchId: 'br_1',
       mode: 'delegation',
+    });
+
+    rerender(
+      <AuthBranchGate
+        vocabulary={VOCAB}
+        branches={[{ id: 'br_1', name: 'Sede Centro', orgPath: '/root/centro' }]}
+        selectedBranchId="br_1"
+        pinLength={6}
+        onSelectBranch={onSelectBranch}
+        onPinSubmit={onPinSubmit}
+      />,
+    );
+    expect(container.querySelectorAll('[data-slot="pin-slot"]')).toHaveLength(6);
+    for (const digit of ['1', '2', '3', '4', '5', '6']) {
+      fireEvent.click(screen.getByRole('button', { name: digit }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar PIN' }));
+    expect(onPinSubmit).toHaveBeenLastCalledWith({
+      pin: '123456',
+      branchId: 'br_1',
+      mode: 'cashier',
     });
   });
 

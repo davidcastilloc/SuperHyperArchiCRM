@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type Ref } from 'react';
+import { useEffect, useState, type FormEvent, type Ref } from 'react';
 import type { MarketVocabulary } from '@shac/kernel';
 import { cn } from '../lib/cn.js';
 
@@ -34,7 +34,7 @@ export function AuthBranchGate({
   onSelectBranch,
   onCredentialsSubmit,
   onPinSubmit,
-  pinLength = 6,
+  pinLength = 4,
   density = 'touch',
   theme = 'light',
   loading = false,
@@ -45,11 +45,15 @@ export function AuthBranchGate({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState('');
-  const [mode, setMode] = useState<'cashier' | 'delegation'>(
-    pinLength === 4 ? 'cashier' : 'delegation',
-  );
+  const [activePinLength, setActivePinLength] = useState<4 | 6>(pinLength);
 
-  const activePinLength = mode === 'cashier' ? 4 : 6;
+  useEffect(() => {
+    setActivePinLength(pinLength);
+    setPin('');
+  }, [pinLength]);
+
+  const effectiveMode: 'cashier' | 'delegation' =
+    activePinLength === 4 || pinLength === 6 ? 'cashier' : 'delegation';
 
   function handleDigit(digit: string) {
     if (loading || pin.length >= activePinLength) return;
@@ -68,7 +72,7 @@ export function AuthBranchGate({
 
   function handlePinConfirm() {
     if (loading || pin.length !== activePinLength || !selectedBranchId) return;
-    onPinSubmit({ pin, branchId: selectedBranchId, mode });
+    onPinSubmit({ pin, branchId: selectedBranchId, mode: effectiveMode });
   }
 
   function handleFormSubmit(e: FormEvent) {
@@ -194,19 +198,23 @@ export function AuthBranchGate({
       <section data-slot="pin-keypad-panel" className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-medium">
-            {mode === 'cashier' ? 'PIN Cajero (4 dígitos)' : 'PIN Delegación (6 dígitos)'}
+            {activePinLength === 4
+              ? 'PIN Cajero (4 dígitos)'
+              : pinLength === 6
+                ? 'PIN Operativo (6 dígitos)'
+                : 'PIN Delegación (6 dígitos)'}
           </span>
           <button
             type="button"
             data-slot="pin-mode-toggle"
             disabled={loading}
             onClick={() => {
-              setMode((prev) => (prev === 'delegation' ? 'cashier' : 'delegation'));
+              setActivePinLength((prev) => (prev === 4 ? 6 : 4));
               setPin('');
             }}
             className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Cambiar a {mode === 'delegation' ? '4 dígitos' : '6 dígitos'}
+            Cambiar a {activePinLength === 4 ? '6 dígitos' : '4 dígitos'}
           </button>
         </div>
 

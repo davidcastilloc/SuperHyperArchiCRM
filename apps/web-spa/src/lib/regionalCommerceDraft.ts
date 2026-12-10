@@ -1,6 +1,7 @@
 import {
   cloneRegionalCommerceConfig,
   DEFAULT_CASH_CLOSING_CONFIG,
+  DEFAULT_PIN_LENGTH,
   getDefaultCurrencyProfile,
   getDefaultRegionalCommerceConfig,
   resolveEffectiveBranchCommerce,
@@ -8,6 +9,7 @@ import {
   type CommerceCashClosingConfig,
   type CommerceTippingConfig,
   type CurrencyProfile,
+  type OperationalPinLength,
   type RegionalCommerceConfig,
   type RegionPackId,
 } from '@shac/kernel';
@@ -136,6 +138,16 @@ export function updateDraftCashClosing(
   };
 }
 
+export function updateDraftPinLength(
+  draft: RegionalCommerceDraft,
+  pinLength: OperationalPinLength,
+): RegionalCommerceDraft {
+  return {
+    ...draft,
+    commerce: { ...draft.commerce, pinLength },
+  };
+}
+
 function sanitizeCommerce(commerce: RegionalCommerceConfig): RegionalCommerceConfig {
   return {
     ...commerce,
@@ -180,6 +192,7 @@ function sanitizeCommerce(commerce: RegionalCommerceConfig): RegionalCommerceCon
         requireSupervisorPinOnVariance: Boolean(cc.requireSupervisorPinOnVariance),
       };
     })(),
+    pinLength: commerce.pinLength === 6 ? 6 : DEFAULT_PIN_LENGTH,
   };
 }
 

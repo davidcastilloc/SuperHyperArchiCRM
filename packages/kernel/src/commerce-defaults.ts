@@ -2,10 +2,13 @@ import type {
   BranchCommerceOverride,
   CommerceCashClosingConfig,
   CurrencyProfile,
+  OperationalPinLength,
   RegionalCommerceConfig,
   RegionalCommerceOverride,
   RegionPackId,
 } from './contracts.js';
+
+export const DEFAULT_PIN_LENGTH: OperationalPinLength = 4;
 
 export const DEFAULT_CASH_CLOSING_CONFIG: CommerceCashClosingConfig = {
   blindMode: true,
@@ -84,6 +87,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       fiscalAdapter: 've_seniat_hka',
     },
     cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
+    pinLength: DEFAULT_PIN_LENGTH,
   },
   us: {
     taxRates: [
@@ -110,6 +114,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       fiscalAdapter: 'us_sales_tax',
     },
     cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
+    pinLength: DEFAULT_PIN_LENGTH,
   },
   global: {
     taxRates: [
@@ -135,6 +140,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       fiscalAdapter: 'none',
     },
     cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
+    pinLength: DEFAULT_PIN_LENGTH,
   },
   co: {
     taxRates: [
@@ -162,6 +168,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       fiscalAdapter: 'co_dian',
     },
     cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
+    pinLength: DEFAULT_PIN_LENGTH,
   },
   mx: {
     taxRates: [
@@ -188,6 +195,7 @@ const DEFAULT_COMMERCE_CONFIGS: Readonly<Record<RegionPackId, RegionalCommerceCo
       fiscalAdapter: 'mx_sat',
     },
     cashClosing: DEFAULT_CASH_CLOSING_CONFIG,
+    pinLength: DEFAULT_PIN_LENGTH,
   },
 };
 
@@ -198,6 +206,7 @@ export function cloneRegionalCommerceConfig(config: RegionalCommerceConfig): Reg
     tipping: { ...config.tipping, presetsBps: [...config.tipping.presetsBps] },
     localization: { ...config.localization, taxIdPrefixes: [...config.localization.taxIdPrefixes] },
     cashClosing: { ...DEFAULT_CASH_CLOSING_CONFIG, ...config.cashClosing },
+    pinLength: config.pinLength ?? DEFAULT_PIN_LENGTH,
   };
 }
 
@@ -220,6 +229,7 @@ export function mergeRegionalCommerceConfig(
       taxIdPrefixes: [...(override.localization?.taxIdPrefixes ?? base.localization.taxIdPrefixes)],
     },
     cashClosing: { ...DEFAULT_CASH_CLOSING_CONFIG, ...base.cashClosing, ...override.cashClosing },
+    pinLength: override.pinLength ?? base.pinLength ?? DEFAULT_PIN_LENGTH,
   };
 }
 

@@ -1,10 +1,12 @@
 import { Info, Plus, ShieldCheck } from 'lucide-react';
 import {
   DEFAULT_CASH_CLOSING_CONFIG,
+  DEFAULT_PIN_LENGTH,
   type CommerceCashClosingConfig,
   type CommerceLocalizationConfig,
   type CommercePaymentMethodConfig,
   type CommerceTippingConfig,
+  type OperationalPinLength,
 } from '@shac/kernel';
 import { getPosClosingStrings } from '../lib/posLocaleClosing';
 import { formatMinorToInput, parseMajorToMinor, parsePercentToBps } from './phase2-format';
@@ -78,18 +80,22 @@ export function TippingLocalizationCard({
   tipping,
   localization,
   cashClosing = DEFAULT_CASH_CLOSING_CONFIG,
+  pinLength = DEFAULT_PIN_LENGTH,
   baseCurrency = 'USD',
   onChangeTipping,
   onChangeLocalization,
   onChangeCashClosing,
+  onChangePinLength,
 }: {
   tipping: CommerceTippingConfig;
   localization: CommerceLocalizationConfig;
   cashClosing?: CommerceCashClosingConfig;
+  pinLength?: OperationalPinLength;
   baseCurrency?: string;
   onChangeTipping: (next: CommerceTippingConfig) => void;
   onChangeLocalization: (next: CommerceLocalizationConfig) => void;
   onChangeCashClosing?: (next: CommerceCashClosingConfig) => void;
+  onChangePinLength?: (next: OperationalPinLength) => void;
 }) {
   const presetsText = tipping.presetsBps.map((b) => formatBpsPercent(b, 0)).join(', ');
   const closingStrings = getPosClosingStrings(localization.locale);
@@ -192,6 +198,27 @@ export function TippingLocalizationCard({
           <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2 sm:mt-4">
             <span className="text-[11px] font-medium text-foreground">{closingStrings.settings.requireSupervisorPinLabel}</span>
             <SwitchToggle checked={cashClosing.requireSupervisorPinOnVariance} label={closingStrings.settings.requireSupervisorPinLabel} onChange={(requireSupervisorPinOnVariance) => updateCash({ requireSupervisorPinOnVariance })} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 px-3 py-2">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-foreground">{closingStrings.settings.pinLengthLabel}</p>
+            <p className="text-[11px] text-muted-foreground">{closingStrings.settings.pinLengthHint}</p>
+          </div>
+          <div data-slot="pin-length-selector" className="inline-flex items-center rounded-md border border-border bg-background p-0.5">
+            {([4, 6] as const).map((len) => (
+              <button
+                key={len}
+                type="button"
+                aria-pressed={pinLength === len}
+                onClick={() => onChangePinLength?.(len)}
+                className={`rounded px-2.5 py-1 font-mono text-xs font-medium transition-colors ${
+                  pinLength === len ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {len} {localization.locale === 'en' ? 'digits' : 'dígitos'}
+              </button>
+            ))}
           </div>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, RotateCcw, Trash2, Zap } from 'lucide-react';
-import { DEFAULT_CASH_CLOSING_CONFIG } from '@shac/kernel';
+import { DEFAULT_CASH_CLOSING_CONFIG, DEFAULT_PIN_LENGTH } from '@shac/kernel';
 import type { ActiveBranchOption, ActiveMarketProfile } from '../lib/marketProfile';
 import {
   applyRegionPresetToDraft,
@@ -9,6 +9,7 @@ import {
   REGION_TEMPLATES,
   switchDraftScope,
   toggleIgtfOnDraft,
+  updateDraftPinLength,
   type AppStoreTogglePayload,
   type RegionalCommerceDraft,
 } from '../lib/regionalCommerceDraft';
@@ -22,6 +23,7 @@ export {
   REGION_TEMPLATES,
   switchDraftScope,
   toggleIgtfOnDraft,
+  updateDraftPinLength,
   type AppStoreTogglePayload,
   type RegionalCommerceDraft,
 };
@@ -168,6 +170,7 @@ export function RegionalCommerceSettingsPanel({
           tipping={draft.commerce.tipping}
           localization={draft.commerce.localization}
           cashClosing={draft.commerce.cashClosing ?? DEFAULT_CASH_CLOSING_CONFIG}
+          pinLength={draft.commerce.pinLength ?? DEFAULT_PIN_LENGTH}
           baseCurrency={draft.currency.baseCurrency}
           onChangeTipping={(tipping) => setDraft((prev) => ({ ...prev, appliedPreset: false, commerce: { ...prev.commerce, tipping } }))}
           onChangeLocalization={(localization) =>
@@ -176,6 +179,7 @@ export function RegionalCommerceSettingsPanel({
           onChangeCashClosing={(cashClosing) =>
             setDraft((prev) => ({ ...prev, appliedPreset: false, commerce: { ...prev.commerce, cashClosing } }))
           }
+          onChangePinLength={(pinLength) => setDraft((prev) => updateDraftPinLength(prev, pinLength))}
         />
       </div>
 

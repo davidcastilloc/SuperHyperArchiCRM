@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { DEFAULT_PIN_LENGTH, resolveEffectiveBranchCommerce } from '@shac/kernel';
 import { AuthBranchGate } from '@shac/ui';
 import { setAuthSession, type AuthSession } from '../lib/authSession';
 import type { createRpcClient } from '../lib/rpc';
@@ -28,6 +29,9 @@ export function AuthPage({ rpc, onAuthenticated }: AuthPageProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const effectiveBranchId = selectedBranchId || branches[0]?.id || '';
+  const configuredPinLength = bootstrapQuery.data
+    ? (resolveEffectiveBranchCommerce(bootstrapQuery.data, effectiveBranchId).commerce.pinLength ?? DEFAULT_PIN_LENGTH)
+    : DEFAULT_PIN_LENGTH;
 
   async function handleCredentialsSubmit(credentials: {
     email: string;
@@ -99,6 +103,7 @@ export function AuthPage({ rpc, onAuthenticated }: AuthPageProps) {
         vocabulary={vocabulary}
         branches={branches}
         selectedBranchId={effectiveBranchId}
+        pinLength={configuredPinLength}
         onSelectBranch={setSelectedBranchId}
         onCredentialsSubmit={(creds) => void handleCredentialsSubmit(creds)}
         onPinSubmit={(payload) => void handlePinSubmit(payload)}

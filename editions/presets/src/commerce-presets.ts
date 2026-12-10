@@ -55,12 +55,15 @@ export const CommerceCashClosingConfigSchema = z.object({
   requireSupervisorPinOnVariance: z.boolean(),
 });
 
+export const OperationalPinLengthSchema = z.union([z.literal(4), z.literal(6)]);
+
 export const RegionalCommerceConfigSchema = z.object({
   taxRates: z.array(CommerceTaxRateConfigSchema),
   paymentMethods: z.array(CommercePaymentMethodConfigSchema),
   tipping: CommerceTippingConfigSchema,
   localization: CommerceLocalizationConfigSchema,
   cashClosing: CommerceCashClosingConfigSchema.optional(),
+  pinLength: OperationalPinLengthSchema.optional(),
 });
 
 export const RegionalCommerceOverrideSchema = RegionalCommerceConfigSchema.partial().extend({

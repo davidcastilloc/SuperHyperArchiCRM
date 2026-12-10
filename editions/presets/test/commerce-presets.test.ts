@@ -284,7 +284,9 @@ describe('@shac/editions regional commerce presets & branch resolver', () => {
       requireSupervisorPinOnVariance: false,
     };
     for (const region of ['ve', 'us', 'global'] as const) {
-      expect(getDefaultRegionalCommerceConfig(region).cashClosing).toEqual(def);
+      const regCfg = getDefaultRegionalCommerceConfig(region);
+      expect(regCfg.cashClosing).toEqual(def);
+      expect(regCfg.pinLength).toBe(4);
     }
 
     const base = buildMarketProfileFromPreset({
@@ -295,13 +297,14 @@ describe('@shac/editions regional commerce presets & branch resolver', () => {
     });
 
     const updated = applyAppStoreToggle(base, {
-      commerceOverride: { cashClosing: { blindMode: false, varianceToleranceMinor: 100 } },
+      commerceOverride: { pinLength: 6, cashClosing: { blindMode: false, varianceToleranceMinor: 100 } },
       branchOverride: {
         orgId: 'org-miami',
         override: { regionPack: 'us', commerce: { cashClosing: { requireSupervisorPinOnVariance: true, varianceToleranceMinor: 250 } } },
       },
     });
 
+    expect(updated.commerce?.pinLength).toBe(6);
     expect(updated.commerce?.cashClosing).toEqual({ ...def, blindMode: false, varianceToleranceMinor: 100 });
     expect(updated.branchCommerceOverrides?.['org-miami']?.commerce?.cashClosing).toEqual({
       requireSupervisorPinOnVariance: true, varianceToleranceMinor: 250,

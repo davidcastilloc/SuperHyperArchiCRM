@@ -15,7 +15,7 @@ const CreateUserSchema = z.object({
   defaultOrgId: z.string().min(1).optional(),
   allowedOrgIds: z.array(z.string().min(1)).optional(),
   password: z.string().min(8).max(128).optional(),
-  floorPin: z.string().regex(/^\d{4}$/).optional(),
+  floorPin: z.string().regex(/^\d{4}(\d{2})?$/).optional(),
   perms: z.array(z.string()).default(['customers.read']),
 });
 
