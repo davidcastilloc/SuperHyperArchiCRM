@@ -5,7 +5,9 @@
   "packageManager": "pnpm@11.22.0",
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "test:run": "pnpm -r test:run"
+    "test:run": "pnpm -r test:run",
+    "cloudflare:build": "node scripts/cloudflare-build.mjs",
+    "cloudflare:deploy": "node scripts/cloudflare-deploy.mjs"
   },
   "devDependencies": {
     "typescript": "^5.8.2",

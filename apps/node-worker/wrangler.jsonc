@@ -4,6 +4,8 @@
   "name": "shac-node-worker",
   "main": "src/index.ts",
   "minify": true,
+  "workers_dev": true,
+  "routes": [{ "pattern": "crm.pc911itglobal.com", "custom_domain": true }],
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
@@ -14,8 +16,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "shac-primary",
-      "database_id": "e9600aff-1439-4a91-8a12-c5d1d14953bd",
+      "database_name": "shac-pc911itglobal",
+      "database_id": "41e8aaa0-5e15-430f-a72b-542cdbab5227",
       "migrations_dir": "../../packages/db-d1/migrations"
     }
   ],
@@ -36,11 +38,11 @@
   "kv_namespaces": [
     {
       "binding": "CONFIG_KV",
-      "id": "14c739e1ee8c49619668446fbe1ca1b4"
+      "id": "33d6aff38ad84e24a606c4d8725b7322"
     },
     {
       "binding": "SESSION_KV",
-      "id": "c0a4248c265040db8587431689fe9c69"
+      "id": "f972d4cb62b840288cf6e369c4869f70"
     }
   ],
   "ai": {
