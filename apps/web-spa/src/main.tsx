@@ -23,15 +23,25 @@ import { PublicQuoteView } from './views/PublicQuoteView';
 import { RootShellFrame } from './views/RootShellFrame';
 import type { Phase2ViewProps } from './views/phase2-format';
 import {
-  AppStoreView, AuditLogsView, AutomationView, CatalogStructureView, CatalogView,
+  AiAgentSettingsView, AppStoreView, AuditLogsView, AutomationView, CatalogStructureView, CatalogView,
   ClaimsAndServicesView, ClinicalEhrView, CondoResidentHubView, CustomFieldsView,
   CustomerTasksView, DashboardView, DealsKanbanView, DemoAndSopCenterView,
   EudrComplianceView, FinanceView, FormsBuilderView, HeliosSecurityView,
   HospitalityPmsView, IamAdminView, IntegrationsHubView, LabelsAndFleetView,
   LegalPracticeView, PartiesView, PortalView, PosView, ProjectsBoardView,
-  PromotionsView, QuotesView, SalesOrdersView, SmartCheckKioskView, StaffHubView,
+  PromotionsView, PublicAiChatView, QuotesView, SalesOrdersView, SmartCheckKioskView, StaffHubView,
   WmsLocationsView, WmsView, WorkflowsVisualView,
 } from './lazyViews';
+
+/** Returns true for unauthenticated external portal routes (/f/*, /quote/*, /chat, /chat/*). */
+export function isPublicPortalPathname(pathname: string): boolean {
+  return (
+    pathname.startsWith('/f/') ||
+    pathname.startsWith('/quote/') ||
+    pathname === '/chat' ||
+    pathname.startsWith('/chat/')
+  );
+}
 
 const queryClient = createShacQueryClient();
 export const rpcClient = createRpcClient(
@@ -47,7 +57,7 @@ function RootLayout() {
   const isOnline = useNetworkOnline();
   const session = useAuthSession();
 
-  const isPublicPortalRoute = pathname.startsWith('/f/') || pathname.startsWith('/quote/');
+  const isPublicPortalRoute = isPublicPortalPathname(pathname);
   const isExternalShell = isPublicPortalRoute || pathname === '/kiosk/price-check' || !session;
 
   const bootstrapQuery = useQuery({
@@ -172,7 +182,7 @@ function CasesRedirectPage() {
 }
 
 const rootRoute = createRootRoute({ component: RootLayout });
-const routeSpecs: Array<[string, () => ReturnType<typeof HomePage>]> = [
+export const routeSpecs: Array<[string, () => ReturnType<typeof HomePage>]> = [
   ['/', HomePage],
   ['/auth', () => <AuthPage rpc={rpcClient} onAuthenticated={() => void router.navigate({ to: '/' })} />],
   ['/demo-sop', DemoSopPage],
@@ -209,6 +219,8 @@ const routeSpecs: Array<[string, () => ReturnType<typeof HomePage>]> = [
   ['/integrations', () => <ViewWrap Component={IntegrationsHubView} />],
   ['/physical', () => <ViewWrap Component={HeliosSecurityView} />],
   ['/app-store', () => <AppStoreView fallbackProfile={DEFAULT_PROFILE} rpc={rpcClient} />],
+  ['/ai-agents', () => <ViewWrap Component={AiAgentSettingsView} />],
+  ['/chat', () => <PublicAiChatView />],
   ['/f/$slug', () => <PublicFormRoutePage />],
   ['/quote/$orderNumber', () => <PublicQuoteRoutePage />],
 ];

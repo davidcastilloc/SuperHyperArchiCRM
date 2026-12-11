@@ -3,7 +3,7 @@ import type { EditionPresetId, TenantMarketProfile } from '@shac/kernel';
 import type { BranchOption, ShacNavItem } from '@shac/ui';
 import type { UiLocale } from './lib/posLocale';
 import {
-  BedDouble, Blocks, BookOpenCheck, Building2, ClipboardCheck, ClipboardList,
+  BedDouble, Blocks, BookOpenCheck, Bot, Building2, ClipboardCheck, ClipboardList,
   Columns3, Database, FileSignature, FileSpreadsheet, FileText, FolderKanban,
   FolderTree, GitBranch, History, Landmark, LayoutDashboard, Leaf,
   MapPin, Package, Percent, Plug, QrCode, ReceiptText, Scale, ScanBarcode, ShieldCheck,
@@ -152,6 +152,7 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
 
     { id: 'iam-admin', label: en ? 'Users, Branches & PIN' : 'Usuarios, Sucursales & PIN', href: '/iam-admin', group: G_PLT, moduleId: 'iam', allowedPresets: ['retail-pos', 'industrial-gate', 'omni-enterprise'], icon: navIcon(Users) },
     { id: 'automation', label: en ? 'Rules & InboxOps' : 'Reglas & InboxOps', href: '/automation', group: G_PLT, moduleId: 'automation', allowedPresets: ['industrial-gate', 'omni-enterprise'], icon: navIcon(Sparkles) },
+    { id: 'ai-agents', label: en ? 'AI Agents & White-Label' : 'Agentes IA & White-Label', href: '/ai-agents', group: G_PLT, moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(Bot) },
     { id: 'app-store', label: en ? 'App Store & Region' : 'App Store & Región', href: '/app-store', group: G_PLT, moduleId: 'core', icon: navIcon(Blocks) },
     { id: 'audit-logs', label: 'Audit Logs', href: '/audit-logs', group: G_PLT, moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(History) },
     { id: 'custom-fields', label: en ? 'Custom Fields (v_cf)' : 'Campos Custom (v_cf)', href: '/custom-fields', group: G_PLT, moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(Database) },

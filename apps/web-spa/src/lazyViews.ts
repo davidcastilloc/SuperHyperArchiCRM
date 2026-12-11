@@ -10,6 +10,8 @@ export const DashboardView = lazy(() => import('./views/DashboardView').then((m)
 export const SalesOrdersView = lazy(() => import('./views/SalesOrdersView').then((m) => ({ default: m.SalesOrdersView })));
 export const DemoAndSopCenterView = lazy(() => import('./views/DemoAndSopCenterView').then((m) => ({ default: m.DemoAndSopCenterView })));
 export const AppStoreView = lazy(() => import('./views/AppStoreView').then((m) => ({ default: m.AppStoreView })));
+export const PublicAiChatView = lazy(() => import('./views/PublicAiChatView').then((m) => ({ default: m.PublicAiChatView })));
+export const AiAgentSettingsView = lazyView(() => import('./views/AiAgentSettingsView'), 'AiAgentSettingsView');
 export const AuditLogsView = lazyView(() => import('./views/AuditLogsView'), 'AuditLogsView');
 export const AutomationView = lazyView(() => import('./views/AutomationView'), 'AutomationView');
 export const CatalogStructureView = lazyView(() => import('./views/CatalogStructureView'), 'CatalogStructureView');
