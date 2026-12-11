@@ -204,7 +204,7 @@ export async function searchTenantKnowledgeBase(opts: SearchTenantKbInput): Prom
   if (typeof searchFn === 'function') {
     const raw = await searchFn.call(opts.aiSearch, {
       query: opts.query, folder: scopePrefix, prefix: scopePrefix, maxResults: 20,
-      filters: { tenantId, ...(orgId ? { orgId } : {}), ...(opts.audience === 'public' ? { isPublic: true } : {}) },
+      filters: { tenantId, ...(orgId ? { orgId } : {}), ...(opts.audience !== 'staff' ? { isPublic: true } : {}) },
     });
     const hits: readonly AiSearchHit[] = Array.isArray(raw) ? raw : ((raw as { readonly data?: readonly AiSearchHit[]; readonly results?: readonly AiSearchHit[] } | undefined)?.data ?? (raw as { readonly results?: readonly AiSearchHit[] } | undefined)?.results ?? []);
     let rank = 1;

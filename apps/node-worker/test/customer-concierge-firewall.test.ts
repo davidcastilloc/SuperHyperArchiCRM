@@ -273,4 +273,22 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
     expect(turn41.status).toBe(429);
     expect(await turn41.json()).toMatchObject({ error: { code: 'CONVERSATION_TURN_LIMIT_EXCEEDED' } });
   });
+
+  it('5. validates orgId against iam_organizations, blocks cross-origin empty-allowlist & IP-rotation floods, & stays <= 2 pre-DO queries', async () => {
+    await env.DB.prepare(
+      `INSERT INTO ai_agent_profiles (id, tenant_id, org_id, agent_kind, display_name, allowed_origins_json, is_enabled, created_at, updated_at)
+       VALUES ('prof_strict', 'ten_1', 'org_1', 'customer_concierge', 'Strict', '[]', 0, ?1, ?1)`,
+    ).bind(NOW).run();
+    const doStub = createConciergeDoStub(vi.fn(async () => ({ response: 'No' })), []);
+    expect((await callPublicAi('GET', '/api/public/ai/config?orgId=org_fake_bypass', env as WorkerEnv)).status).toBe(404);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: doStub } as WorkerEnv, { body: { orgId: 'org_fake_bypass', sessionId: 's_b', prompt: 'Hi' } })).status).toBe(404);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: doStub } as WorkerEnv, { origin: 'https://evil.example', body: { sessionId: 's_cors_empty', prompt: 'Hi' } })).status).toBe(403);
+    await env.DB.prepare(`UPDATE ai_agent_profiles SET is_enabled = 1 WHERE id = 'prof_strict'`).run();
+    const ipLimiter = vi.fn(async ({ key }: { key: string }) => ({ success: key !== 'ten_1:198.51.100.77' }));
+    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, PUBLIC_AI_RATE_LIMITER: { limit: ipLimiter }, CUSTOMER_CONCIERGE_AGENT: doStub } as WorkerEnv, { ip: '198.51.100.77', body: { sessionId: 's_rot_1', prompt: 'Hi' } })).status).toBe(429);
+    const batchSpy = vi.spyOn(env.DB, 'batch');
+    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: undefined } as WorkerEnv, { body: { sessionId: 's_pre', prompt: 'Latte' } })).status).toBe(503);
+    expect(batchSpy.mock.calls.length).toBeLessThanOrEqual(1);
+    batchSpy.mockRestore();
+  });
 });

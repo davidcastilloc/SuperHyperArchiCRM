@@ -1,7 +1,7 @@
 import { createD1Client } from '@shac/db-d1';
-import { AppError, type ProfileLoader } from '@shac/kernel';
+import { AppError, type ProfileLoader, type TenantMarketProfile } from '@shac/kernel';
 import {
-  buildDeterministicConciergeFallback, evaluateTenantAiQuota, getCurrentPeriodYm,
+  buildDeterministicConciergeFallback, DEFAULT_PLAN_LIMITS, getCurrentPeriodYm,
   type AiSearchLike, type LlmProviderId, type QuotaEvaluation,
 } from '@shac/mod-ai-agents';
 import { Hono, type Context } from 'hono';
@@ -104,20 +104,19 @@ function enforcePublicOrigin(c: Context<HonoEnv>, allowedOriginsJson?: string | 
   if (!origin) return;
   if (origin === new URL(c.req.url).origin) { applyPublicCorsHeaders(c, origin); return; }
   const allowed = parseAllowedOrigins(allowedOriginsJson);
-  if (allowed.length > 0) {
-    if (!allowed.includes(origin)) throw new AppError('ORIGIN_NOT_ALLOWED', 403, 'Origin is not permitted for this customer concierge');
-    applyPublicCorsHeaders(c, origin);
-  }
+  if (!allowed.includes(origin)) throw new AppError('ORIGIN_NOT_ALLOWED', 403, 'Origin is not permitted for this customer concierge');
+  applyPublicCorsHeaders(c, origin);
 }
 
 async function fetchPublicConciergeProfile(db: D1Database, tenantId: string, explicitOrgId?: string): Promise<{ orgId: string; row: PublicProfileRow | null }> {
   const reqOrg = explicitOrgId?.trim();
   if (reqOrg) {
-    const row = await db.prepare(
-      `SELECT org_id, display_name, tone, allowed_origins_json, is_enabled, config_json
-       FROM ai_agent_profiles WHERE tenant_id = ?1 AND org_id = ?2 AND agent_kind = 'customer_concierge' AND deleted_at IS NULL LIMIT 1`,
-    ).bind(tenantId, reqOrg).first<PublicProfileRow>();
-    return { orgId: reqOrg, row: row ?? null };
+    const [orgRes, profRes] = await db.batch([
+      db.prepare('SELECT id FROM iam_organizations WHERE id = ?1 AND tenant_id = ?2 AND is_active = 1 AND deleted_at IS NULL LIMIT 1').bind(reqOrg, tenantId),
+      db.prepare(`SELECT org_id, display_name, tone, allowed_origins_json, is_enabled, config_json FROM ai_agent_profiles WHERE tenant_id = ?1 AND org_id = ?2 AND agent_kind = 'customer_concierge' AND deleted_at IS NULL LIMIT 1`).bind(tenantId, reqOrg),
+    ]);
+    if (!orgRes?.results?.[0]) throw new AppError('NOT_FOUND', 404, 'Organization not found');
+    return { orgId: reqOrg, row: (profRes?.results?.[0] as PublicProfileRow | undefined) ?? null };
   }
   const [orgRes, profRes] = await db.batch([
     db.prepare('SELECT id FROM iam_organizations WHERE tenant_id = ?1 AND is_active = 1 AND deleted_at IS NULL ORDER BY is_primary DESC, depth ASC, created_at ASC LIMIT 1').bind(tenantId),
@@ -127,6 +126,22 @@ async function fetchPublicConciergeProfile(db: D1Database, tenantId: string, exp
   const rows = (profRes?.results ?? []) as PublicProfileRow[];
   const match = rows.find((r) => r.org_id === rootOrgId) ?? rows[0] ?? null;
   return { orgId: match?.org_id ?? rootOrgId, row: match };
+}
+
+function computePublicPreQuota(profile: TenantMarketProfile, activeProfile: ActiveProfileRow | null, usageRows: readonly { provider_mode: string; turns_count: number }[], periodYm: string): QuotaEvaluation {
+  const aiProvider = profile.entitlements.aiProvider;
+  const turnsLimit = aiProvider?.monthlyCustomerTurnsLimit ?? DEFAULT_PLAN_LIMITS[aiProvider?.planTier ?? 'starter'].monthlyCustomerTurnsLimit;
+  const allowByok = aiProvider?.allowByok ?? DEFAULT_PLAN_LIMITS[aiProvider?.planTier ?? 'starter'].allowByok;
+  const isEnabled = !activeProfile || activeProfile.is_enabled !== 0;
+  const bypassedManagedQuota = isEnabled && activeProfile?.provider_mode === 'byok' && Boolean(activeProfile.api_key_enc?.trim()) && allowByok;
+  const turnsUsed = usageRows.find((r) => r.provider_mode === 'managed')?.turns_count ?? 0;
+  const allowed = bypassedManagedQuota || (turnsLimit > 0 && turnsUsed < turnsLimit);
+  return {
+    allowed, providerMode: bypassedManagedQuota ? 'byok' : 'managed', agentKind: 'customer_concierge', periodYm, turnsUsed, turnsLimit,
+    usagePct: turnsLimit > 0 ? Math.floor((turnsUsed * 100) / turnsLimit) : 100,
+    warning80Pct: !bypassedManagedQuota && (turnsLimit <= 0 || turnsUsed * 100 >= turnsLimit * 80),
+    fallbackDeterministic: !allowed, bypassedManagedQuota,
+  };
 }
 
 function buildPostQuota(quota: QuotaEvaluation, usedLlmTurn: boolean): QuotaEvaluation {
@@ -173,28 +188,41 @@ export function createAiPublicRoutes(profileLoader: ProfileLoader) {
       const tenantId = d.tenantId || profile.tenantId;
       const bindings = c.env as WorkerEnv & AiPublicBindings;
       const clientIp = c.req.header('CF-Connecting-IP')?.trim() || c.req.header('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
-      if (bindings.PUBLIC_AI_RATE_LIMITER && !(await bindings.PUBLIC_AI_RATE_LIMITER.limit({ key: `${tenantId}:${clientIp}:${d.sessionId}` })).success) {
+      if (bindings.PUBLIC_AI_RATE_LIMITER && (
+        !(await bindings.PUBLIC_AI_RATE_LIMITER.limit({ key: `${tenantId}:${clientIp}:${d.sessionId}` })).success
+        || !(await bindings.PUBLIC_AI_RATE_LIMITER.limit({ key: `${tenantId}:${clientIp}` })).success
+      )) {
         throw new AppError('RATE_LIMITED', 429, 'Public AI rate limit exceeded');
       }
-      const effectiveOrgId = d.orgId ?? (await c.env.DB.prepare('SELECT id FROM iam_organizations WHERE tenant_id = ?1 AND is_active = 1 AND deleted_at IS NULL ORDER BY is_primary DESC, depth ASC, created_at ASC LIMIT 1').bind(tenantId).first<{ id: string }>())?.id ?? 'org_1';
-      const preBatch = await c.env.DB.batch([
-        c.env.DB.prepare(`SELECT display_name, persona_prompt, tone, provider_mode, provider_id, model_id, api_key_enc, allowed_origins_json, is_enabled, config_json FROM ai_agent_profiles WHERE tenant_id = ?1 AND org_id = ?2 AND agent_kind = 'customer_concierge' AND deleted_at IS NULL LIMIT 1`).bind(tenantId, effectiveOrgId),
-        c.env.DB.prepare('SELECT tenant_id, org_id, visitor_or_user_id, agent_kind FROM ai_conversations WHERE id = ?1 LIMIT 1').bind(d.sessionId),
-        c.env.DB.prepare('SELECT role, content FROM ai_messages WHERE tenant_id = ?1 AND conversation_id = ?2 AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 12').bind(tenantId, d.sessionId),
-      ]);
-      const activeProfile = (preBatch[0]?.results?.[0] ?? null) as ActiveProfileRow | null;
+      const periodYm = getCurrentPeriodYm(Math.floor(Date.now() / 1000));
+      const reqOrg = d.orgId?.trim() ?? '';
+      const orgAndProf = await c.env.DB.prepare(
+        `SELECT o.id AS resolved_org_id, p.display_name, p.persona_prompt, p.tone, p.provider_mode, p.provider_id, p.model_id, p.api_key_enc, p.allowed_origins_json, p.is_enabled, p.config_json
+         FROM iam_organizations o
+         LEFT JOIN ai_agent_profiles p
+           ON p.tenant_id = o.tenant_id AND p.org_id = o.id AND p.agent_kind = 'customer_concierge' AND p.deleted_at IS NULL
+         WHERE o.tenant_id = ?1 AND o.is_active = 1 AND o.deleted_at IS NULL AND (?2 = '' OR o.id = ?2)
+         ORDER BY o.is_primary DESC, o.depth ASC, o.created_at ASC LIMIT 1`,
+      ).bind(tenantId, reqOrg).first<ActiveProfileRow & { resolved_org_id: string }>();
+      if (reqOrg && !orgAndProf) throw new AppError('NOT_FOUND', 404, 'Organization not found');
+      const effectiveOrgId = orgAndProf?.resolved_org_id ?? 'org_1';
+      const activeProfile: ActiveProfileRow | null = orgAndProf?.provider_mode ? orgAndProf : null;
       enforcePublicOrigin(c, activeProfile?.allowed_origins_json);
       if (activeProfile && activeProfile.is_enabled === 0) throw new AppError('CONCIERGE_DISABLED', 403, 'Customer Concierge is disabled');
+      const preBatch = await c.env.DB.batch([
+        c.env.DB.prepare('SELECT tenant_id, org_id, visitor_or_user_id, agent_kind FROM ai_conversations WHERE id = ?1 LIMIT 1').bind(d.sessionId),
+        c.env.DB.prepare('SELECT role, content FROM ai_messages WHERE tenant_id = ?1 AND conversation_id = ?2 AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 12').bind(tenantId, d.sessionId),
+        c.env.DB.prepare(`SELECT provider_mode, turns_count FROM ai_usage_ledger WHERE tenant_id = ?1 AND org_id = ?2 AND agent_kind = 'customer_concierge' AND period_ym = ?3`).bind(tenantId, effectiveOrgId, periodYm),
+      ]);
       const visitorKey = d.visitorEmail?.toLowerCase() || d.visitorPhone || d.sessionId;
-      const existingConv = (preBatch[1]?.results?.[0] ?? null) as ConvOwnerRow | null;
+      const existingConv = (preBatch[0]?.results?.[0] ?? null) as ConvOwnerRow | null;
       if (existingConv) {
         if (existingConv.tenant_id !== tenantId) throw new AppError('NOT_FOUND', 404, 'Conversation not found');
         if (existingConv.org_id !== effectiveOrgId || existingConv.agent_kind !== 'customer_concierge' || existingConv.visitor_or_user_id !== visitorKey) {
           throw new AppError('FORBIDDEN', 403, 'Session belongs to another visitor or agent');
         }
       }
-      const periodYm = getCurrentPeriodYm(Math.floor(Date.now() / 1000));
-      const quota = await evaluateTenantAiQuota(createD1Client(c.env.DB), { ...profile, tenantId }, { orgId: effectiveOrgId, agentKind: 'customer_concierge', periodYm });
+      const quota = computePublicPreQuota({ ...profile, tenantId }, activeProfile, (preBatch[2]?.results ?? []) as Array<{ provider_mode: string; turns_count: number }>, periodYm);
       const rawCfg = parseJsonRecord(activeProfile?.config_json);
       const exposeExactStock = rawCfg.exposeExactStock === true;
       const lowStockThreshold = typeof rawCfg.lowStockThreshold === 'number' && Number.isInteger(rawCfg.lowStockThreshold) ? rawCfg.lowStockThreshold : undefined;
@@ -209,7 +237,7 @@ export function createAiPublicRoutes(profileLoader: ProfileLoader) {
       const byokProvider: LlmProviderId = activeProfile && PROVIDER_IDS.has(activeProfile.provider_id as LlmProviderId) ? (activeProfile.provider_id as LlmProviderId) : 'workers-ai';
       const useByok = quota.bypassedManagedQuota && Boolean(activeProfile?.api_key_enc?.trim());
       const useManagedModel = activeProfile && (activeProfile.provider_mode === 'managed' || activeProfile.provider_id === 'workers-ai');
-      const history = [...((preBatch[2]?.results ?? []) as Array<{ role: string; content: string }>)].reverse().filter((m): m is { role: 'user' | 'assistant'; content: string } => m.role === 'user' || m.role === 'assistant');
+      const history = [...((preBatch[1]?.results ?? []) as Array<{ role: string; content: string }>)].reverse().filter((m): m is { role: 'user' | 'assistant'; content: string } => m.role === 'user' || m.role === 'assistant');
 
       const doStub = bindings.CUSTOMER_CONCIERGE_AGENT.get(bindings.CUSTOMER_CONCIERGE_AGENT.idFromName(`${tenantId}:${effectiveOrgId}:cust:${d.sessionId}`));
       const doRes = await doStub.fetch('https://concierge-agent/turn', {
