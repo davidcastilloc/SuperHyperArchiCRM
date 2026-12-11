@@ -179,7 +179,7 @@ async function enforceServerScope(
   if (targetOrgId !== opts.actor.orgId) {
     const org = opts.orgPathResolver
       ? await opts.orgPathResolver(targetOrgId)
-      : (await opts.db.select({ tenantId: iamOrganizations.tenantId, treePath: iamOrganizations.treePath }).from(iamOrganizations).where(and(eq(iamOrganizations.id, targetOrgId), isNull(iamOrganizations.deletedAt))).limit(1))[0] ?? null;
+      : (await opts.db.select({ tenantId: iamOrganizations.tenantId, treePath: iamOrganizations.treePath }).from(iamOrganizations).where(and(eq(iamOrganizations.id, targetOrgId), eq(iamOrganizations.tenantId, opts.actor.tenantId), isNull(iamOrganizations.deletedAt))).limit(1))[0] ?? null;
     if (!org) throw new AppError('NOT_FOUND', 404, 'NOT_FOUND: Target organization not found');
     assertOrgScope(opts.actor, org.tenantId, org.treePath);
   } else assertOrgScope(opts.actor, opts.actor.tenantId, opts.actor.orgPath);
