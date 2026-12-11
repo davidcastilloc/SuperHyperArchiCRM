@@ -46,3 +46,17 @@ export {
   type AiGatewayMetadata,
   type WorkersAiLike,
 } from './ai-gateway-adapter.js';
+
+export {
+  buildStaffCodemodeToolset,
+  hasPermission,
+  parseCatalogPasteToMinorUnits,
+  runStaffCodemodeSandbox,
+  sanitizeInternalSpaPath,
+  type BuildStaffCodemodeToolsetOptions,
+  type ParsedCatalogPasteItem,
+  type StaffCodemodeActor,
+  type StaffCodemodeCommandSpec,
+  type StaffCodemodeToolset,
+  type StaffProposalCardMetadata,
+} from './staff-toolset-builder.js';
