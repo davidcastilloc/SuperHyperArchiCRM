@@ -66,13 +66,13 @@ Al cerrar **T-AI-13** con resultado verde satisfactorio en toda la suite de prue
 
 ### Fase 0 y Ola 1 (Núcleo Proveedor + Clippy Operativo + Code Mode)
 - [x] `T-AI-00`: Baseline solo lectura (`pnpm -r typecheck`, `pnpm test:run`, `wrangler deploy --dry-run` `282.31 KiB` gzip, guardia anti-DROP)
-- [ ] `T-AI-01`: Bindings Cloudflare Native (`wrangler.jsonc`, `env.ts`, `index.ts`) y compuerta `< 850 KiB` gzip
-- [ ] `T-AI-02`: Extensión retrocompatible `entitlements.aiProvider` (`@shac/kernel`) + Migración expand-only `0009_ai_agent_platform.sql` y Drizzle (`@shac/db-d1`)
-- [ ] `T-AI-03`: Ejecución real e idempotente de `proposals-decide.ts` con RBAC y lotes (`@shac/mod-automation` + `@shac/node-worker`)
-- [ ] `T-AI-04`: Paquete `@shac/mod-ai-agents` (puertos limpios, Semáforo 3 niveles y cuotas D1 `<= 2` queries)
-- [ ] `T-AI-05`: Adaptador Cloudflare AI Gateway (`cf-aig-metadata`, Guardrails `2016`/`2017`/`2018`) y WebCrypto AES-256-GCM BYOK
-- [ ] `T-AI-06`: `StaffCopilotAgent` SQLite DO + Code Mode `LOADER` (`globalOutbound: null`) + rutas `/api/ai/staff/*`
-- [ ] `T-AI-07`: Evolución de `AiAssistantDrawer.tsx` (contexto ruta/sucursal, `ProposalActionCard`, `BatchImportPreviewTable`, `ui.navigate` seguro y `ui-freeze` intacto)
+- [x] `T-AI-01`: Bindings Cloudflare Native (`wrangler.jsonc`, `env.ts`, `index.ts`) y compuerta `< 850 KiB` gzip (`0f4b0416d6`, `466.97 KiB` gzip)
+- [x] `T-AI-02`: Extensión retrocompatible `entitlements.aiProvider` (`@shac/kernel`, `1aee73cd4c`) + Migración expand-only `0009_ai_agent_platform.sql` y Drizzle (`@shac/db-d1`, `68329c35f4`, `<= 2` D1 queries)
+- [x] `T-AI-03`: Ejecución real e idempotente de `proposals-decide.ts` con RBAC y lotes (`@shac/mod-automation` + `@shac/node-worker`, `d50713666c`)
+- [x] `T-AI-04`: Paquete `@shac/mod-ai-agents` (puertos limpios, Semáforo 3 niveles y cuotas D1 `<= 2` queries, `bfa80f4d9e`)
+- [x] `T-AI-05`: Adaptador Cloudflare AI Gateway (`cf-aig-metadata`, Guardrails `2016`/`2017`/`2018`) y WebCrypto AES-256-GCM BYOK (`6267306c75` + `14ec11dbba`)
+- [x] `T-AI-06`: `StaffCopilotAgent` SQLite DO + Code Mode `LOADER` (`globalOutbound: null`) + rutas `/api/ai/staff/*` (`64dadfb185`, `fa948c776b`, `bc4ed081ae`, `ddd162e621`, `3ac6607368` + `14ec11dbba`)
+- [x] `T-AI-07`: Evolución de `AiAssistantDrawer.tsx` (contexto ruta/sucursal, `ProposalActionCard`, `BatchImportPreviewTable`, `ui.navigate` seguro y `ui-freeze` intacto, `6a27a9bc4d` + `14ec11dbba`)
 
 ### Ola 2 a Ola 4 (Pendientes Post-Ola 1 y Compuerta Comercial)
 - [ ] `T-AI-08`..`T-AI-13`: Customer Concierge Omnicanal + AI Search + Handoff + Red-Team (Ola 2)
