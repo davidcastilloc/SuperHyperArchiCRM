@@ -37,9 +37,7 @@ export interface AiAgentPlatformBindings {
   BYOK_KEK_SECRET?: string;
 }
 
-export class StaffCopilotAgent extends Agent<
-  Cloudflare.Env & AiAgentPlatformBindings
-> {}
+export { StaffCopilotAgent } from './staff-copilot-agent.js';
 
 export class CustomerConciergeAgent extends Agent<
   Cloudflare.Env & AiAgentPlatformBindings

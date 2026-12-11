@@ -21,6 +21,7 @@
     "@shac/editions": "workspace:*",
     "@shac/federation-sdk": "workspace:*",
     "@shac/kernel": "workspace:*",
+    "@shac/mod-ai-agents": "workspace:*",
     "@shac/mod-automation": "workspace:*",
     "@shac/mod-cases": "workspace:*",
     "@shac/mod-catalog": "workspace:*",

@@ -100,6 +100,9 @@ importers:
       '@shac/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@shac/mod-ai-agents':
+        specifier: workspace:*
+        version: link:../../packages/modules/ai-agents
       '@shac/mod-automation':
         specifier: workspace:*
         version: link:../../packages/modules/automation
