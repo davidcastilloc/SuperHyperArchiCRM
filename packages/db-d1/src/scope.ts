@@ -1,5 +1,6 @@
 import { AppError, type ExecutionContext } from '@shac/kernel';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
+import * as aiAgentsSchema from './schema/ai-agents.js';
 import * as casesLegalSchema from './schema/cases-legal.js';
 import * as casesMedSchema from './schema/cases-med.js';
 import * as catalogSchema from './schema/catalog.js';
@@ -46,7 +47,10 @@ const allSchemas = {
   ...docsAutomationSchema,
   ...physicalSchema,
   ...hardeningSchema,
+  ...aiAgentsSchema,
 };
+
+export * from './schema/ai-agents.js';
 
 export type ShacD1Database = DrizzleD1Database<typeof allSchemas>;
 
