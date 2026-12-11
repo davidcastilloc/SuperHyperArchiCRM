@@ -26,6 +26,14 @@
       {
         "name": "BRANCH_DO",
         "class_name": "BranchInventoryDO"
+      },
+      {
+        "name": "STAFF_COPILOT_AGENT",
+        "class_name": "StaffCopilotAgent"
+      },
+      {
+        "name": "CUSTOMER_CONCIERGE_AGENT",
+        "class_name": "CustomerConciergeAgent"
       }
     ]
   },
@@ -33,6 +41,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["BranchInventoryDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["StaffCopilotAgent", "CustomerConciergeAgent"]
     }
   ],
   "kv_namespaces": [
@@ -48,6 +60,27 @@
   "ai": {
     "binding": "AI"
   },
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
+    }
+  ],
+  "ai_search_namespaces": [
+    {
+      "binding": "AI_SEARCH",
+      "namespace": "shac-kb"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "PUBLIC_AI_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 20,
+        "period": 60
+      }
+    }
+  ],
   "vars": {
     "CORS_ALLOWED_ORIGINS": "",
     "FEDERATION_HUB_URL": "https://shac-federation-hub.pc911itservices.workers.dev",
