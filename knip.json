@@ -123,6 +123,11 @@
     "packages/modules/physical": {
       "entry": ["src/index.ts!", "test/**/*.test.ts"],
       "project": ["src/**/*.ts!", "test/**/*.ts"]
+    },
+    "packages/modules/ai-agents": {
+      "entry": ["src/ports.ts!", "src/risk-and-quota.ts!", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "ignoreExportsUsedInFile": true
     }
   }
 }
