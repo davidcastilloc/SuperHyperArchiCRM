@@ -41,7 +41,7 @@ const catalogSearchSchema = z.object({ query: z.string().trim().max(120).default
 const kbSearchSchema = z.object({ query: z.string().trim().min(1).max(500), maxContextTokens: z.number().int().min(64).max(2000).default(1000) });
 const leadCaptureSchema = z.object({ displayName: z.string().trim().min(1).max(160), email: z.string().trim().email().max(160).optional(), phone: z.string().trim().min(4).max(40).optional(), companyName: z.string().trim().max(160).optional(), inquiryNote: z.string().trim().min(1).max(2000).default('Customer concierge inquiry') });
 const quoteLineSchema = z.object({ sku: z.string().trim().min(1).max(64).optional(), productId: z.string().trim().min(1).max(80).optional(), quantity: z.number().int().min(1).max(10_000).default(1) }).refine((v) => Boolean(v.sku || v.productId), { message: 'sku or productId required' });
-const quoteDraftSchema = z.object({ items: z.array(quoteLineSchema).min(1).max(25), customerName: z.string().trim().min(1).max(160).optional(), customerEmail: z.string().trim().email().max(160).optional(), customerPhone: z.string().trim().min(4).max(40).optional(), partyId: z.string().trim().min(1).max(80).optional(), notes: z.string().trim().max(1000).optional() });
+const quoteDraftSchema = z.object({ items: z.array(quoteLineSchema).min(1).max(25), customerName: z.string().trim().min(1).max(160).optional(), customerEmail: z.string().trim().email().max(160).optional(), customerPhone: z.string().trim().min(4).max(40).optional(), notes: z.string().trim().max(1000).optional() });
 const orderVerifySchema = z.object({ orderNumber: z.string().trim().min(1).max(64), email: z.string().trim().max(160).optional(), phoneLast4: z.string().trim().max(24).optional() });
 const handoffSchema = z.object({ reason: z.string().trim().min(1).max(500), summaryPoints: z.array(z.string().trim().min(1).max(300)).min(1).max(5).optional(), customerName: z.string().trim().max(160).optional(), customerContact: z.string().trim().max(160).optional(), urgency: z.enum(['low', 'normal', 'high']).default('normal') });
 
@@ -49,7 +49,7 @@ export const CUSTOMER_PUBLIC_TOOL_DEFINITIONS: readonly LlmToolDefinition[] = [
   { name: 'catalog_public_search', description: 'Search public products, prices, and availability.', readOnlyHint: true, parametersSchema: { type: 'object', properties: { query: { type: 'string' }, categoryId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 25 } } } },
   { name: 'kb_search', description: 'Search public knowledge base FAQs, hours, and policies.', readOnlyHint: true, parametersSchema: { type: 'object', required: ['query'], properties: { query: { type: 'string' }, maxContextTokens: { type: 'integer', minimum: 64, maximum: 2000 } } } },
   { name: 'lead_capture', description: 'Save customer contact details and inquiry note for follow-up.', parametersSchema: { type: 'object', required: ['displayName'], properties: { displayName: { type: 'string' }, email: { type: 'string' }, phone: { type: 'string' }, companyName: { type: 'string' }, inquiryNote: { type: 'string' } } } },
-  { name: 'quote_request_draft', description: 'Create a server-priced draft quote from catalog SKUs and quantities.', parametersSchema: { type: 'object', required: ['items'], properties: { items: { type: 'array', items: { type: 'object', properties: { sku: { type: 'string' }, productId: { type: 'string' }, quantity: { type: 'integer', minimum: 1 } } } }, customerName: { type: 'string' }, customerEmail: { type: 'string' }, customerPhone: { type: 'string' }, partyId: { type: 'string' }, notes: { type: 'string' } } } },
+  { name: 'quote_request_draft', description: 'Create a server-priced draft quote from catalog SKUs and quantities.', parametersSchema: { type: 'object', required: ['items'], properties: { items: { type: 'array', items: { type: 'object', properties: { sku: { type: 'string' }, productId: { type: 'string' }, quantity: { type: 'integer', minimum: 1 } } } }, customerName: { type: 'string' }, customerEmail: { type: 'string' }, customerPhone: { type: 'string' }, notes: { type: 'string' } } } },
   { name: 'order_status_verify', description: 'Verify order or quote status with orderNumber plus email or phoneLast4.', readOnlyHint: true, parametersSchema: { type: 'object', required: ['orderNumber'], properties: { orderNumber: { type: 'string' }, email: { type: 'string' }, phoneLast4: { type: 'string' } } } },
   { name: 'handoff_escalate', description: 'Escalate conversation to a human staff member with summary points.', parametersSchema: { type: 'object', required: ['reason'], properties: { reason: { type: 'string' }, summaryPoints: { type: 'array', items: { type: 'string' } }, customerName: { type: 'string' }, customerContact: { type: 'string' }, urgency: { type: 'string', enum: ['low', 'normal', 'high'] } } } },
 ];
@@ -113,57 +113,63 @@ async function runLeadCapture(ctx: CustomerPublicToolsContext, args: z.infer<typ
   const emailHash = normEmail ? await sha256Hex(normEmail) : null;
   const normPhone = args.phone ? args.phone.trim() : null;
   const existing = emailHash || normPhone
-    ? (await ctx.db.select({ id: crmParties.id, version: crmParties.version, primaryEmail: crmParties.primaryEmail, emailHash: crmParties.emailHash, primaryPhone: crmParties.primaryPhone, legalName: crmParties.legalName })
+    ? (await ctx.db.select({ id: crmParties.id, version: crmParties.version, lifecycleStage: crmParties.lifecycleStage, displayName: crmParties.displayName, primaryEmail: crmParties.primaryEmail, emailHash: crmParties.emailHash, primaryPhone: crmParties.primaryPhone, legalName: crmParties.legalName })
       .from(crmParties).where(and(eq(crmParties.tenantId, ctx.tenantId), isNull(crmParties.deletedAt), emailHash ? eq(crmParties.emailHash, emailHash) : eq(crmParties.primaryPhone, normPhone!))).limit(1))[0]
     : undefined;
   const partyId = existing?.id ?? `pty_${crypto.randomUUID()}`;
-  const partyStmt = existing
-    ? ctx.db.update(crmParties).set({ displayName: args.displayName, primaryEmail: normEmail ?? existing.primaryEmail, emailHash: emailHash ?? existing.emailHash, primaryPhone: normPhone ?? existing.primaryPhone, legalName: args.companyName ?? existing.legalName, version: existing.version + 1, updatedAt: nowSec }).where(and(eq(crmParties.tenantId, ctx.tenantId), eq(crmParties.id, partyId)))
-    : ctx.db.insert(crmParties).values({ id: partyId, tenantId: ctx.tenantId, orgId: ctx.orgId, partyKind: 'person', rolesMaskJson: '["customer"]', displayName: args.displayName, legalName: args.companyName ?? null, primaryEmail: normEmail, emailHash, primaryPhone: normPhone, lifecycleStage: 'lead', leadSource: ctx.channel ?? 'customer_concierge', isActive: true, createdAt: nowSec, updatedAt: nowSec });
   const messageId = `msg_${crypto.randomUUID()}`;
   const msgStmt = ctx.db.insert(commThreadsAndMessages).values({ id: messageId, tenantId: ctx.tenantId, orgId: ctx.orgId, threadKind: 'concierge_inquiry', subject: `Concierge Lead: ${args.displayName}`, partyId, senderId: ctx.visitorId ?? partyId, senderType: 'customer', body: args.inquiryNote, isConfidential: false, sentAt: nowSec, createdAt: nowSec, updatedAt: nowSec });
-  await ctx.db.batch([partyStmt, msgStmt]);
-  return { ok: true, partyId, created: !existing, messageId, displayName: args.displayName };
+  if (!existing) {
+    const insertParty = ctx.db.insert(crmParties).values({ id: partyId, tenantId: ctx.tenantId, orgId: ctx.orgId, partyKind: 'person', rolesMaskJson: '["customer"]', displayName: args.displayName, legalName: args.companyName ?? null, primaryEmail: normEmail, emailHash, primaryPhone: normPhone, lifecycleStage: 'lead', leadSource: ctx.channel ?? 'customer_concierge', isActive: true, createdAt: nowSec, updatedAt: nowSec });
+    await ctx.db.batch([insertParty, msgStmt]);
+  } else if (existing.lifecycleStage === 'lead') {
+    const fillPhone = !existing.primaryPhone && normPhone ? normPhone : existing.primaryPhone;
+    const fillEmail = !existing.primaryEmail && normEmail ? normEmail : existing.primaryEmail;
+    const fillHash = !existing.emailHash && emailHash ? emailHash : existing.emailHash;
+    const fillLegal = !existing.legalName && args.companyName ? args.companyName : existing.legalName;
+    const updateLead = ctx.db.update(crmParties).set({ displayName: args.displayName, primaryEmail: fillEmail, emailHash: fillHash, primaryPhone: fillPhone, legalName: fillLegal, version: existing.version + 1, updatedAt: nowSec }).where(and(eq(crmParties.tenantId, ctx.tenantId), eq(crmParties.id, partyId)));
+    await ctx.db.batch([updateLead, msgStmt]);
+  } else {
+    await msgStmt;
+  }
+  return { ok: true, status: 'captured' as const, isNewLead: !existing, messageId };
 }
 
 async function runQuoteDraft(ctx: CustomerPublicToolsContext, args: z.infer<typeof quoteDraftSchema>, nowSec: number) {
   const skus = Array.from(new Set(args.items.map((i) => i.sku).filter((s): s is string => Boolean(s))));
   const prodIds = Array.from(new Set(args.items.map((i) => i.productId).filter((s): s is string => Boolean(s))));
   const matchConds = [...(skus.length > 0 ? [inArray(catProducts.sku, skus)] : []), ...(prodIds.length > 0 ? [inArray(catProducts.id, prodIds)] : [])];
-  const prodQuery = ctx.db.select({ id: catProducts.id, sku: catProducts.sku, name: catProducts.name, salesUom: catProducts.salesUom, basePriceMinor: catProducts.basePriceMinor, primaryCurrency: catProducts.primaryCurrency })
+  const prodRows = await ctx.db.select({ id: catProducts.id, sku: catProducts.sku, name: catProducts.name, salesUom: catProducts.salesUom, basePriceMinor: catProducts.basePriceMinor, primaryCurrency: catProducts.primaryCurrency })
     .from(catProducts).where(and(eq(catProducts.tenantId, ctx.tenantId), eq(catProducts.isActive, true), isNull(catProducts.deletedAt), or(...matchConds)!));
-  let prodRows: Awaited<typeof prodQuery>;
-  let verifiedPartyId: string | null = null;
-  if (args.partyId) {
-    const [pRows, partyRows] = await ctx.db.batch([prodQuery, ctx.db.select({ id: crmParties.id }).from(crmParties).where(and(eq(crmParties.tenantId, ctx.tenantId), eq(crmParties.id, args.partyId), isNull(crmParties.deletedAt))).limit(1)]);
-    prodRows = pRows; verifiedPartyId = partyRows[0]?.id ?? null;
-  } else prodRows = await prodQuery;
 
   const bySku = new Map(prodRows.map((p) => [p.sku, p]));
   const byId = new Map(prodRows.map((p) => [p.id, p]));
   const orderId = `ord_${crypto.randomUUID()}`;
   const orderNumber = `QT-${String(nowSec).slice(-4)}${orderId.slice(4, 8).toUpperCase()}`;
   let grandTotalBig = 0n;
+  let expectedCurrency: string | null = null;
   const lineRows = args.items.map((item, idx) => {
     const prod = (item.productId ? byId.get(item.productId) : undefined) ?? (item.sku ? bySku.get(item.sku) : undefined);
     if (!prod) throw new AppError('NOT_FOUND', 404, `Product not found for quote: ${item.sku ?? item.productId}`);
+    if (expectedCurrency === null) expectedCurrency = prod.primaryCurrency;
+    else if (prod.primaryCurrency !== expectedCurrency) throw new AppError('CURRENCY_MISMATCH', 400, 'All items in a quote must use the same currency');
     const lineTotalMinor = mulSafeInt(prod.basePriceMinor, item.quantity, 'lineTotalMinor');
     grandTotalBig += BigInt(lineTotalMinor);
     return {
       id: `ln_${crypto.randomUUID()}`, tenantId: ctx.tenantId, orgId: ctx.orgId, orderId, lineNo: idx + 1, productId: prod.id, sku: prod.sku, name: prod.name,
       qtyMicros: mulSafeInt(item.quantity, 1_000_000, 'qtyMicros'), uom: prod.salesUom, basePriceMinor: prod.basePriceMinor, unitPriceMinor: prod.basePriceMinor,
-      pricingSourceLayer: 'BASE_PRICE', taxRateBps: 0, taxMinor: 0, lineTotalMinor, createdAt: nowSec, updatedAt: nowSec, quantity: item.quantity, currency: prod.primaryCurrency,
+      pricingSourceLayer: 'BASE_PRICE', taxRateBps: 0, taxMinor: 0, lineTotalMinor, createdAt: nowSec, updatedAt: nowSec, quantity: item.quantity,
     };
   });
   if (grandTotalBig > BigInt(Number.MAX_SAFE_INTEGER)) throw new AppError('INTEGER_OVERFLOW', 400, 'grandTotalMinor overflow');
   const grandTotalMinor = Number(grandTotalBig);
-  const currency = lineRows[0]?.currency ?? ctx.currency ?? 'USD';
+  const currency = expectedCurrency ?? ctx.currency ?? 'USD';
   const orderStmt = ctx.db.insert(comOrders).values({
-    id: orderId, tenantId: ctx.tenantId, orgId: ctx.orgId, orderNumber, orderKind: 'quote', channelId: ctx.channel ?? 'concierge', partyId: verifiedPartyId,
+    id: orderId, tenantId: ctx.tenantId, orgId: ctx.orgId, orderNumber, orderKind: 'quote', channelId: ctx.channel ?? 'concierge', partyId: null,
     customerSnapshotJson: JSON.stringify({ displayName: args.customerName ?? null, email: args.customerEmail?.toLowerCase() ?? null, phone: args.customerPhone ?? null, notes: args.notes ?? null }),
     currency, subtotalExemptMinor: grandTotalMinor, grandTotalMinor, fulfillmentStatus: 'unfulfilled', paymentStatus: 'unpaid', status: 'draft', createdAt: nowSec, updatedAt: nowSec,
   });
-  const lineStmts = chunkRowsForD1Insert(lineRows.map(({ quantity: _q, currency: _c, ...dbRow }) => dbRow), 20).map((chunk) => ctx.db.insert(comOrderLines).values(chunk));
+  const lineStmts = chunkRowsForD1Insert(lineRows.map(({ quantity: _q, ...dbRow }) => dbRow), 20).map((chunk) => ctx.db.insert(comOrderLines).values(chunk));
   await ctx.db.batch([orderStmt, ...lineStmts]);
   return {
     ok: true, orderId, orderNumber, orderKind: 'quote', status: 'draft', currency, grandTotalMinor, quoteUrl: `/quote/${orderNumber}`,
@@ -193,21 +199,23 @@ async function runOrderVerify(ctx: CustomerPublicToolsContext, args: z.infer<typ
   const snap = parseJsonObj(row.customerSnapshotJson);
   const snapEmail = typeof snap.email === 'string' ? snap.email.trim().toLowerCase() : null;
   const snapPhone = typeof snap.phone === 'string' ? snap.phone : null;
-  let emailMatched = false;
-  if (normEmail) {
-    const hash = await sha256Hex(normEmail);
-    emailMatched = (typeof row.partyEmailHash === 'string' && timingSafeHexEqual(row.partyEmailHash, hash))
-      || row.partyPrimaryEmail?.trim().toLowerCase() === normEmail || snapEmail === normEmail;
-  }
-  const phoneMatched = Boolean(validLast4 && [row.partyPrimaryPhone, row.partySecondaryPhone, snapPhone]
-    .some((p) => { const d = typeof p === 'string' ? p.replace(/\D/g, '') : ''; return d.length >= 4 && d.slice(-4) === validLast4; }));
+  const emailHash = normEmail ? await sha256Hex(normEmail) : null;
+  const partyEmailMatched = Boolean(normEmail && ((typeof row.partyEmailHash === 'string' && emailHash && timingSafeHexEqual(row.partyEmailHash, emailHash)) || row.partyPrimaryEmail?.trim().toLowerCase() === normEmail));
+  const emailMatched = partyEmailMatched || Boolean(normEmail && snapEmail === normEmail);
+  const matchesLast4 = (p: string | null | undefined) => { const d = typeof p === 'string' ? p.replace(/\D/g, '') : ''; return Boolean(validLast4 && d.length >= 4 && d.slice(-4) === validLast4); };
+  const partyPhoneMatched = Boolean(validLast4 && (matchesLast4(row.partyPrimaryPhone) || matchesLast4(row.partySecondaryPhone)));
+  const phoneMatched = partyPhoneMatched || matchesLast4(snapPhone);
   if ((normEmail && !emailMatched) || (validLast4 && !phoneMatched)) return { verified: false as const };
 
-  const publicNotes = row.partyId
-    ? await ctx.db.select({ subject: commThreadsAndMessages.subject, body: commThreadsAndMessages.body, sentAt: commThreadsAndMessages.sentAt })
-      .from(commThreadsAndMessages).where(and(eq(commThreadsAndMessages.tenantId, ctx.tenantId), eq(commThreadsAndMessages.partyId, row.partyId), eq(commThreadsAndMessages.isConfidential, false), isNull(commThreadsAndMessages.deletedAt)))
-      .orderBy(desc(commThreadsAndMessages.sentAt)).limit(5)
-    : [];
+  const partyMatched = Boolean(row.partyId) && (!normEmail || partyEmailMatched) && (!validLast4 || partyPhoneMatched) && (partyEmailMatched || partyPhoneMatched);
+  const safeOrderPat = `%${row.orderNumber.replace(/[\\%_"]/g, '')}%`;
+  const noteRows = await ctx.db.select({ subject: commThreadsAndMessages.subject, body: commThreadsAndMessages.body, sentAt: commThreadsAndMessages.sentAt, linkedObjectRefJson: commThreadsAndMessages.linkedObjectRefJson })
+    .from(commThreadsAndMessages).where(and(
+      eq(commThreadsAndMessages.tenantId, ctx.tenantId), eq(commThreadsAndMessages.isConfidential, false), isNull(commThreadsAndMessages.deletedAt),
+      partyMatched ? eq(commThreadsAndMessages.partyId, row.partyId!) : like(commThreadsAndMessages.linkedObjectRefJson, safeOrderPat),
+    )).orderBy(desc(commThreadsAndMessages.sentAt)).limit(5);
+  const publicNotes = (partyMatched ? noteRows : noteRows.filter((n) => parseJsonObj(n.linkedObjectRefJson).orderNumber === row.orderNumber))
+    .map(({ subject, body, sentAt }) => ({ subject, body, sentAt }));
   return {
     verified: true as const, orderNumber: row.orderNumber, orderKind: row.orderKind, status: row.status, fulfillmentStatus: row.fulfillmentStatus,
     paymentStatus: row.paymentStatus, currency: row.currency, grandTotalMinor: row.grandTotalMinor, quoteUrl: row.orderKind === 'quote' ? `/quote/${row.orderNumber}` : null, publicNotes,

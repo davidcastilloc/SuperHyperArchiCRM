@@ -56,7 +56,7 @@ const escapeToolFence = (raw: string): string => raw.replace(/<\/?untrusted_tool
 /** Wraps tool output in untrusted data fences so prompt injections in data are isolated. */
 export function frameUntrustedToolOutput(toolName: string, payload: unknown): string {
   const safeName = toolName.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  const serialized = typeof payload === 'string' ? payload : (JSON.stringify(payload) ?? 'null');
   return `<untrusted_tool_output tool="${safeName}">\n${escapeToolFence(serialized)}\n</untrusted_tool_output>`;
 }
 
@@ -153,7 +153,8 @@ export async function executeCustomerConciergeTurn(input: CustomerConciergeTurnI
     onEscalate: input.onEscalate, getStockByProductIds: input.getStockByProductIds,
   });
 
-  const messages: LlmChatMessage[] = [{ role: 'system', content: buildSystemPrompt(input) }, ...(input.history ?? []), { role: 'user', content: input.userMessage }];
+  const safeHistory = (input.history ?? []).filter((m) => m.role !== 'system');
+  const messages: LlmChatMessage[] = [{ role: 'system', content: buildSystemPrompt(input) }, ...safeHistory, { role: 'user', content: input.userMessage }];
   const executedTools: ExecutedPublicToolRecord[] = [];
   const ignoredToolNames: string[] = [];
   let [inputTokens, outputTokens, estimatedCostMinor] = [0, 0, 0];
