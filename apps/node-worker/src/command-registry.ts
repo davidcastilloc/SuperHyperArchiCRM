@@ -18,6 +18,7 @@ import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { z } from 'zod';
 import type { CorsEnv } from './cors.js';
+import { aiKbUpsertCommand } from './ai-kb-routes.js';
 import { PHASE7_COMMANDS } from './phase7-registry.js';
 import { PHASE8_COMMANDS } from './phase8-registry.js';
 import { PHASE3_COMMANDS } from './pos-wms-registry.js';
@@ -58,6 +59,7 @@ export const ALL_COMMANDS: readonly CommandSpec<any, any, ShacD1Database>[] = [
   ...PHASE6_COMMANDS,
   ...PHASE7_COMMANDS,
   ...PHASE8_COMMANDS,
+  aiKbUpsertCommand,
 ];
 
 function normalizeAuthHeaders(rawHeaders: Headers): Headers {
@@ -137,9 +139,13 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 async function applyProfilePatch(
   env: WorkerEnv,
   profileLoader: ProfileLoader,
+  actor: AuthenticatedActor,
   profile: TenantMarketProfile,
   payload: Record<string, unknown>,
 ): Promise<TenantMarketProfile> {
+  if (actor.tenantId !== profile.tenantId) {
+    throw new AppError('FORBIDDEN', 403, 'Tenant mismatch for profile patch');
+  }
   const currency = asRecord(payload.currency);
   const entitlements = asRecord(payload.entitlements);
   const commerce = asRecord(payload.commerce);
@@ -179,7 +185,7 @@ function createProposalDispatcher(
       if (!hasPermission(actor.perms, 'iam.orgs.write')) {
         throw new AppError('FORBIDDEN', 403, 'Missing required permission: iam.orgs.write');
       }
-      return applyProfilePatch(env, profileLoader, profile, payload);
+      return applyProfilePatch(env, profileLoader, actor, profile, payload);
     }
     const targetCmd = ALL_COMMANDS.find((c) => c.id === targetCommandId);
     if (!targetCmd) throw new AppError('NOT_FOUND', 404, `Unknown command: ${targetCommandId}`);

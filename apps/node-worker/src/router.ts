@@ -27,6 +27,7 @@ import {
 import { createMcpHandler } from 'agents/mcp/server';
 import { Hono } from 'hono';
 import { createAiStaffRoutes } from './ai-staff-routes.js';
+import { createAiKbRoutes } from './ai-kb-routes.js';
 import { createAuthRoutes } from './auth-routes.js';
 import {
   createBranchPosRoutes,
@@ -224,6 +225,7 @@ function createWorkerApp(
     .route('/api', createFormsWorkflowsRoutes(profileLoader))
     .route('/api', createConnectorsRoutes(profileLoader))
     .route('/api/ai/staff', createAiStaffRoutes(profileLoader))
+    .route('/api/ai/kb', createAiKbRoutes(profileLoader))
     .route(
       '/api/system',
       createSystemRoutes(profileLoader, authenticateWorkerActor),
