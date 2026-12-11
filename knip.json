@@ -125,7 +125,7 @@
       "project": ["src/**/*.ts!", "test/**/*.ts"]
     },
     "packages/modules/ai-agents": {
-      "entry": ["src/ports.ts!", "src/risk-and-quota.ts!", "test/**/*.test.ts"],
+      "entry": ["src/index.ts!", "src/ports.ts!", "src/risk-and-quota.ts!", "test/**/*.test.ts"],
       "project": ["src/**/*.ts!", "test/**/*.ts"],
       "ignoreExportsUsedInFile": true
     }
