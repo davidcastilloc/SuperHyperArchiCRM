@@ -38,13 +38,14 @@ describe('@shac/mod-pos checkout & SmartCheck on workerd', () => {
     await seedAmoxBranchLots(env.BRANCH_DO);
   });
 
-  it('exports modPosManifest with 6 MCP-exposed commands', () => {
+  it('exports modPosManifest with 7 MCP-exposed commands', () => {
     expect(modPosManifest.id).toBe('pos');
     expect(modPosManifest.commands.map((c) => c.id)).toEqual([
       'pos.shifts.open',
       'pos.shifts.close',
       'pos.sales.checkout',
       'pos.orders.list',
+      'pos.sales.top_products',
       'pos.kiosk.smartcheck',
       'pos.returns.settle',
     ]);
@@ -236,5 +237,26 @@ describe('@shac/mod-pos checkout & SmartCheck on workerd', () => {
     expect(resB.items).toHaveLength(0);
     expect(resB.summary.totalCount).toBe(0);
     expect(resB.summary.grossRevenueMinor).toBe(0);
+  });
+
+  it('ranks top-selling products in <= 2 D1 queries using integer minor units and tenant isolation', async () => {
+    const posModule = await import('../src/index.js');
+    expect('posTopProductsCommand' in posModule).toBe(true);
+    const { posTopProductsCommand } = posModule as unknown as { posTopProductsCommand: typeof posKioskSmartCheckCommand };
+    const counted = wrapD1WithCounter(env.DB);
+    const ctxA = makePosCtx(counted.db, env.BRANCH_DO);
+    const resA = (await posTopProductsCommand.handler(
+      ctxA,
+      posTopProductsCommand.inputSchema.parse({ sortBy: 'units', limit: 10 }),
+    )) as unknown as { items: Array<{ productId: string; sku: string; name: string; currency: string; netQtyMicros: number; netUnitsSold: number; grossRevenueMinor: number; grossRevenueFormatted: string; ordersCount: number }> };
+    expect(counted.getQueryCount()).toBeLessThanOrEqual(2);
+    expect(resA.items.length).toBeGreaterThanOrEqual(1);
+    expect(resA.items[0]).toMatchObject({ sku: expect.any(String), name: expect.any(String), currency: 'USD', ordersCount: expect.any(Number) });
+    expect(resA.items[0]!.netUnitsSold).toBeGreaterThan(0);
+    expect(resA.items[0]!.grossRevenueMinor).toBeGreaterThan(0);
+    expect(resA.items[0]!.grossRevenueFormatted).toMatch(/^USD \d+\.\d{2}$/);
+    const ctxB = { ...makePosCtx(env.DB, env.BRANCH_DO), tenantId: 'ten_b', orgId: 'org_b', orgPath: '/org_b' };
+    const resB = (await posTopProductsCommand.handler(ctxB, posTopProductsCommand.inputSchema.parse({ sortBy: 'revenue', limit: 5 }))) as unknown as { items: unknown[] };
+    expect(resB.items).toHaveLength(0);
   });
 });

@@ -192,4 +192,25 @@ describe('@shac/mod-ai-agents Staff Copilot Code Mode toolset & sandbox', () => 
     const productCount = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM cat_products`).first<{ cnt: number }>();
     expect(productCount?.cnt).toBe(0);
   });
+
+  it('Test 4 (LLM tool arg sanitization): strips null/empty optional fields and clamps out-of-range limit', async () => {
+    const db = createD1Client(env.DB);
+    const executeGreenSpy = vi.fn(async (_cmdId: string, args: Record<string, unknown>) => ({ received: args }));
+    const strictCmd: StaffCodemodeCommandSpec = {
+      id: 'strict.products.list', moduleId: 'catalog', method: 'GET', requiredPermission: 'catalog.products.read',
+      mcp: { expose: true, readOnlyHint: true, description: 'Strict list command' },
+      inputSchema: z.object({ limit: z.coerce.number().int().min(1).max(50).default(25), cursor: z.string().min(1).optional(), search: z.string().trim().min(1).max(120).optional() }),
+    };
+    const toolset = buildStaffCodemodeToolset({
+      db, profile: makeProfile('ten_1'),
+      actor: { id: 'usr_cat_1', tenantId: 'ten_1', orgId: 'org_1', orgPath: '/org_1', perms: ['catalog.products.read'] },
+      commands: [strictCmd], executeGreenCommand: executeGreenSpy,
+    });
+    const out = await runStaffCodemodeSandbox({
+      loader: env.LOADER, provider: toolset.provider,
+      code: `async () => await codemode.strict_products_list({ limit: 100, cursor: null, search: "" })`,
+    });
+    expect(executeGreenSpy).toHaveBeenCalledWith('strict.products.list', { limit: 50 });
+    expect(out.result).toEqual({ received: { limit: 50 } });
+  });
 });

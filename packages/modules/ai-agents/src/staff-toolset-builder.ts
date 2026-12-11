@@ -186,14 +186,38 @@ async function enforceServerScope(
   return { targetOrgId, cleanRawArgs };
 }
 
+function stripEmptyArgs(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(stripEmptyArgs);
+  if (typeof val !== 'object' || val === null) return val;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) continue;
+    out[k] = stripEmptyArgs(v);
+  }
+  return out;
+}
+
 function parseCommandInput(schema: z.ZodTypeAny, rawArgs: Record<string, unknown>, method?: string): Record<string, unknown> {
+  const needsMutation = method?.toUpperCase() !== 'GET';
+  const withMut = (obj: Record<string, unknown>) =>
+    needsMutation && obj.clientMutationId === undefined ? { ...obj, clientMutationId: `prop_draft_${crypto.randomUUID()}` } : obj;
   const first = schema.safeParse(rawArgs);
   if (first.success) return (typeof first.data === 'object' && first.data !== null ? first.data : {}) as Record<string, unknown>;
-  if (method?.toUpperCase() !== 'GET' && rawArgs.clientMutationId === undefined) {
-    const retry = schema.safeParse({ ...rawArgs, clientMutationId: `prop_draft_${crypto.randomUUID()}` });
-    if (retry.success) return (typeof retry.data === 'object' && retry.data !== null ? retry.data : {}) as Record<string, unknown>;
+  const cleaned = withMut(stripEmptyArgs(rawArgs) as Record<string, unknown>);
+  let next = schema.safeParse(cleaned);
+  if (!next.success) {
+    let clamped = false;
+    for (const issue of next.error.issues) {
+      if (issue.path.length === 1 && issue.path[0] === 'limit' && typeof cleaned.limit === 'number') {
+        if (issue.code === 'too_big' && typeof issue.maximum === 'number') { cleaned.limit = issue.maximum; clamped = true; }
+        else if (issue.code === 'too_small' && typeof issue.minimum === 'number') { cleaned.limit = issue.minimum; clamped = true; }
+      }
+    }
+    if (clamped) next = schema.safeParse(cleaned);
   }
-  throw new AppError('VALIDATION_ERROR', 400, 'Invalid tool arguments', first.error.flatten());
+  if (next.success) return (typeof next.data === 'object' && next.data !== null ? next.data : {}) as Record<string, unknown>;
+  const summary = next.error.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; ');
+  throw new AppError('VALIDATION_ERROR', 400, `Invalid tool arguments (${summary})`, next.error.flatten());
 }
 
 /** Builds an RBAC-filtered Code Mode toolset with server-side scope checks and YELLOW/RED proposal interception. */
