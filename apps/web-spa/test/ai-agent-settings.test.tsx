@@ -205,21 +205,23 @@ describe('T-AI-12a: Dual AI & White-Label Settings Console', () => {
       }),
     });
 
-    await submitAgentProfileSave(rpc, {
-      agentKind: 'staff_copilot', orgId: 'org_1', displayName: 'Clippy Operativo',
-      personaPrompt: 'Prompt', tone: 'professional', providerMode: 'byok',
-      providerId: 'openai', modelId: 'gpt-4o-mini', rawApiKey: '   ',
-      allowedOrigins: [], isEnabled: true, config: {},
-    });
+    const baseSave = {
+      agentKind: 'staff_copilot' as const, orgId: 'org_1', displayName: 'Clippy Operativo',
+      personaPrompt: 'Prompt', tone: 'professional', providerMode: 'byok' as const,
+      providerId: 'openai' as const, modelId: 'gpt-4o-mini', allowedOrigins: [] as string[], isEnabled: true, config: {},
+    };
+    await submitAgentProfileSave(rpc, { ...baseSave, rawApiKey: '   ' });
     expect('rawApiKey' in bodies[0]!).toBe(false);
 
-    await submitAgentProfileSave(rpc, {
-      agentKind: 'staff_copilot', orgId: 'org_1', displayName: 'Clippy Operativo',
-      personaPrompt: 'Prompt', tone: 'professional', providerMode: 'byok',
-      providerId: 'openai', modelId: 'gpt-4o-mini', rawApiKey: 'sk-live-secret-9876',
-      allowedOrigins: [], isEnabled: true, config: {},
-    });
+    await submitAgentProfileSave(rpc, { ...baseSave, rawApiKey: 'sk-live-secret-9876' });
     expect(bodies[1]?.rawApiKey).toBe('sk-live-secret-9876');
+
+    await submitAgentProfileSave(rpc, { ...baseSave, rawApiKey: 'sk-should-omit', clearApiKey: true });
+    expect('rawApiKey' in bodies[2]!).toBe(false);
+    expect(bodies[2]).toMatchObject({ providerMode: 'managed', providerId: 'workers-ai', modelId: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', clearApiKey: true });
+
+    await submitAgentProfileSave(rpc, { ...baseSave, agentKind: 'customer_concierge', displayName: 'Customer Concierge', providerId: 'anthropic', modelId: 'claude-3-5-sonnet-latest', clearApiKey: true });
+    expect(bodies[3]).toMatchObject({ providerMode: 'managed', providerId: 'workers-ai', modelId: '@cf/meta/llama-3.1-8b-instruct', clearApiKey: true });
 
     const errRpc = createRpcClient('https://edge.shac.local', {
       fetchImpl: vi.fn(async () => new Response(JSON.stringify({
@@ -243,10 +245,18 @@ describe('T-AI-12a: Dual AI & White-Label Settings Console', () => {
     expect(kbHtml).toContain('Política de Devoluciones');
     expect(kbHtml).toContain('hybrid-rrf');
 
+    const branchScopedData: AiProfilesResponse = {
+      ...sampleProfilesData,
+      items: [
+        { ...sampleProfilesData.items[0]!, id: 'prof_other', orgId: 'org_other', displayName: 'Wrong Branch Copilot', maskedApiKey: 'sk-...0000' },
+        ...sampleProfilesData.items,
+      ],
+    };
     const viewHtml = renderWithProviders(createElement(AiAgentSettingsView, {
-      rpc: dummyRpc, vocabulary: testProfile.vocabulary, initialData: sampleProfilesData, initialDocs: sampleDocs,
+      rpc: dummyRpc, vocabulary: testProfile.vocabulary, initialData: branchScopedData, initialDocs: sampleDocs,
     }));
     expect(viewHtml).toContain('Clippy Operativo');
+    expect(viewHtml).not.toContain('Wrong Branch Copilot');
     expect(viewHtml).toContain('Customer Concierge');
     expect(viewHtml).toContain('role="progressbar"');
     expect(viewHtml).toContain('aria-valuenow="80"');

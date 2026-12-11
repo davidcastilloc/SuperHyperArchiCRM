@@ -41,6 +41,8 @@ interface AgentDraftState {
 }
 
 const DEFAULT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const DEFAULT_CUSTOMER_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const defaultManagedModel = (kind: AiAgentKind): string => (kind === 'customer_concierge' ? DEFAULT_CUSTOMER_MODEL : DEFAULT_MODEL);
 const PROVIDER_DEFAULT_MODELS: Record<AiProviderId, string> = {
   'workers-ai': DEFAULT_MODEL, openai: 'gpt-4o-mini', 'google-ai-studio': 'gemini-2.5-flash', anthropic: 'claude-3-5-sonnet-latest',
 };
@@ -77,7 +79,7 @@ export function resolveQuotaTone(usagePct: number, exhausted: boolean, bypassedM
   return 'emerald';
 }
 
-/** Upserts an AI agent profile, omitting rawApiKey when blank so stored ciphertext stays untouched. */
+/** Upserts an AI agent profile, omitting rawApiKey when blank and reverting to managed workers-ai on clearApiKey. */
 export async function submitAgentProfileSave(
   rpc: ReturnType<typeof createRpcClient>,
   input: {
@@ -86,14 +88,18 @@ export async function submitAgentProfileSave(
     clearApiKey?: boolean; allowedOrigins: string[]; isEnabled: boolean; config: Record<string, unknown>;
   },
 ): Promise<{ ok: true; profile: AiAgentProfileItem }> {
-  const trimmedKey = input.rawApiKey?.trim() ?? '';
+  const isClearing = input.clearApiKey === true;
+  const providerMode: AiProviderMode = isClearing ? 'managed' : input.providerMode;
+  const providerId: AiProviderId = isClearing ? 'workers-ai' : input.providerId;
+  const modelId = isClearing ? defaultManagedModel(input.agentKind) : (input.modelId.trim() || defaultManagedModel(input.agentKind));
+  const trimmedKey = isClearing ? '' : (input.rawApiKey?.trim() ?? '');
   const payload: Record<string, unknown> = {
     agentKind: input.agentKind, displayName: input.displayName.trim(), personaPrompt: input.personaPrompt,
-    tone: input.tone.trim() || 'professional', providerMode: input.providerMode, providerId: input.providerId,
-    modelId: input.modelId.trim() || DEFAULT_MODEL, allowedOrigins: input.allowedOrigins, isEnabled: input.isEnabled, config: input.config,
+    tone: input.tone.trim() || 'professional', providerMode, providerId, modelId,
+    allowedOrigins: input.allowedOrigins, isEnabled: input.isEnabled, config: input.config,
     ...(input.orgId?.trim() ? { orgId: input.orgId.trim() } : {}),
-    ...(input.providerMode === 'byok' && trimmedKey ? { rawApiKey: trimmedKey } : {}),
-    ...(input.clearApiKey ? { clearApiKey: true } : {}),
+    ...(providerMode === 'byok' && trimmedKey ? { rawApiKey: trimmedKey } : {}),
+    ...(isClearing ? { clearApiKey: true } : {}),
   };
   const res = await rpc.api.ai.kb.profiles.$post({ json: payload } as never);
   if (!res.ok) throw await readApiError(res);
@@ -101,11 +107,13 @@ export async function submitAgentProfileSave(
 }
 
 const parseOrigins = (raw: string): string[] => raw.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+const pickProfileForOrg = (items: readonly AiAgentProfileItem[] | undefined, kind: AiAgentKind, orgId?: string) =>
+  (orgId ? items?.find((i) => i.agentKind === kind && i.orgId === orgId) : undefined) ?? items?.find((i) => i.agentKind === kind);
 const draftFromProfile = (kind: AiAgentKind, item?: AiAgentProfileItem): AgentDraftState => ({
   displayName: item?.displayName ?? (kind === 'staff_copilot' ? 'Clippy Operativo' : 'Customer Concierge'),
   personaPrompt: item?.personaPrompt ?? '', tone: item?.tone ?? (kind === 'staff_copilot' ? 'professional' : 'friendly'),
   providerMode: item?.providerMode ?? 'managed', providerId: item?.providerId ?? 'workers-ai',
-  modelId: item?.modelId ?? DEFAULT_MODEL, rawApiKeyInput: '', isEnabled: item?.isEnabled ?? true,
+  modelId: item?.modelId ?? defaultManagedModel(kind), rawApiKeyInput: '', isEnabled: item?.isEnabled ?? true,
 });
 const whiteLabelFromProfile = (item?: AiAgentProfileItem): WhiteLabelConfigState => {
   const cfg = item?.config ?? {};
@@ -129,22 +137,16 @@ export function AiAgentSettingsView({
   const orgId = profile.activeOrgId ?? profile.orgId;
 
   const profilesQuery = useQuery({
-    queryKey: ['ai', 'kb', 'profiles'],
-    initialData,
-    queryFn: async () => {
-      const res = await rpc.api.ai.kb.profiles.$get();
-      if (!res.ok) throw await readApiError(res);
-      return res.json() as Promise<AiProfilesResponse>;
-    },
+    queryKey: ['ai', 'kb', 'profiles'], initialData,
+    queryFn: async () => { const r = await rpc.api.ai.kb.profiles.$get(); if (!r.ok) throw await readApiError(r); return r.json() as Promise<AiProfilesResponse>; },
   });
 
   const data = profilesQuery.data;
-  const staffRow = data?.items.find((i) => i.agentKind === 'staff_copilot');
-  const custRow = data?.items.find((i) => i.agentKind === 'customer_concierge');
+  const staffRow = pickProfileForOrg(data?.items, 'staff_copilot', orgId);
+  const custRow = pickProfileForOrg(data?.items, 'customer_concierge', orgId);
   const [activeKind, setActiveKind] = useState<AiAgentKind>('staff_copilot');
   const [drafts, setDrafts] = useState<Record<AiAgentKind, AgentDraftState>>(() => ({
-    staff_copilot: draftFromProfile('staff_copilot', staffRow),
-    customer_concierge: draftFromProfile('customer_concierge', custRow),
+    staff_copilot: draftFromProfile('staff_copilot', staffRow), customer_concierge: draftFromProfile('customer_concierge', custRow),
   }));
   const [whiteLabel, setWhiteLabel] = useState<WhiteLabelConfigState>(() => whiteLabelFromProfile(custRow));
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
@@ -157,22 +159,19 @@ export function AiAgentSettingsView({
 
   const saveMutation = useMutation({
     mutationFn: (vars: { kind: AiAgentKind; clearApiKey?: boolean }) => {
-      const d = drafts[vars.kind];
-      const existing = vars.kind === 'staff_copilot' ? staffRow : custRow;
-      const isCust = vars.kind === 'customer_concierge';
-      const config = isCust
-        ? { ...existing?.config, brandColor: whiteLabel.brandColor.trim() || '#0f172a', welcomeMessage: whiteLabel.welcomeMessage.trim(), brandLogoUrl: whiteLabel.brandLogoUrl.trim() || null, requirePreChatForm: whiteLabel.requirePreChatForm, exposeExactStock: whiteLabel.exposeExactStock }
-        : (existing?.config ?? {});
-      return submitAgentProfileSave(rpc, {
-        agentKind: vars.kind, orgId, displayName: d.displayName, personaPrompt: d.personaPrompt, tone: d.tone,
-        providerMode: d.providerMode, providerId: d.providerId, modelId: d.modelId, rawApiKey: d.rawApiKeyInput,
-        clearApiKey: vars.clearApiKey, allowedOrigins: isCust ? parseOrigins(whiteLabel.allowedOriginsText) : (existing?.allowedOrigins ?? []),
-        isEnabled: d.isEnabled, config,
-      });
+      const d = drafts[vars.kind]; const existing = vars.kind === 'staff_copilot' ? staffRow : custRow; const isCust = vars.kind === 'customer_concierge';
+      const config = isCust ? { ...existing?.config, brandColor: whiteLabel.brandColor.trim() || '#0f172a', welcomeMessage: whiteLabel.welcomeMessage.trim(), brandLogoUrl: whiteLabel.brandLogoUrl.trim() || null, requirePreChatForm: whiteLabel.requirePreChatForm, exposeExactStock: whiteLabel.exposeExactStock } : (existing?.config ?? {});
+      return submitAgentProfileSave(rpc, { agentKind: vars.kind, orgId, displayName: d.displayName, personaPrompt: d.personaPrompt, tone: d.tone, providerMode: d.providerMode, providerId: d.providerId, modelId: d.modelId, rawApiKey: d.rawApiKeyInput, clearApiKey: vars.clearApiKey, allowedOrigins: isCust ? parseOrigins(whiteLabel.allowedOriginsText) : (existing?.allowedOrigins ?? []), isEnabled: d.isEnabled, config });
     },
     onSuccess: (res, vars) => {
-      setDrafts((prev) => ({ ...prev, [vars.kind]: { ...prev[vars.kind], rawApiKeyInput: '' } }));
-      setFeedback({ tone: 'info', text: `${res.profile.displayName} (v${res.profile.version})` });
+      const nextProf: AiAgentProfileItem = vars.clearApiKey ? { ...res.profile, providerMode: 'managed', providerId: 'workers-ai', modelId: defaultManagedModel(vars.kind), hasApiKey: false, maskedApiKey: null } : res.profile;
+      setDrafts((prev) => ({ ...prev, [vars.kind]: draftFromProfile(vars.kind, nextProf) }));
+      qc.setQueryData<AiProfilesResponse>(['ai', 'kb', 'profiles'], (old) => {
+        if (!old) return old;
+        const match = (i: AiAgentProfileItem) => i.id === nextProf.id || (i.agentKind === vars.kind && i.orgId === nextProf.orgId);
+        return { ...old, items: old.items.some(match) ? old.items.map((i) => (match(i) ? nextProf : i)) : [...old.items, nextProf] };
+      });
+      setFeedback({ tone: 'info', text: `${nextProf.displayName} (v${nextProf.version})` });
       void qc.invalidateQueries({ queryKey: ['ai', 'kb', 'profiles'] });
     },
     onError: (err) => setFeedback({ tone: 'error', text: (err as Error).message }),
@@ -189,25 +188,16 @@ export function AiAgentSettingsView({
       {feedback ? <p role={feedback.tone === 'error' ? 'alert' : 'status'} className={`rounded-md border px-3 py-2 text-xs font-medium ${feedback.tone === 'error' ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-status-success-border bg-status-success-bg text-status-success-text'}`}>{feedback.text}</p> : null}
       <div className="grid gap-3 md:grid-cols-2">
         {([['staff_copilot', t.staffTitle, staffRow, data?.quotas.staff_copilot], ['customer_concierge', t.conciergeTitle, custRow, data?.quotas.customer_concierge]] as const).map(([kind, fallbackName, row, quota]) => {
-          const pct = quota?.usagePct ?? 0;
-          const tone = resolveQuotaTone(pct, Boolean(quota?.exhausted), Boolean(quota?.bypassedManagedQuota));
+          const pct = quota?.usagePct ?? 0; const tone = resolveQuotaTone(pct, Boolean(quota?.exhausted), Boolean(quota?.bypassedManagedQuota));
           return (
             <div key={kind} className="space-y-2.5 rounded-xl border border-border bg-card p-4 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-sm font-semibold text-foreground">{kind === 'staff_copilot' ? <Sparkles className="size-4 text-primary" /> : <Bot className="size-4 text-primary" />}{row?.displayName ?? fallbackName}</span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {row?.maskedApiKey ? <StatusBadge label={row.maskedApiKey} tone="info" className="font-mono" icon={<KeyRound className="size-3" />} /> : null}
-                  <StatusBadge label={row?.isEnabled === false ? t.paused : t.active} tone={row?.isEnabled === false ? 'neutral' : 'success'} />
-                </div>
+                <div className="flex flex-wrap items-center gap-1.5">{row?.maskedApiKey ? <StatusBadge label={row.maskedApiKey} tone="info" className="font-mono" icon={<KeyRound className="size-3" />} /> : null}<StatusBadge label={row?.isEnabled === false ? t.paused : t.active} tone={row?.isEnabled === false ? 'neutral' : 'success'} /></div>
               </div>
               <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>{quota?.bypassedManagedQuota ? t.byokBadge : t.managedBadge}</span>
-                  <span className="font-mono">{quota ? `${quota.turnsUsed}/${quota.turnsLimit} (${pct}%)` : '0/0 (0%)'}</span>
-                </div>
-                <div role="progressbar" aria-label={row?.displayName ?? fallbackName} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                  <div className={`h-full transition-all ${TONE_BAR_CLS[tone]}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
-                </div>
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground"><span>{quota?.bypassedManagedQuota ? t.byokBadge : t.managedBadge}</span><span className="font-mono">{quota ? `${quota.turnsUsed}/${quota.turnsLimit} (${pct}%)` : '0/0 (0%)'}</span></div>
+                <div role="progressbar" aria-label={row?.displayName ?? fallbackName} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="h-2 w-full overflow-hidden rounded-full bg-muted"><div className={`h-full transition-all ${TONE_BAR_CLS[tone]}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} /></div>
               </div>
             </div>
           );
@@ -218,8 +208,8 @@ export function AiAgentSettingsView({
         <form onSubmit={(e: FormEvent) => { e.preventDefault(); saveMutation.mutate({ kind: activeKind }); }} className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs font-medium text-foreground"><span>{t.displayName}</span><input type="text" value={activeDraft.displayName} onChange={(e) => patchDraft({ displayName: e.target.value })} className={`${INPUT_CLS} w-full`} /></label>
           <label className="space-y-1 text-xs font-medium text-foreground"><span>{t.tone}</span><select value={activeDraft.tone} onChange={(e) => patchDraft({ tone: e.target.value })} className={`${SELECT_CLS} w-full`}>{['professional', 'friendly', 'concise', 'formal'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
-          <label className="space-y-1 text-xs font-medium text-foreground"><span>{t.mode}</span><select value={activeDraft.providerMode} onChange={(e) => patchDraft({ providerMode: e.target.value as AiProviderMode })} className={`${SELECT_CLS} w-full`}><option value="managed">{t.managedBadge}</option><option value="byok" disabled={!allowByok}>BYOK</option></select></label>
-          <label className="space-y-1 text-xs font-medium text-foreground"><span>{t.provider}</span><select value={activeDraft.providerId} onChange={(e) => { const p = e.target.value as AiProviderId; patchDraft({ providerId: p, modelId: PROVIDER_DEFAULT_MODELS[p] }); }} className={`${SELECT_CLS} w-full`}>{(['workers-ai', 'openai', 'google-ai-studio', 'anthropic'] as const).map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
+          <label className="space-y-1 text-xs font-medium text-foreground"><span>{t.mode}</span><select value={activeDraft.providerMode} onChange={(e) => { const m = e.target.value as AiProviderMode; patchDraft(m === 'managed' ? { providerMode: m, providerId: 'workers-ai', modelId: defaultManagedModel(activeKind) } : { providerMode: m }); }} className={`${SELECT_CLS} w-full`}><option value="managed">{t.managedBadge}</option><option value="byok" disabled={!allowByok}>BYOK</option></select></label>
+          <label className="space-y-1 text-xs font-medium text-foreground"><span>{t.provider}</span><select value={activeDraft.providerId} onChange={(e) => { const p = e.target.value as AiProviderId; patchDraft({ providerId: p, modelId: p === 'workers-ai' ? defaultManagedModel(activeKind) : PROVIDER_DEFAULT_MODELS[p] }); }} className={`${SELECT_CLS} w-full`}>{(['workers-ai', 'openai', 'google-ai-studio', 'anthropic'] as const).map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
           <label className="sm:col-span-2 space-y-1 text-xs font-medium text-foreground"><span>{t.model}</span><input type="text" value={activeDraft.modelId} onChange={(e) => patchDraft({ modelId: e.target.value })} className={`${INPUT_CLS} w-full font-mono text-xs`} /></label>
           <div className="sm:col-span-2 space-y-1.5 rounded-lg border border-border bg-muted/25 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
