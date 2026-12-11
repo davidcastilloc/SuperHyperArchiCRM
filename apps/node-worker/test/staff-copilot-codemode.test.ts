@@ -108,9 +108,12 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     disabledProfile.entitlements.aiCopilotEnabled = false;
     await env.CONFIG_KV.put('profile:current', JSON.stringify(disabledProfile));
     invalidateProfileCache();
-    const disabledRes = await callStaffRoute<{ error: { code: string } }>('/api/ai/staff/chat', testEnv, readStaffToken, { prompt: 'Hola' });
-    expect(disabledRes.status).toBe(403);
-    expect(disabledRes.data.error?.code).toBe('MODULE_NOT_ENABLED');
+    const disabledChat = await callStaffRoute<{ error: { code: string } }>('/api/ai/staff/chat', testEnv, readStaffToken, { prompt: 'Hola' });
+    expect(disabledChat.status).toBe(403);
+    expect(disabledChat.data.error?.code).toBe('MODULE_NOT_ENABLED');
+    const disabledConv = await callStaffRoute<{ error: { code: string } }>('/api/ai/staff/conversations', testEnv, readStaffToken);
+    expect(disabledConv.status).toBe(403);
+    expect(disabledConv.data.error?.code).toBe('MODULE_NOT_ENABLED');
 
     await env.CONFIG_KV.put('profile:current', JSON.stringify(makeProfile(MODULES)));
     invalidateProfileCache();
@@ -119,7 +122,6 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     });
     expect(scopeRes.status).toBe(403);
     expect(scopeRes.data.error?.code).toBe('FORBIDDEN_ORG_SCOPE');
-
     const badPathRes = await callStaffRoute<{ error: { code: string } }>('/api/ai/staff/chat', testEnv, readStaffToken, {
       prompt: 'Hola', routeContext: { pathname: 'https://evil.example/phish' },
     });
@@ -168,8 +170,7 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     expect(convRow).toEqual({ id: 'conv_staff_1', visitor_or_user_id: 'usr_1' });
     const msgRows = await env.DB.prepare(`SELECT role FROM ai_messages WHERE tenant_id = 'ten_1' AND conversation_id = 'conv_staff_1' ORDER BY rowid ASC`).all<{ role: string }>();
     expect(msgRows.results?.map((m) => m.role)).toEqual(['user', 'assistant']);
-    const ledger = await env.DB.prepare(`SELECT turns_count FROM ai_usage_ledger WHERE id = 'usg_80'`).first<{ turns_count: number }>();
-    expect(ledger?.turns_count).toBe(241);
+    expect((await env.DB.prepare(`SELECT turns_count FROM ai_usage_ledger WHERE id = 'usg_80'`).first<{ turns_count: number }>())?.turns_count).toBe(241);
 
     const turn2 = await callStaffRoute<{ ok: boolean; reply: string }>('/api/ai/staff/chat', testEnv, readStaffToken, {
       prompt: 'Resume lo anterior', conversationId: 'conv_staff_1', routeContext: { pathname: '/customers' },
@@ -192,9 +193,7 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     expect(res.data.proposals).toHaveLength(1);
     expect(res.data.proposals[0]).toMatchObject({ riskLevel: 'RED', disposition: 'PENDING' });
     expect(res.data.proposals[0]?.proposedDiff.items.map((i) => i.basePriceMinor)).toEqual([14500, 3850, 9000]);
-
-    const products = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM cat_products').first<{ cnt: number }>();
-    expect(products?.cnt).toBe(0);
+    expect((await env.DB.prepare('SELECT COUNT(*) AS cnt FROM cat_products').first<{ cnt: number }>())?.cnt).toBe(0);
     const dbProp = await env.DB.prepare(`SELECT disposition, proposed_diff_json FROM kernel_ai_proposals WHERE tenant_id = 'ten_1'`).all<{ disposition: string; proposed_diff_json: string }>();
     expect(dbProp.results).toHaveLength(1);
     expect(dbProp.results![0]?.disposition).toBe('PENDING');
@@ -212,8 +211,7 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     const testEnv = makeTestEnv(fakeAiRun);
 
     const exhaustedRes = await callStaffRoute<{
-      ok: boolean; engine: string; proposals: unknown[]; navigationAction: null;
-      quota: { exhausted: boolean; fallbackDeterministic: boolean; turnsUsed: number };
+      ok: boolean; engine: string; quota: { exhausted: boolean; fallbackDeterministic: boolean; turnsUsed: number };
     }>('/api/ai/staff/chat', testEnv, readStaffToken, { prompt: 'Resumen rapido' });
     expect(exhaustedRes.status).toBe(200);
     expect(exhaustedRes.data.engine).toBe('deterministic-quota-fallback');
@@ -238,18 +236,30 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     expect(fakeAiRun).toHaveBeenCalledTimes(1);
   });
 
-  it('5. isolates GET /api/ai/staff/conversations per tenant & user in <= 2 D1 queries and keeps /api/automation/ai-chat intact', async () => {
+  it('5. blocks cross-user/cross-agent/cross-tenant conversationId hijacks, avoids GET starvation in <= 2 D1 queries, and preserves strict 200 RPC types', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO ai_conversations (id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, status, last_message_at, created_at, updated_at) VALUES ('conv_t1', 'ten_1', 'org_1', 'staff_copilot', 'web_app', 'usr_1', 'active', ?1, ?1, ?1)`).bind(nowSec),
+      env.DB.prepare(`INSERT INTO ai_conversations (id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, status, last_message_at, created_at, updated_at) VALUES ('conv_other', 'ten_1', 'org_1', 'staff_copilot', 'web_app', 'usr_other', 'active', ?1, ?1, ?1)`).bind(nowSec + 5),
+      env.DB.prepare(`INSERT INTO ai_conversations (id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, status, last_message_at, created_at, updated_at) VALUES ('conv_conc', 'ten_1', 'org_1', 'customer_concierge', 'widget', 'usr_1', 'active', ?1, ?1, ?1)`).bind(nowSec),
       env.DB.prepare(`INSERT INTO ai_conversations (id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, status, last_message_at, created_at, updated_at) VALUES ('conv_t2', 'ten_2', 'org_2', 'staff_copilot', 'web_app', 'usr_2', 'active', ?1, ?1, ?1)`).bind(nowSec),
       env.DB.prepare(`INSERT INTO ai_messages (id, tenant_id, conversation_id, role, content, created_at) VALUES ('msg_t1', 'ten_1', 'conv_t1', 'user', 'Hola ten 1', ?1)`).bind(nowSec),
+      env.DB.prepare(`INSERT INTO ai_messages (id, tenant_id, conversation_id, role, content, created_at) VALUES ('msg_other', 'ten_1', 'conv_other', 'user', 'Other secret', ?1)`).bind(nowSec + 5),
+      env.DB.prepare(`INSERT INTO ai_messages (id, tenant_id, conversation_id, role, content, created_at) VALUES ('msg_conc', 'ten_1', 'conv_conc', 'user', 'Concierge msg', ?1)`).bind(nowSec),
       env.DB.prepare(`INSERT INTO ai_messages (id, tenant_id, conversation_id, role, content, created_at) VALUES ('msg_t2', 'ten_2', 'conv_t2', 'user', 'Hola ten 2', ?1)`).bind(nowSec),
     ]);
 
+    const aiSpy = vi.fn<WorkersAiLike['run']>();
+    const hijackEnv = makeTestEnv(aiSpy);
+    expect((await callStaffRoute<{ error: { code: string } }>('/api/ai/staff/chat', hijackEnv, readStaffToken, { prompt: 'Hijack user', conversationId: 'conv_other' })).status).toBe(403);
+    expect((await callStaffRoute<{ error: { code: string } }>('/api/ai/staff/chat', hijackEnv, readStaffToken, { prompt: 'Hijack agent', conversationId: 'conv_conc' })).status).toBe(403);
+    expect((await callStaffRoute<{ error: { code: string } }>('/api/ai/staff/chat', hijackEnv, readStaffToken, { prompt: 'Hijack tenant', conversationId: 'conv_t2' })).status).toBe(404);
+    expect(aiSpy).not.toHaveBeenCalled();
+    expect((await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM ai_messages WHERE conversation_id IN ('conv_other', 'conv_conc', 'conv_t2')`).first<{ cnt: number }>())?.cnt).toBe(3);
+
     const counted = wrapD1WithCounter(env.DB);
     const convRes = await callStaffRoute<{ ok: boolean; conversations: Array<{ id: string }>; messages: Array<{ id: string }> }>(
-      '/api/ai/staff/conversations?conversationId=conv_t1', makeTestEnv(vi.fn(), [], [], counted.db), readStaffToken,
+      '/api/ai/staff/conversations', makeTestEnv(vi.fn(), [], [], counted.db), readStaffToken,
     );
     expect(convRes.status).toBe(200);
     expect(counted.getQueryCount()).toBeLessThanOrEqual(2);
@@ -265,11 +275,13 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     expect(legacyRes.data.engine).toBe('d1-deterministic-copilot');
 
     const rpc = hc<AppRouter>('https://example.com');
-    const rpcChatCall: () => ReturnType<typeof rpc.api.ai.staff.chat.$post> = () =>
-      rpc.api.ai.staff.chat.$post({ json: { prompt: 'Ping', routeContext: { pathname: '/pos' } } });
-    const rpcConvCall: () => ReturnType<typeof rpc.api.ai.staff.conversations.$get> = () =>
-      rpc.api.ai.staff.conversations.$get({ query: { conversationId: 'conv_t1' } });
-    expect(typeof rpcChatCall).toBe('function');
-    expect(typeof rpcConvCall).toBe('function');
+    const checkRpc = async () => {
+      const chatRes = await rpc.api.ai.staff.chat.$post({ json: { prompt: 'Ping', routeContext: { pathname: '/pos' } } });
+      if (chatRes.ok) { const d = await chatRes.json(); const okFlag: true = d.ok; const replyText: string = d.reply; return { okFlag, replyText }; }
+      const convListRes = await rpc.api.ai.staff.conversations.$get({ query: { conversationId: 'conv_t1' } });
+      if (convListRes.ok) { const d = await convListRes.json(); return { okFlag: d.ok, count: d.conversations.length }; }
+      return null;
+    };
+    expect(typeof checkRpc).toBe('function');
   });
 });

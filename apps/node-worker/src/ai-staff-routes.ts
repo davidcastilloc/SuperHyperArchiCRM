@@ -5,7 +5,6 @@ import {
   type LlmProviderId, type QuotaEvaluation, type StaffProposalCardMetadata,
 } from '@shac/mod-ai-agents';
 import { Hono, type Context } from 'hono';
-import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 import type { HonoEnv, WorkerEnv } from './command-registry.js';
 
@@ -20,7 +19,7 @@ interface StaffTurnPayload {
 interface StaffTurnResponse {
   readonly replyText: string; readonly modelId: string; readonly sandboxError?: string;
   readonly navigationAction: { readonly path: string } | null; readonly proposals: readonly StaffProposalCardMetadata[];
-  readonly usage: { readonly inputTokens: number; readonly outputTokens: number; readonly estimatedCostMinor: number };
+  readonly usage?: { readonly inputTokens?: number; readonly outputTokens?: number; readonly estimatedCostMinor?: number };
 }
 const ChatRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(4000),
@@ -31,8 +30,11 @@ const PROVIDER_IDS = new Set<LlmProviderId>(['workers-ai', 'openai', 'google-ai-
 type ChatCtx = Context<HonoEnv, '/chat', { in: { json: z.input<typeof ChatRequestSchema> }; out: { json: z.input<typeof ChatRequestSchema> } }>;
 type ConvCtx = Context<HonoEnv, '/conversations', { in: { query: { conversationId?: string } }; out: { query: { conversationId?: string } } }>;
 interface ProfileRow { provider_mode: string; provider_id: string; model_id: string; api_key_enc: string | null }
+interface ConvOwnerRow { tenant_id: string; org_id: string; visitor_or_user_id: string; agent_kind: string }
 interface ConvRow { id: string; tenant_id: string; org_id: string; agent_kind: string; channel: string; visitor_or_user_id: string; route_context: string | null; status: string; last_message_at: number; created_at: number; updated_at: number }
 interface MsgRow { id: string; tenant_id: string; conversation_id: string; role: string; content: string; tool_calls_json: string; proposal_id: string | null; model_id: string | null; input_tokens: number; output_tokens: number; estimated_cost_minor: number; created_at: number }
+
+const toNonNegInt = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0);
 
 function normalizeHeaders(rawHeaders: Headers): Headers {
   const apiKey = rawHeaders.get('X-API-Key');
@@ -47,28 +49,19 @@ function parseJwk(raw?: string): JsonWebKey {
   try { return JSON.parse(raw) as JsonWebKey; } catch { throw new AppError('UNAUTHORIZED', 401, 'Invalid JWT public key config'); }
 }
 
-async function authenticateStaff(
-  env: WorkerEnv, rawHeaders: Headers, profileLoader: ProfileLoader,
-): Promise<{ profile: TenantMarketProfile; actor: AuthenticatedActor }> {
+async function authenticateStaff(env: WorkerEnv, rawHeaders: Headers, profileLoader: ProfileLoader): Promise<{ profile: TenantMarketProfile; actor: AuthenticatedActor }> {
   const profile = await profileLoader.load(env.CONFIG_KV);
   const actor = await authenticateRequest(normalizeHeaders(rawHeaders), env.SESSION_KV, parseJwk(env.JWT_PUBLIC_KEY_JWK));
-  if (actor.type !== 'staff' && actor.type !== 'delegated_staff') {
-    throw new AppError('FORBIDDEN', 403, 'Staff actor session required for AI Staff Copilot');
-  }
+  if (actor.type !== 'staff' && actor.type !== 'delegated_staff') throw new AppError('FORBIDDEN', 403, 'Staff actor session required for AI Staff Copilot');
+  if (!profile.entitlements.aiCopilotEnabled) throw new AppError('MODULE_NOT_ENABLED', 403, 'AI Copilot is disabled in active market profile');
   return { profile, actor };
 }
 
-async function resolveOrgScope(
-  db: D1Database, actor: AuthenticatedActor, requestedOrgId?: string,
-): Promise<{ orgId: string; orgPath: string }> {
+async function resolveOrgScope(db: D1Database, actor: AuthenticatedActor, requestedOrgId?: string): Promise<{ orgId: string; orgPath: string }> {
   const targetOrgId = requestedOrgId?.trim();
-  if (!targetOrgId || targetOrgId === actor.orgId) {
-    assertOrgScope(actor, actor.tenantId, actor.orgPath);
-    return { orgId: actor.orgId, orgPath: actor.orgPath };
-  }
-  const org = await db.prepare(
-    'SELECT tenant_id, tree_path FROM iam_organizations WHERE id = ?1 AND tenant_id = ?2 AND deleted_at IS NULL LIMIT 1',
-  ).bind(targetOrgId, actor.tenantId).first<{ tenant_id: string; tree_path: string }>();
+  if (!targetOrgId || targetOrgId === actor.orgId) { assertOrgScope(actor, actor.tenantId, actor.orgPath); return { orgId: actor.orgId, orgPath: actor.orgPath }; }
+  const org = await db.prepare('SELECT tenant_id, tree_path FROM iam_organizations WHERE id = ?1 AND tenant_id = ?2 AND deleted_at IS NULL LIMIT 1')
+    .bind(targetOrgId, actor.tenantId).first<{ tenant_id: string; tree_path: string }>();
   if (!org) throw new AppError('NOT_FOUND', 404, 'Organization not found');
   assertOrgScope(actor, org.tenant_id, org.tree_path);
   return { orgId: targetOrgId, orgPath: org.tree_path };
@@ -79,8 +72,7 @@ function buildReplyText(turn: StaffTurnResponse): string {
   if (trimmed) return trimmed;
   if (turn.sandboxError) return `Sandbox execution blocked: ${turn.sandboxError}`;
   if (turn.proposals.length > 0) return `Generated ${turn.proposals.length} pending proposal(s) awaiting human approval.`;
-  if (turn.navigationAction) return `Navigating to ${turn.navigationAction.path}.`;
-  return 'Staff Copilot turn completed.';
+  return turn.navigationAction ? `Navigating to ${turn.navigationAction.path}.` : 'Staff Copilot turn completed.';
 }
 
 async function buildQuotaFallbackReply(db: D1Database, tenantId: string, quota: QuotaEvaluation): Promise<string> {
@@ -112,9 +104,6 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
   return new Hono<HonoEnv>()
     .post('/chat', async (c: ChatCtx) => {
       const { profile, actor } = await authenticateStaff(c.env, c.req.raw.headers, profileLoader);
-      if (!profile.entitlements.aiCopilotEnabled) {
-        throw new AppError('MODULE_NOT_ENABLED', 403, 'AI Copilot is disabled in active market profile');
-      }
       const parsed = ChatRequestSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid Staff Copilot chat payload', parsed.error.flatten());
 
@@ -135,19 +124,31 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
         }, 200);
       }
 
-      const profileStmt = c.env.DB.prepare(
-        `SELECT provider_mode, provider_id, model_id, api_key_enc FROM ai_agent_profiles
-         WHERE tenant_id = ?1 AND org_id = ?2 AND agent_kind = 'staff_copilot' AND is_enabled = 1 AND deleted_at IS NULL LIMIT 1`,
-      ).bind(actor.tenantId, effectiveOrgId);
-      const historyStmt = parsed.data.conversationId
-        ? c.env.DB.prepare(
-            `SELECT role, content FROM ai_messages
-             WHERE tenant_id = ?1 AND conversation_id = ?2 AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 12`,
-          ).bind(actor.tenantId, conversationId)
-        : null;
-      const preBatch = await c.env.DB.batch(historyStmt ? [profileStmt, historyStmt] : [profileStmt]);
+      const hasConvId = Boolean(parsed.data.conversationId);
+      const preStmts = [
+        c.env.DB.prepare(
+          `SELECT provider_mode, provider_id, model_id, api_key_enc FROM ai_agent_profiles
+           WHERE tenant_id = ?1 AND org_id = ?2 AND agent_kind = 'staff_copilot' AND is_enabled = 1 AND deleted_at IS NULL LIMIT 1`,
+        ).bind(actor.tenantId, effectiveOrgId),
+        ...(hasConvId
+          ? [
+              c.env.DB.prepare('SELECT tenant_id, org_id, visitor_or_user_id, agent_kind FROM ai_conversations WHERE id = ?1 LIMIT 1').bind(conversationId),
+              c.env.DB.prepare(
+                `SELECT role, content FROM ai_messages WHERE tenant_id = ?1 AND conversation_id = ?2 AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 12`,
+              ).bind(actor.tenantId, conversationId),
+            ]
+          : []),
+      ];
+      const preBatch = await c.env.DB.batch(preStmts);
       const activeProfile = (preBatch[0]?.results?.[0] ?? null) as ProfileRow | null;
-      const historyRows = (historyStmt ? (preBatch[1]?.results ?? []) : []) as Array<{ role: string; content: string }>;
+      const existingConv = (hasConvId ? (preBatch[1]?.results?.[0] ?? null) : null) as ConvOwnerRow | null;
+      if (existingConv) {
+        if (existingConv.tenant_id !== actor.tenantId) throw new AppError('NOT_FOUND', 404, 'Conversation not found');
+        if (existingConv.visitor_or_user_id !== actor.id || existingConv.agent_kind !== 'staff_copilot') {
+          throw new AppError('FORBIDDEN', 403, 'Conversation belongs to another actor or agent');
+        }
+      }
+      const historyRows = (hasConvId ? (preBatch[2]?.results ?? []) : []) as Array<{ role: string; content: string }>;
 
       const bindings = c.env as WorkerEnv & AiStaffBindings;
       if (!bindings.STAFF_COPILOT_AGENT) {
@@ -155,6 +156,8 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
       }
       const byokProvider: LlmProviderId = activeProfile && PROVIDER_IDS.has(activeProfile.provider_id as LlmProviderId)
         ? (activeProfile.provider_id as LlmProviderId) : 'workers-ai';
+      const useByok = quota.bypassedManagedQuota && Boolean(activeProfile?.api_key_enc?.trim());
+      const useManagedModel = activeProfile && (activeProfile.provider_mode === 'managed' || activeProfile.provider_id === 'workers-ai');
       const history = [...historyRows].reverse()
         .filter((m): m is { role: 'user' | 'assistant'; content: string } => m.role === 'user' || m.role === 'assistant')
         .map((m) => ({ role: m.role, content: m.content }));
@@ -164,30 +167,31 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
         actor: { id: actor.id, type: actor.type === 'delegated_staff' ? 'delegated_staff' : 'staff', perms: [...actor.perms], ...(actor.delegatedById ? { delegatedById: actor.delegatedById } : {}) },
         prompt: parsed.data.prompt,
         ...(bindings.AI_GATEWAY_ID?.trim() ? { gatewayId: bindings.AI_GATEWAY_ID.trim() } : {}),
-        ...(quota.bypassedManagedQuota && activeProfile?.api_key_enc?.trim()
-          ? { providerId: byokProvider, byokProviderId: byokProvider, modelId: activeProfile.model_id, apiKeyEnc: activeProfile.api_key_enc }
-          : activeProfile ? { providerId: 'workers-ai' as const, modelId: activeProfile.model_id } : {}),
+        ...(useByok && activeProfile
+          ? { providerId: byokProvider, byokProviderId: byokProvider, modelId: activeProfile.model_id, apiKeyEnc: activeProfile.api_key_enc! }
+          : useManagedModel ? { providerId: 'workers-ai' as const, modelId: activeProfile.model_id } : { providerId: 'workers-ai' as const }),
         ...(history.length > 0 ? { history } : {}),
       };
 
       const doStub = bindings.STAFF_COPILOT_AGENT.get(bindings.STAFF_COPILOT_AGENT.idFromName(`${actor.tenantId}:${effectiveOrgId}:${conversationId}`));
-      const doRes = await doStub.fetch('https://staff-agent/turn', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(turnInput),
-      });
+      const doRes = await doStub.fetch('https://staff-agent/turn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(turnInput) });
       if (!doRes.ok) {
-        const errPayload = await doRes.json().catch(() => ({ error: { code: 'AI_AGENT_ERROR', message: 'StaffCopilotAgent request failed' } }));
-        return c.json(errPayload as Record<string, unknown>, doRes.status as ContentfulStatusCode);
+        const err = (await doRes.json().catch(() => null)) as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null;
+        throw new AppError(
+          typeof err?.error?.code === 'string' && err.error.code ? err.error.code : 'AI_AGENT_ERROR',
+          doRes.status,
+          typeof err?.error?.message === 'string' && err.error.message ? err.error.message : 'StaffCopilotAgent request failed',
+          err?.error?.details,
+        );
       }
 
       const turnResult = (await doRes.json()) as StaffTurnResponse;
       const reply = buildReplyText(turnResult);
       const persistSec = Math.floor(Date.now() / 1000);
-      const inTok = Math.max(0, Math.trunc(turnResult.usage.inputTokens));
-      const outTok = Math.max(0, Math.trunc(turnResult.usage.outputTokens));
-      const costMinor = Math.max(0, Math.trunc(turnResult.usage.estimatedCostMinor));
-      const toolCallsJson = JSON.stringify(turnResult.proposals.map((p) => ({
-        proposalId: p.proposalId, targetCommandId: p.targetCommandId, riskLevel: p.riskLevel, disposition: p.disposition,
-      })));
+      const inTok = toNonNegInt(turnResult.usage?.inputTokens);
+      const outTok = toNonNegInt(turnResult.usage?.outputTokens);
+      const costMinor = toNonNegInt(turnResult.usage?.estimatedCostMinor);
+      const toolCallsJson = JSON.stringify(turnResult.proposals.map((p) => ({ proposalId: p.proposalId, targetCommandId: p.targetCommandId, riskLevel: p.riskLevel, disposition: p.disposition })));
 
       await c.env.DB.batch([
         c.env.DB.prepare(
@@ -223,24 +227,27 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
     .get('/conversations', async (c: ConvCtx) => {
       const { actor } = await authenticateStaff(c.env, c.req.raw.headers, profileLoader);
       const convId = c.req.query('conversationId')?.trim();
-      const convSql = c.env.DB.prepare(
-        `SELECT id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, route_context, status, last_message_at, created_at, updated_at
-         FROM ai_conversations WHERE tenant_id = ?1 AND visitor_or_user_id = ?2 AND agent_kind = 'staff_copilot' AND deleted_at IS NULL${convId ? ' AND id = ?3' : ''}
-         ORDER BY last_message_at DESC LIMIT 50`,
-      ).bind(...(convId ? [actor.tenantId, actor.id, convId] : [actor.tenantId, actor.id]));
-      const msgSql = c.env.DB.prepare(
-        `SELECT id, tenant_id, conversation_id, role, content, tool_calls_json, proposal_id, model_id, input_tokens, output_tokens, estimated_cost_minor, created_at
-         FROM ai_messages WHERE tenant_id = ?1 AND deleted_at IS NULL${convId ? ' AND conversation_id = ?2' : ''} ORDER BY created_at ASC, rowid ASC LIMIT 200`,
-      ).bind(...(convId ? [actor.tenantId, convId] : [actor.tenantId]));
-
-      const [convRes, msgRes] = await c.env.DB.batch([convSql, msgSql]);
+      const binds = convId ? [actor.tenantId, actor.id, convId] : [actor.tenantId, actor.id];
+      const [convRes, msgRes] = await c.env.DB.batch([
+        c.env.DB.prepare(
+          `SELECT id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, route_context, status, last_message_at, created_at, updated_at
+           FROM ai_conversations WHERE tenant_id = ?1 AND visitor_or_user_id = ?2 AND agent_kind = 'staff_copilot' AND deleted_at IS NULL${convId ? ' AND id = ?3' : ''}
+           ORDER BY last_message_at DESC LIMIT 50`,
+        ).bind(...binds),
+        c.env.DB.prepare(
+          `SELECT id, tenant_id, conversation_id, role, content, tool_calls_json, proposal_id, model_id, input_tokens, output_tokens, estimated_cost_minor, created_at
+           FROM ai_messages WHERE tenant_id = ?1 AND deleted_at IS NULL
+             AND conversation_id IN (SELECT id FROM ai_conversations WHERE tenant_id = ?1 AND visitor_or_user_id = ?2 AND agent_kind = 'staff_copilot' AND deleted_at IS NULL)${convId ? ' AND conversation_id = ?3' : ''}
+           ORDER BY created_at DESC, rowid DESC LIMIT 200`,
+        ).bind(...binds),
+      ]);
       const conversations = ((convRes?.results ?? []) as ConvRow[]).map((r) => ({
         id: r.id, tenantId: r.tenant_id, orgId: r.org_id, agentKind: r.agent_kind, channel: r.channel,
         visitorOrUserId: r.visitor_or_user_id, routeContext: r.route_context, status: r.status,
         lastMessageAt: r.last_message_at, createdAt: r.created_at, updatedAt: r.updated_at,
       }));
       const allowedIds = new Set(conversations.map((cv) => cv.id));
-      const messages = ((msgRes?.results ?? []) as MsgRow[]).filter((m) => allowedIds.has(m.conversation_id)).map((m) => ({
+      const messages = ((msgRes?.results ?? []) as MsgRow[]).filter((m) => allowedIds.has(m.conversation_id)).reverse().map((m) => ({
         id: m.id, tenantId: m.tenant_id, conversationId: m.conversation_id, role: m.role, content: m.content,
         toolCallsJson: m.tool_calls_json, proposalId: m.proposal_id, modelId: m.model_id,
         inputTokens: m.input_tokens, outputTokens: m.output_tokens, estimatedCostMinor: m.estimated_cost_minor, createdAt: m.created_at,
