@@ -275,4 +275,17 @@ describe('@shac/mod-ai-agents BYOK crypto & Cloudflare AI Gateway adapter', () =
     const nullErrResp = await nullErrAdapter.generateTurn({ modelId: 'gpt-4o', messages: [{ role: 'user', content: 'ping' }], apiKey: 'sk-null-ok' });
     expect(nullErrResp.content).toBe('healthy');
   });
+
+  it('parses Workers AI Llama-3.3 inline JSON function responses and stringified array parameters into structured toolCalls', async () => {
+    const adapter = new AiGatewayAdapter({
+      aiBinding: { run: vi.fn<WorkersAiLike['run']>().mockResolvedValue({ response: '{"type": "function", "name": "handoff_escalate", "parameters": {"reason": "general inquiry", "summaryPoints": "[\\"Need warranty info\\"]"}}' }) },
+      gatewayId: 'gw_inline',
+      metadata: { tenantId: 'ten_1', orgId: 'org_1', agentKind: 'customer_concierge', planTier: 'pro' },
+      providerId: 'workers-ai',
+    });
+    const out = await adapter.generateTurn({ modelId: DEFAULT_STAFF_MODEL_ID, messages: [{ role: 'user', content: 'Hi' }] });
+    expect(out.finishReason).toBe('tool_calls');
+    expect(out.content).toBe('');
+    expect(out.toolCalls).toEqual([{ id: 'call_1', name: 'handoff_escalate', argumentsJson: JSON.stringify({ reason: 'general inquiry', summaryPoints: ['Need warranty info'] }) }]);
+  });
 });

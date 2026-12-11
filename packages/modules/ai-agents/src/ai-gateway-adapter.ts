@@ -106,6 +106,22 @@ function buildTurnInputs(request: LlmTurnRequest): Record<string, unknown> {
   };
 }
 
+function normalizeArgsJson(rawArgs: unknown): string {
+  let obj: unknown = rawArgs ?? {};
+  if (typeof rawArgs === 'string') {
+    try { obj = JSON.parse(rawArgs) as unknown; } catch { return rawArgs; }
+  }
+  if (!isRecord(obj)) return JSON.stringify(obj ?? {});
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === 'string' && (v.trim().startsWith('[') || v.trim().startsWith('{'))) {
+      try { out[k] = JSON.parse(v) as unknown; continue; } catch { /* keep string */ }
+    }
+    out[k] = v;
+  }
+  return JSON.stringify(out);
+}
+
 function parseToolCalls(rawToolCalls: unknown): LlmToolCall[] {
   if (!Array.isArray(rawToolCalls)) return [];
   return rawToolCalls.flatMap((entry, index) => {
@@ -113,17 +129,31 @@ function parseToolCalls(rawToolCalls: unknown): LlmToolCall[] {
     const fn = isRecord(entry.function) ? entry.function : undefined;
     const name = typeof entry.name === 'string' ? entry.name : typeof fn?.name === 'string' ? fn.name : '';
     if (!name) return [];
-    const rawArgs = entry.arguments ?? fn?.arguments;
-    const argumentsJson = typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs ?? {});
-    return [{ id: typeof entry.id === 'string' && entry.id.length > 0 ? entry.id : `call_${index + 1}`, name, argumentsJson }];
+    const rawArgs = entry.arguments ?? entry.parameters ?? fn?.arguments ?? fn?.parameters;
+    return [{ id: typeof entry.id === 'string' && entry.id.length > 0 ? entry.id : `call_${index + 1}`, name, argumentsJson: normalizeArgsJson(rawArgs) }];
   });
+}
+
+function extractInlineToolCalls(rawContent: string): { content: string; toolCalls: LlmToolCall[] } {
+  const unfenced = rawContent.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  if (!unfenced.startsWith('{') && !unfenced.startsWith('[')) return { content: rawContent, toolCalls: [] };
+  try {
+    const parsed = JSON.parse(unfenced) as unknown;
+    const items = (Array.isArray(parsed) ? parsed : [parsed]).filter((e): e is Record<string, unknown> =>
+      isRecord(e) && typeof e.name === 'string' && e.name.trim().length > 0 && (e.type === 'function' || 'parameters' in e || 'arguments' in e),
+    );
+    const toolCalls = items.length > 0 ? parseToolCalls(items) : [];
+    return toolCalls.length > 0 ? { content: '', toolCalls } : { content: rawContent, toolCalls: [] };
+  } catch { return { content: rawContent, toolCalls: [] }; }
 }
 
 function parseTurnResponse(payload: Record<string, unknown>, fallbackModelId: string): LlmTurnResponse {
   const choice = Array.isArray(payload.choices) && isRecord(payload.choices[0]) ? payload.choices[0] : undefined;
   const choiceMsg = choice && isRecord(choice.message) ? choice.message : undefined;
-  const content = typeof payload.response === 'string' ? payload.response : typeof choiceMsg?.content === 'string' ? choiceMsg.content : '';
-  const toolCalls = parseToolCalls(payload.tool_calls ?? choiceMsg?.tool_calls);
+  const rawContent = typeof payload.response === 'string' ? payload.response : typeof choiceMsg?.content === 'string' ? choiceMsg.content : '';
+  const structured = parseToolCalls(payload.tool_calls ?? choiceMsg?.tool_calls);
+  const resolved = structured.length > 0 ? { content: rawContent, toolCalls: structured } : extractInlineToolCalls(rawContent);
+  const { content, toolCalls } = resolved;
   const usage = isRecord(payload.usage) ? payload.usage : undefined;
   const rawFinish = typeof choice?.finish_reason === 'string' ? choice.finish_reason : '';
   const finishReason: LlmTurnResponse['finishReason'] =
