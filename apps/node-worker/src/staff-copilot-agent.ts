@@ -2,7 +2,8 @@ import { createD1Client, type ShacD1Database } from '@shac/db-d1';
 import { AppError, createProfileLoader, type ExecutionContext, type TenantMarketProfile } from '@shac/kernel';
 import {
   AiGatewayAdapter, buildStaffCodemodeToolset, DEFAULT_STAFF_MODEL_ID, decryptByokApiKey,
-  runStaffCodemodeSandbox, sanitizeInternalSpaPath, type LlmProviderId, type LlmToolCall,
+  frameUntrustedToolOutput, runStaffCodemodeSandbox, sanitizeInternalSpaPath, stripCodeFences,
+  type LlmProviderAdapter, type LlmProviderId, type LlmToolCall, type LlmToolDefinition,
   type StaffProposalCardMetadata, type WorkersAiLike,
 } from '@shac/mod-ai-agents';
 import { Agent } from 'agents';
@@ -51,12 +52,19 @@ const turnInputSchema = z.object({
   gatewayToken: z.string().min(1).optional(), accountId: z.string().min(1).optional(),
   byokProviderId: providerEnum.optional(), apiKeyEnc: z.string().min(1).optional(),
   storedByokKeyAlias: z.string().min(1).optional(),
+  displayName: z.string().min(1).optional(), personaPrompt: z.string().optional(), tone: z.string().min(1).optional(),
   history: z.array(z.object({ role: z.enum(['system', 'user', 'assistant', 'tool']), content: z.string(), toolCallId: z.string().optional() })).optional(),
 });
 export type StaffCopilotTurnInput = z.infer<typeof turnInputSchema>;
 
 const TAGGED_FENCE_RE = /```(?:js|javascript|ts|typescript)\s*\r?\n([\s\S]*?)```/i;
 const GENERIC_FENCE_RE = /```\s*\r?\n([\s\S]*?)```/;
+const EXEC_EXPR_RE = /^(?:async\s+)?(?:\([^)]*\)\s*=>|[a-zA-Z_$][\w$]*\s*=>|function\b)/;
+const CODEMODE_TOOL_DEF: LlmToolDefinition = {
+  name: 'codemode',
+  description: 'Run one async JS arrow function using `codemode.*` tools in the tenant CRM sandbox. Pass `{ code }` only when data, navigation, or a proposal is needed.',
+  parametersSchema: { type: 'object', properties: { code: { type: 'string', description: 'Async JS arrow function, e.g. async () => await codemode.ui_navigate({ path: "/catalog" })' } }, required: ['code'] },
+};
 
 /** Extracts an executable async arrow function from a `codemode` tool call or fenced JS/TS block. */
 export function extractCodemodeSnippet(llmText: string, toolCalls?: readonly LlmToolCall[]): string | null {
@@ -73,10 +81,25 @@ export function extractCodemodeSnippet(llmText: string, toolCalls?: readonly Llm
       if (call.argumentsJson.trim()) return call.argumentsJson.trim();
     }
   }
-  const tagged = llmText.match(TAGGED_FENCE_RE)?.[1]?.trim();
-  if (tagged) return tagged;
-  const generic = llmText.match(GENERIC_FENCE_RE)?.[1]?.trim();
-  return generic && /^(?:async\s*)?(?:\(|function\b)/.test(generic) ? generic : null;
+  const fenced = (llmText.match(TAGGED_FENCE_RE)?.[1] ?? llmText.match(GENERIC_FENCE_RE)?.[1])?.trim();
+  if (!fenced) return null;
+  const codeStart = fenced.replace(/^(?:\s*(?:\/\/[^\r\n]*|\/\*[\s\S]*?\*\/))*\s*/, '');
+  return EXEC_EXPR_RE.test(codeStart) ? fenced : null;
+}
+
+function buildStaffSystemPrompt(input: StaffCopilotTurnInput, lastRoutePath: string, typesText: string): string {
+  const name = input.displayName?.trim() || 'Clippy Operativo';
+  const tone = input.tone?.trim() || 'helpful and concise';
+  const extraPersona = input.personaPrompt?.trim() ? `\nWorkspace instructions: ${input.personaPrompt.trim().slice(0, 1200)}` : '';
+  return [
+    `You are ${name}, internal SHAC Staff Copilot (tenant=${input.tenantId}, org=${input.orgId}, route=${lastRoutePath}). Tone: ${tone}.`,
+    'Reply to the user in their language using clear plain text. NEVER output JS/TS code, pseudocode, or ```js blocks.',
+    'For greetings, small talk, or capability questions, reply warmly in plain text WITHOUT calling `codemode`.',
+    'Only call the `codemode` tool (`{"code":"async () => ..."}`) to read live CRM data, navigate a valid route, or create an approval proposal.',
+    'Money/rates rule: all *Minor fields are integer cents (divide by 100, e.g. 85000 = $850.00) and *Bps fields are basis points (divide by 100, e.g. 1600 = 16.00%).',
+    extraPersona,
+    `\nInternal codemode tool API (never echo to user):\n${typesText}`,
+  ].filter(Boolean).join('\n');
 }
 
 function findNavigationAction(value: unknown, depth = 0): { readonly path: string } | null {
@@ -124,27 +147,32 @@ export async function executeStaffCopilotTurn(
   let replyText = '';
   let snippet: string | null = input.codeOverride?.trim() || null;
   let usage = { inputTokens: 0, outputTokens: 0, estimatedCostMinor: 0 };
+  let adapter: LlmProviderAdapter | null = null;
+  let apiKey: string | undefined;
+  let systemPrompt = '';
+  let usedCodemodeTool = false;
 
   if (!snippet) {
     const providerId: LlmProviderId = input.providerId ?? input.byokProviderId ?? 'workers-ai';
-    const apiKey = input.apiKeyEnc
+    apiKey = input.apiKeyEnc
       ? await decryptByokApiKey(input.apiKeyEnc, agentEnv.BYOK_KEK_SECRET ?? '', { tenantId: input.tenantId, orgId: input.orgId, providerId: input.byokProviderId ?? providerId })
       : undefined;
-    const adapter = new AiGatewayAdapter({
+    adapter = new AiGatewayAdapter({
       aiBinding: agentEnv.AI, gatewayId: input.gatewayId?.trim() || agentEnv.AI_GATEWAY_ID?.trim() || 'shac-ai-gateway',
       accountId: input.accountId, gatewayToken: input.gatewayToken, gatewayBaseUrl: input.gatewayBaseUrl,
       storedByokKeyAlias: input.storedByokKeyAlias, providerId,
       metadata: { tenantId: input.tenantId, orgId: input.orgId, agentKind: 'staff_copilot', planTier: profile.entitlements.aiProvider?.planTier ?? 'starter' },
     });
-    const systemPrompt = `You are SHAC Staff Copilot (tenant=${input.tenantId}, org=${input.orgId}, route=${lastRoutePath}). Emit an async JS arrow function inside \`\`\`js calling codemode.* when action is needed.\n\n${toolset.typesText}`;
+    systemPrompt = buildStaffSystemPrompt(input, lastRoutePath, toolset.typesText);
     const llmResp = await adapter.generateTurn({
-      modelId,
+      modelId, tools: [CODEMODE_TOOL_DEF], temperature: 0.2,
       messages: [{ role: 'system', content: systemPrompt }, ...(input.history ?? []), { role: 'user', content: input.prompt }],
       ...(apiKey ? { apiKey } : {}),
     });
-    replyText = llmResp.content;
+    replyText = stripCodeFences(llmResp.content);
     modelId = llmResp.modelId;
     usage = { inputTokens: llmResp.inputTokens, outputTokens: llmResp.outputTokens, estimatedCostMinor: llmResp.estimatedCostMinor };
+    usedCodemodeTool = llmResp.toolCalls.some((c) => c.name === 'codemode');
     snippet = extractCodemodeSnippet(llmResp.content, llmResp.toolCalls);
   }
 
@@ -163,20 +191,42 @@ export async function executeStaffCopilotTurn(
     }
   }
 
+  const navigationAction = findNavigationAction(result);
+  const resKeys = result && typeof result === 'object' && !Array.isArray(result) ? Object.keys(result as Record<string, unknown>) : [];
+  const isPureNav = Boolean(navigationAction) && toolset.createdProposals.length === 0 && resKeys.length > 0 && resKeys.every((k) => k === 'ok' || k === 'path');
+  if (adapter && !input.codeOverride && usedCodemodeTool && snippet && !sandboxError && !isPureNav && toolset.createdProposals.length === 0) {
+    const framedOut = frameUntrustedToolOutput('codemode', { result, ...(logs?.length ? { logs } : {}) }).slice(0, 6000);
+    const synth = await adapter.generateTurn({
+      modelId, temperature: 0.2, ...(apiKey ? { apiKey } : {}),
+      messages: [
+        { role: 'system', content: systemPrompt }, ...(input.history ?? []), { role: 'user', content: input.prompt },
+        { role: 'assistant', content: 'Ejecuté la consulta en el CRM.' },
+        { role: 'user', content: `${framedOut}\n\nResume este resultado directamente para el usuario en su idioma con texto claro y sin bloques de código.` },
+      ],
+    });
+    usage = { inputTokens: usage.inputTokens + synth.inputTokens, outputTokens: usage.outputTokens + synth.outputTokens, estimatedCostMinor: usage.estimatedCostMinor + synth.estimatedCostMinor };
+    if (synth.modelId) modelId = synth.modelId;
+    const synthText = stripCodeFences(synth.content);
+    if (synthText) replyText = synthText;
+  }
+  if (!input.codeOverride && !replyText) {
+    if (sandboxError) replyText = `Sandbox execution blocked: ${sandboxError}`;
+    else if (toolset.createdProposals.length > 0) replyText = `Generé ${toolset.createdProposals.length} propuesta(s) pendiente(s) para aprobación humana.`;
+    else replyText = navigationAction ? `Abriendo ${navigationAction.path}.` : `¡Hola! Soy ${input.displayName?.trim() || 'Clippy Operativo'} (en ${lastRoutePath}). ¿En qué te ayudo hoy con tus clientes, catálogo, ventas o navegación?`;
+  }
+
   return {
     conversationId: input.conversationId, tenantId: input.tenantId, orgId: input.orgId, lastRoutePath,
     turnsCount: state.turnsCount + 1, replyText, modelId, snippet, result,
     ...(logs ? { logs } : {}), ...(sandboxError ? { sandboxError } : {}),
-    navigationAction: findNavigationAction(result), proposals: toolset.createdProposals, usage,
+    navigationAction, proposals: toolset.createdProposals, usage,
   };
 }
 
-function errorResponse(err: unknown): Response {
-  if (err instanceof AppError) {
-    return Response.json({ error: { code: err.code, message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) } }, { status: err.status });
-  }
-  return Response.json({ error: { code: 'INTERNAL_ERROR', message: 'Internal StaffCopilotAgent error' } }, { status: 500 });
-}
+const errorResponse = (err: unknown) =>
+  err instanceof AppError
+    ? Response.json({ error: { code: err.code, message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) } }, { status: err.status })
+    : Response.json({ error: { code: 'INTERNAL_ERROR', message: 'Internal StaffCopilotAgent error' } }, { status: 500 });
 
 /** SQLite-backed Durable Object for the Staff Copilot conversation & Code Mode turn loop. */
 export class StaffCopilotAgent extends Agent<Cloudflare.Env & AiAgentPlatformBindings, StaffCopilotDoState> {

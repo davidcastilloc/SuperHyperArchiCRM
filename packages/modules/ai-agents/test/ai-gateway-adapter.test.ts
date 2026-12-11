@@ -287,5 +287,12 @@ describe('@shac/mod-ai-agents BYOK crypto & Cloudflare AI Gateway adapter', () =
     expect(out.finishReason).toBe('tool_calls');
     expect(out.content).toBe('');
     expect(out.toolCalls).toEqual([{ id: 'call_1', name: 'handoff_escalate', argumentsJson: JSON.stringify({ reason: 'general inquiry', summaryPoints: ['Need warranty info'] }) }]);
+
+    const fnTagAdapter = new AiGatewayAdapter({
+      aiBinding: { run: vi.fn<WorkersAiLike['run']>().mockResolvedValue({ response: '<function=codemode>{"code":"async () => ({ ok: true })"}</function>' }) },
+      gatewayId: 'gw_tag', metadata: { tenantId: 'ten_1', orgId: 'org_1', agentKind: 'staff_copilot', planTier: 'pro' }, providerId: 'workers-ai',
+    });
+    const tagOut = await fnTagAdapter.generateTurn({ modelId: DEFAULT_STAFF_MODEL_ID, messages: [{ role: 'user', content: 'Hi' }] });
+    expect(tagOut).toMatchObject({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'call_1', name: 'codemode', argumentsJson: JSON.stringify({ code: 'async () => ({ ok: true })' }) }] });
   });
 });

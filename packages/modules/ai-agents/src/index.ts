@@ -42,6 +42,7 @@ export {
   AiGatewayAdapter,
   DEFAULT_STAFF_MODEL_ID,
   mapGatewayError,
+  stripCodeFences,
   type AiGatewayBindingConfig,
   type AiGatewayMetadata,
   type WorkersAiLike,

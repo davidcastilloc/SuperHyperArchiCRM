@@ -215,6 +215,7 @@ describe('T-AI-06b StaffCopilotAgent SQLite Durable Object with Code Mode sandbo
       ]),
     ).toBe('async () => ({ ok: true })');
     expect(extractCodemodeSnippet('Sin codigo ejecutable', [])).toBeNull();
+    expect(extractCodemodeSnippet("```js\n// Define an async function\nconst handleAction = async (a) => a;\nhandleAction('ui_navigate');\n```")).toBeNull();
 
     const profile = makeProfile(ACTIVE_MODULES);
     const baseInput: StaffCopilotTurnInput = {
@@ -258,7 +259,20 @@ describe('T-AI-06b StaffCopilotAgent SQLite Durable Object with Code Mode sandbo
       gateway: { id: 'shac-gw', metadata: { tenantId: 'ten_1', orgId: 'org_1', agentKind: 'staff_copilot', planTier: 'starter' } },
     });
     expect(llmResult.navigationAction).toEqual({ path: '/deals' });
+    expect(llmResult.replyText).toBe('Listo:');
+    expect(llmResult.replyText).not.toContain('```');
     expect(llmResult.turnsCount).toBe(1);
     expect(llmResult.usage).toEqual({ inputTokens: 45, outputTokens: 18, estimatedCostMinor: 0 });
+
+    const tutorialAi = vi.fn().mockResolvedValue({
+      response: "```js\n// Define an async function\nconst handleAction = async (a) => await codemode.ui_navigate({ path: '/new-path' });\nhandleAction('ui_navigate');\n```",
+      usage: { prompt_tokens: 20, completion_tokens: 30 },
+    });
+    const greetOut = await executeStaffCopilotTurn({ ...env, AI: { run: tutorialAi }, AI_GATEWAY_ID: 'shac-gw' }, profile, INITIAL_STATE, { ...baseInput, prompt: 'hola' });
+    expect(greetOut.snippet).toBeNull();
+    expect(greetOut.navigationAction).toBeNull();
+    expect(greetOut.replyText).not.toContain('```');
+    expect(greetOut.replyText).not.toContain('codemode');
+    expect(greetOut.replyText.length).toBeGreaterThan(5);
   });
 });

@@ -142,9 +142,11 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     const inputs: StaffCopilotTurnInput[] = [];
     const fakeAiRun = vi.fn<WorkersAiLike['run']>()
       .mockResolvedValueOnce({
-        response: "Clientes consultados:\n```js\nasync () => { const list = await codemode.customers_parties_list({ limit: 10 }); const nav = await codemode.ui_navigate({ path: '/customers' }); return { count: list.items.length, ...nav }; }\n```",
+        response: '',
+        tool_calls: [{ id: 'tc_cust_1', name: 'codemode', arguments: JSON.stringify({ code: "async () => { const list = await codemode.customers_parties_list({ limit: 10 }); const nav = await codemode.ui_navigate({ path: '/customers' }); return { count: list.items.length, ...nav }; }" }) }],
         usage: { prompt_tokens: 40, completion_tokens: 20 },
       })
+      .mockResolvedValueOnce({ response: 'Tienes 1 cliente activo (Cliente Alfa). Abriendo /customers.', usage: { prompt_tokens: 50, completion_tokens: 15 } })
       .mockResolvedValueOnce({ response: 'Seguimiento listo.', usage: { prompt_tokens: 55, completion_tokens: 12 } });
     const testEnv = makeTestEnv(fakeAiRun, doNames, inputs);
 
@@ -158,6 +160,8 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
 
     expect(turn1.status).toBe(200);
     expect(turn1.data.ok).toBe(true);
+    expect(turn1.data.reply).toContain('Cliente Alfa');
+    expect(turn1.data.reply).not.toContain('```');
     expect(turn1.data.quota.warning80Pct).toBe(true);
     expect(turn1.data.navigationAction).toEqual({ path: '/customers' });
     expect(turn1.data.proposals).toEqual([]);

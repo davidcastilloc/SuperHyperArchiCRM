@@ -134,7 +134,20 @@ function parseToolCalls(rawToolCalls: unknown): LlmToolCall[] {
   });
 }
 
+const FN_TAG_RE = /<function=([a-zA-Z0-9_]+)>\s*([\s\S]*?)\s*<\/function>/g;
+
+/** Removes fenced code blocks from natural-language staff replies before rendering or persisting. */
+export function stripCodeFences(raw: string): string {
+  return raw.replace(/```[\s\S]*?```/g, '').replace(/```[\s\S]*$/g, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function extractInlineToolCalls(rawContent: string): { content: string; toolCalls: LlmToolCall[] } {
+  const tagCalls: Array<{ name: string; arguments: string }> = [];
+  const withoutTags = rawContent.replace(FN_TAG_RE, (_m, name: string, rawArgs: string) => {
+    tagCalls.push({ name, arguments: rawArgs.trim() || '{}' });
+    return '';
+  }).trim();
+  if (tagCalls.length > 0) return { content: withoutTags, toolCalls: parseToolCalls(tagCalls) };
   const unfenced = rawContent.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   if (!unfenced.startsWith('{') && !unfenced.startsWith('[')) return { content: rawContent, toolCalls: [] };
   try {

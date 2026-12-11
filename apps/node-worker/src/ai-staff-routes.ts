@@ -2,7 +2,7 @@ import { assertOrgScope, createD1Client } from '@shac/db-d1';
 import { AppError, authenticateRequest, type AuthenticatedActor, type ProfileLoader, type TenantMarketProfile } from '@shac/kernel';
 import {
   evaluateTenantAiQuota, getCurrentPeriodYm, proposeFaqFromResolvedHandoff, sanitizeInternalSpaPath,
-  type LlmProviderId, type QuotaEvaluation, type StaffProposalCardMetadata,
+  stripCodeFences, type LlmProviderId, type QuotaEvaluation, type StaffProposalCardMetadata,
 } from '@shac/mod-ai-agents';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -15,6 +15,7 @@ interface StaffTurnPayload {
   readonly prompt: string; readonly providerId?: LlmProviderId; readonly modelId?: string;
   readonly gatewayId?: string; readonly accountId?: string; readonly gatewayToken?: string;
   readonly byokProviderId?: LlmProviderId; readonly apiKeyEnc?: string;
+  readonly displayName?: string; readonly personaPrompt?: string; readonly tone?: string;
   readonly history?: readonly { readonly role: 'user' | 'assistant'; readonly content: string }[];
 }
 interface StaffTurnResponse {
@@ -37,7 +38,10 @@ const PROVIDER_IDS = new Set<LlmProviderId>(['workers-ai', 'openai', 'google-ai-
 type ChatCtx = Context<HonoEnv, '/chat', { in: { json: z.input<typeof ChatRequestSchema> }; out: { json: z.input<typeof ChatRequestSchema> } }>;
 type ConvCtx = Context<HonoEnv, '/conversations', { in: { query: { conversationId?: string } }; out: { query: { conversationId?: string } } }>;
 type ResolveCtx = Context<HonoEnv, '/handoffs/:conversationId/resolve', { in: { json: z.input<typeof ResolveHandoffSchema> }; out: { json: z.input<typeof ResolveHandoffSchema> } }>;
-interface ProfileRow { provider_mode: string; provider_id: string; model_id: string; api_key_enc: string | null }
+interface ProfileRow {
+  provider_mode: string; provider_id: string; model_id: string; api_key_enc: string | null;
+  display_name?: string | null; persona_prompt?: string | null; tone?: string | null;
+}
 interface ConvOwnerRow { tenant_id: string; org_id: string; visitor_or_user_id: string; agent_kind: string }
 interface ConvRow { id: string; tenant_id: string; org_id: string; agent_kind: string; channel: string; visitor_or_user_id: string; route_context: string | null; status: string; last_message_at: number; created_at: number; updated_at: number }
 interface MsgRow { id: string; tenant_id: string; conversation_id: string; role: string; content: string; tool_calls_json: string; proposal_id: string | null; model_id: string | null; input_tokens: number; output_tokens: number; estimated_cost_minor: number; created_at: number }
@@ -76,7 +80,7 @@ async function resolveOrgScope(db: D1Database, actor: AuthenticatedActor, reques
 }
 
 function buildReplyText(turn: StaffTurnResponse): string {
-  const trimmed = turn.replyText.trim();
+  const trimmed = stripCodeFences(turn.replyText);
   if (trimmed) return trimmed;
   if (turn.sandboxError) return `Sandbox execution blocked: ${turn.sandboxError}`;
   if (turn.proposals.length > 0) return `Generated ${turn.proposals.length} pending proposal(s) awaiting human approval.`;
@@ -135,7 +139,7 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
       const hasConvId = Boolean(parsed.data.conversationId);
       const preStmts = [
         c.env.DB.prepare(
-          `SELECT provider_mode, provider_id, model_id, api_key_enc FROM ai_agent_profiles
+          `SELECT provider_mode, provider_id, model_id, api_key_enc, display_name, persona_prompt, tone FROM ai_agent_profiles
            WHERE tenant_id = ?1 AND org_id = ?2 AND agent_kind = 'staff_copilot' AND is_enabled = 1 AND deleted_at IS NULL LIMIT 1`,
         ).bind(actor.tenantId, effectiveOrgId),
         ...(hasConvId
@@ -177,6 +181,9 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
         ...(bindings.AI_GATEWAY_ID?.trim() ? { gatewayId: bindings.AI_GATEWAY_ID.trim() } : {}),
         ...(bindings.AI_GATEWAY_ACCOUNT_ID?.trim() ? { accountId: bindings.AI_GATEWAY_ACCOUNT_ID.trim() } : {}),
         ...(bindings.AI_GATEWAY_TOKEN?.trim() ? { gatewayToken: bindings.AI_GATEWAY_TOKEN.trim() } : {}),
+        ...(activeProfile?.display_name?.trim() ? { displayName: activeProfile.display_name.trim() } : {}),
+        ...(activeProfile?.persona_prompt?.trim() ? { personaPrompt: activeProfile.persona_prompt.trim() } : {}),
+        ...(activeProfile?.tone?.trim() ? { tone: activeProfile.tone.trim() } : {}),
         ...(useByok && activeProfile
           ? { providerId: byokProvider, byokProviderId: byokProvider, modelId: activeProfile.model_id, apiKeyEnc: activeProfile.api_key_enc! }
           : useManagedModel ? { providerId: 'workers-ai' as const, modelId: activeProfile.model_id } : { providerId: 'workers-ai' as const }),
