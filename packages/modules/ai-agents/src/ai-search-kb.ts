@@ -178,7 +178,7 @@ export async function searchTenantKnowledgeBase(opts: SearchTenantKbInput): Prom
   const maxTokens = Math.max(1, Math.floor(opts.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS));
   const conds = [eq(aiKnowledgeDocs.tenantId, tenantId), eq(aiKnowledgeDocs.isActive, true), isNull(aiKnowledgeDocs.deletedAt)];
   if (orgId) conds.push(eq(aiKnowledgeDocs.orgId, orgId));
-  if (opts.audience === 'public') conds.push(eq(aiKnowledgeDocs.isPublic, true));
+  if (opts.audience !== 'staff') conds.push(eq(aiKnowledgeDocs.isPublic, true));
 
   const docs = await opts.db
     .select({

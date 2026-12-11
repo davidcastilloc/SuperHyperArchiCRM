@@ -248,4 +248,14 @@ describe('@shac/mod-ai-agents multi-tenant AI Search & D1 RRF KB engine', () => 
     expect(counted.getQueryCount()).toBeLessThanOrEqual(2);
     expect(res.results.map((r) => r.id)).toEqual(['doc_quota_fb']);
   });
+
+  it('enforces isPublic=true fail-closed whenever audience is not explicitly staff', async () => {
+    const db = createD1Client(env.DB);
+    await upsertTenantKbDocument({ db, tenantId: 'ten_1', orgId: 'org_1', docId: 'doc_priv_fc', title: 'Internal Margin Guide', contentText: 'Secret margin rules.', isPublic: false });
+    await upsertTenantKbDocument({ db, tenantId: 'ten_1', orgId: 'org_1', docId: 'doc_pub_fc', title: 'Public FAQ Guide', contentText: 'Secret margin rules for warranty check.', isPublic: true });
+    const unknownRes = await searchTenantKnowledgeBase({ db, tenantId: 'ten_1', query: 'secret margin', audience: 'guest' as unknown as 'public', forceDeterministic: true });
+    expect(unknownRes.results.map((r) => r.id)).toEqual(['doc_pub_fc']);
+    const staffRes = await searchTenantKnowledgeBase({ db, tenantId: 'ten_1', query: 'secret margin', audience: 'staff', forceDeterministic: true });
+    expect(staffRes.results.map((r) => r.id)).toContain('doc_priv_fc');
+  });
 });
