@@ -1,12 +1,20 @@
 import {
-  aiConversations, catProducts, chunkRowsForD1Insert, comOrderLines, comOrders,
+  catProducts, chunkRowsForD1Insert, comOrderLines, comOrders,
   commThreadsAndMessages, crmParties, wmsValuationAndLandedCosts, type ShacD1Database,
 } from '@shac/db-d1';
 import { AppError, sha256Hex } from '@shac/kernel';
 import { and, asc, desc, eq, inArray, isNull, like, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { searchTenantKnowledgeBase, type AiSearchLike } from './ai-search-kb.js';
+import { escalateConversationToHuman } from './handoff-and-learning.js';
 import type { AiChannelKind, LlmToolDefinition } from './ports.js';
+
+export {
+  buildExecutiveHandoffSummary, escalateConversationToHuman, proposeFaqFromResolvedHandoff,
+  type EscalateConversationInput, type EscalateConversationResult, type ExecutiveHandoffSummary,
+  type ExecutiveHandoffSummaryInput, type HandoffUrgency, type ProposeFaqFromHandoffInput,
+  type ProposeFaqFromHandoffResult, type ProposedFaqDiff,
+} from './handoff-and-learning.js';
 
 export const CUSTOMER_PUBLIC_TOOL_NAMES = [
   'catalog_public_search', 'kb_search', 'lead_capture', 'quote_request_draft', 'order_status_verify', 'handoff_escalate',
@@ -228,17 +236,16 @@ async function runHandoffEscalate(ctx: CustomerPublicToolsContext, args: z.infer
     tenantId: ctx.tenantId, orgId: ctx.orgId, conversationId: ctx.conversationId ?? null, visitorId: ctx.visitorId ?? null,
     reason: args.reason, summaryPoints, customerName: args.customerName ?? null, customerContact: args.customerContact ?? null, urgency: args.urgency, escalatedAt: nowSec,
   };
-  const messageId = `msg_${crypto.randomUUID()}`;
-  const msgStmt = ctx.db.insert(commThreadsAndMessages).values({
-    id: messageId, tenantId: ctx.tenantId, orgId: ctx.orgId, threadKind: 'concierge_handoff', subject: 'Customer Concierge Handoff',
-    senderId: ctx.visitorId ?? 'visitor', senderType: 'customer', body: `${args.reason}\n${summaryPoints.map((p) => `- ${p}`).join('\n')}`,
-    isConfidential: false, sentAt: nowSec, createdAt: nowSec, updatedAt: nowSec,
+  const escalation = await escalateConversationToHuman({
+    db: ctx.db, tenantId: ctx.tenantId, orgId: ctx.orgId, conversationId: ctx.conversationId ?? null,
+    visitorId: ctx.visitorId ?? null, channel: ctx.channel, reason: args.reason, summaryPoints,
+    customerName: args.customerName ?? null, customerContact: args.customerContact ?? null, urgency: args.urgency, nowSec,
   });
-  if (ctx.conversationId) {
-    await ctx.db.batch([msgStmt, ctx.db.update(aiConversations).set({ status: 'handed_off', handoffSummary: summaryPoints.join(' | '), updatedAt: nowSec }).where(and(eq(aiConversations.tenantId, ctx.tenantId), eq(aiConversations.id, ctx.conversationId)))]);
-  } else await msgStmt;
   const hookOut = ctx.onEscalate ? await ctx.onEscalate(event) : undefined;
-  return { ok: true, handedOff: true, status: 'handed_off', messageId, conversationId: ctx.conversationId ?? null, summaryPoints, ...(hookOut ?? {}) };
+  return {
+    ok: true, ...escalation, messageId: escalation.transcriptMessageId,
+    conversationId: ctx.conversationId ?? null, summaryPoints, ...(hookOut ?? {}),
+  };
 }
 
 /** Builds the hard-firewalled 6-tool public toolkit for Customer Concierge. */

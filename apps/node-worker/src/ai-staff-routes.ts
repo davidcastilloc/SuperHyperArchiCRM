@@ -1,18 +1,19 @@
 import { assertOrgScope, createD1Client } from '@shac/db-d1';
 import { AppError, authenticateRequest, type AuthenticatedActor, type ProfileLoader, type TenantMarketProfile } from '@shac/kernel';
 import {
-  evaluateTenantAiQuota, getCurrentPeriodYm, sanitizeInternalSpaPath,
+  evaluateTenantAiQuota, getCurrentPeriodYm, proposeFaqFromResolvedHandoff, sanitizeInternalSpaPath,
   type LlmProviderId, type QuotaEvaluation, type StaffProposalCardMetadata,
 } from '@shac/mod-ai-agents';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { HonoEnv, WorkerEnv } from './command-registry.js';
 
-interface AiStaffBindings { STAFF_COPILOT_AGENT?: DurableObjectNamespace; AI_GATEWAY_ID?: string }
+interface AiStaffBindings { STAFF_COPILOT_AGENT?: DurableObjectNamespace; AI_GATEWAY_ID?: string; AI_GATEWAY_ACCOUNT_ID?: string; AI_GATEWAY_TOKEN?: string }
 interface StaffTurnPayload {
   readonly tenantId: string; readonly orgId: string; readonly orgPath: string; readonly conversationId: string; readonly routeContext?: string;
   readonly actor: { readonly id: string; readonly type?: 'staff' | 'delegated_staff'; readonly perms: readonly string[]; readonly delegatedById?: string };
-  readonly prompt: string; readonly providerId?: LlmProviderId; readonly modelId?: string; readonly gatewayId?: string;
+  readonly prompt: string; readonly providerId?: LlmProviderId; readonly modelId?: string;
+  readonly gatewayId?: string; readonly accountId?: string; readonly gatewayToken?: string;
   readonly byokProviderId?: LlmProviderId; readonly apiKeyEnc?: string;
   readonly history?: readonly { readonly role: 'user' | 'assistant'; readonly content: string }[];
 }
@@ -26,9 +27,16 @@ const ChatRequestSchema = z.object({
   conversationId: z.string().trim().min(1).max(128).optional(),
   routeContext: z.object({ pathname: z.string().max(512).optional(), activeOrgId: z.string().trim().min(1).max(128).optional(), editionPreset: z.string().trim().min(1).max(64).optional() }).optional(),
 });
+const ResolveHandoffSchema = z.object({
+  resolutionTitle: z.string().trim().min(1).max(240).optional(),
+  resolutionAnswer: z.string().trim().min(1).max(8000),
+  category: z.string().trim().min(1).max(64).optional(),
+  keywords: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+});
 const PROVIDER_IDS = new Set<LlmProviderId>(['workers-ai', 'openai', 'google-ai-studio', 'anthropic']);
 type ChatCtx = Context<HonoEnv, '/chat', { in: { json: z.input<typeof ChatRequestSchema> }; out: { json: z.input<typeof ChatRequestSchema> } }>;
 type ConvCtx = Context<HonoEnv, '/conversations', { in: { query: { conversationId?: string } }; out: { query: { conversationId?: string } } }>;
+type ResolveCtx = Context<HonoEnv, '/handoffs/:conversationId/resolve', { in: { json: z.input<typeof ResolveHandoffSchema> }; out: { json: z.input<typeof ResolveHandoffSchema> } }>;
 interface ProfileRow { provider_mode: string; provider_id: string; model_id: string; api_key_enc: string | null }
 interface ConvOwnerRow { tenant_id: string; org_id: string; visitor_or_user_id: string; agent_kind: string }
 interface ConvRow { id: string; tenant_id: string; org_id: string; agent_kind: string; channel: string; visitor_or_user_id: string; route_context: string | null; status: string; last_message_at: number; created_at: number; updated_at: number }
@@ -167,6 +175,8 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
         actor: { id: actor.id, type: actor.type === 'delegated_staff' ? 'delegated_staff' : 'staff', perms: [...actor.perms], ...(actor.delegatedById ? { delegatedById: actor.delegatedById } : {}) },
         prompt: parsed.data.prompt,
         ...(bindings.AI_GATEWAY_ID?.trim() ? { gatewayId: bindings.AI_GATEWAY_ID.trim() } : {}),
+        ...(bindings.AI_GATEWAY_ACCOUNT_ID?.trim() ? { accountId: bindings.AI_GATEWAY_ACCOUNT_ID.trim() } : {}),
+        ...(bindings.AI_GATEWAY_TOKEN?.trim() ? { gatewayToken: bindings.AI_GATEWAY_TOKEN.trim() } : {}),
         ...(useByok && activeProfile
           ? { providerId: byokProvider, byokProviderId: byokProvider, modelId: activeProfile.model_id, apiKeyEnc: activeProfile.api_key_enc! }
           : useManagedModel ? { providerId: 'workers-ai' as const, modelId: activeProfile.model_id } : { providerId: 'workers-ai' as const }),
@@ -253,5 +263,18 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
         inputTokens: m.input_tokens, outputTokens: m.output_tokens, estimatedCostMinor: m.estimated_cost_minor, createdAt: m.created_at,
       }));
       return c.json({ ok: true as const, conversations, messages }, 200);
+    })
+    .post('/handoffs/:conversationId/resolve', async (c: ResolveCtx) => {
+      const { actor } = await authenticateStaff(c.env, c.req.raw.headers, profileLoader);
+      const conversationId = c.req.param('conversationId').trim();
+      if (!conversationId) throw new AppError('VALIDATION_ERROR', 400, 'conversationId is required');
+      const parsed = ResolveHandoffSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid handoff resolution payload', parsed.error.flatten());
+      const { orgId, orgPath } = await resolveOrgScope(c.env.DB, actor);
+      const result = await proposeFaqFromResolvedHandoff({
+        db: createD1Client(c.env.DB), tenantId: actor.tenantId, conversationId,
+        staffActorId: actor.id, actorOrgId: orgId, actorOrgPath: orgPath, ...parsed.data,
+      });
+      return c.json(result, 200);
     });
 }
