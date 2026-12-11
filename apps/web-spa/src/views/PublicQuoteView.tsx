@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { CheckCircle2, Receipt, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronUp, MessageCircle, Receipt, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { StatusBadge } from '@shac/ui';
+import { PublicAiChatView } from './PublicAiChatView';
 import { formatMinorUnits } from './phase2-format';
 
 function getQueryTenantId(): string | undefined {
@@ -11,12 +12,19 @@ function getQueryTenantId(): string | undefined {
 }
 
 /** Public unauthenticated quote approval portal at /quote/$orderNumber. */
-export function PublicQuoteView({ orderNumber }: { orderNumber: string }) {
+export function PublicQuoteView({
+  orderNumber,
+  defaultConciergeOpen = false,
+}: {
+  orderNumber: string;
+  defaultConciergeOpen?: boolean;
+}) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [comment, setComment] = useState('');
   const [confirmReject, setConfirmReject] = useState(false);
   const [decisionStatus, setDecisionStatus] = useState<string | null>(null);
+  const [conciergeOpen, setConciergeOpen] = useState(defaultConciergeOpen);
   const queryTenantId = getQueryTenantId();
 
   const quoteQuery = useQuery({
@@ -57,7 +65,7 @@ export function PublicQuoteView({ orderNumber }: { orderNumber: string }) {
   const isAlreadyDecided = effectiveStatus === 'fulfilled' || effectiveStatus === 'cancelled';
 
   return (
-    <div className="mx-auto max-w-xl py-8">
+    <div className="mx-auto max-w-xl space-y-4 py-8">
       <div className="rounded-lg border border-border bg-card p-6 shadow-xs">
         <div className="mb-4 flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-2.5">
@@ -125,6 +133,26 @@ export function PublicQuoteView({ orderNumber }: { orderNumber: string }) {
                 )}
               </div>
             )}
+          </div>
+        ) : null}
+      </div>
+
+      <div data-slot="public-quote-concierge" className="rounded-lg border border-border bg-card shadow-xs">
+        <button
+          type="button"
+          aria-expanded={conciergeOpen}
+          onClick={() => setConciergeOpen((prev) => !prev)}
+          className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left text-sm font-medium text-foreground hover:bg-muted/40"
+        >
+          <span className="flex items-center gap-2">
+            <MessageCircle className="size-4 text-primary" />
+            <span>¿Dudas sobre esta cotización? Preguntar al Asistente</span>
+          </span>
+          {conciergeOpen ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
+        </button>
+        {conciergeOpen ? (
+          <div className="border-t border-border p-3">
+            <PublicAiChatView compact orderNumber={orderNumber} tenantId={queryTenantId} />
           </div>
         ) : null}
       </div>
