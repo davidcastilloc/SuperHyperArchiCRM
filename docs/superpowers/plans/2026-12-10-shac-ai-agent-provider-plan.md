@@ -75,6 +75,6 @@ Al cerrar **T-AI-13** con resultado verde satisfactorio en toda la suite de prue
 - [x] `T-AI-07`: Evolución de `AiAssistantDrawer.tsx` (contexto ruta/sucursal, `ProposalActionCard`, `BatchImportPreviewTable`, `ui.navigate` seguro y `ui-freeze` intacto, `6a27a9bc4d` + `14ec11dbba`)
 
 ### Ola 2 a Ola 4 (Pendientes Post-Ola 1 y Compuerta Comercial)
-- [ ] `T-AI-08`..`T-AI-13`: Customer Concierge Omnicanal + AI Search + Handoff + Red-Team (Ola 2)
+- [x] `T-AI-08`..`T-AI-13`: Customer Concierge Omnicanal + AI Search + Handoff + Red-Team (Ola 2, `60a3c6a6ec`..`006abf21d6`, Auditoría Final Aprobada; entra Compuerta Comercial Etapa A -> B)
 - [ ] `T-AI-14`..`T-AI-20`: Canales externos y escala (Congelado hasta superar Compuerta Comercial Etapa A -> B)
 
