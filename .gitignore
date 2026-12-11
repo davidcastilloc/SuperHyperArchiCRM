@@ -19,6 +19,7 @@ build/
 # Testing & Coverage
 coverage/
 *.tsbuildinfo
+.superpowers/
 
 # OS & Editor
 .DS_Store

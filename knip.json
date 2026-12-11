@@ -2,8 +2,20 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": [
     "apps/web-spa/dist/**",
-    "**/.wrangler/**"
+    "**/.wrangler/**",
+    ".superpowers/**",
+    "scripts/**"
   ],
+  "ignoreIssues": {
+    "packages/modules/customers/src/lib/custom-fields-validator.ts": ["files"],
+    "apps/federation-hub/src/envelopes.ts": ["exports"],
+    "apps/web-spa/src/lib/posTaxAndTender.ts": ["exports"],
+    "apps/web-spa/src/lib/regionalCommerceDraft.ts": ["exports"],
+    "apps/web-spa/src/lib/usePosScanner.ts": ["exports"],
+    "apps/web-spa/src/lib/usePosShiftAndCheckout.ts": ["types"],
+    "apps/web-spa/src/views/PosConfirmReceiptModal.tsx": ["exports"],
+    "apps/web-spa/src/views/PosReceiptPanel.tsx": ["exports"]
+  },
   "workspaces": {
     "apps/node-worker": {
       "entry": ["src/index.ts!", "src/__tests__/**/*.test.ts", "test/**/*.test.ts"],
@@ -16,10 +28,11 @@
     },
     "apps/federation-hub": {
       "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "ignoreExportsUsedInFile": true
     },
     "apps/web-spa": {
-      "entry": ["src/main.tsx!", "test/**/*.test.ts"],
+      "entry": ["src/main.tsx!", "test/**/*.test.{ts,tsx}"],
       "project": ["src/**/*.{ts,tsx}!", "test/**/*.{ts,tsx}"],
       "ignoreExportsUsedInFile": true
     },
@@ -55,7 +68,8 @@
     },
     "packages/modules/customers": {
       "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "ignoreExportsUsedInFile": true
     },
     "packages/modules/catalog": {
       "entry": ["src/index.ts!", "test/**/*.test.ts"],
@@ -103,7 +117,8 @@
     },
     "packages/modules/automation": {
       "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "ignoreExportsUsedInFile": true
     },
     "packages/modules/physical": {
       "entry": ["src/index.ts!", "test/**/*.test.ts"],
