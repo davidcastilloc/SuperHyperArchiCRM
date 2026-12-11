@@ -116,6 +116,10 @@ describe('T-AI-06b StaffCopilotAgent SQLite Durable Object with Code Mode sandbo
     expect(hijacked.status).toBe(403);
     expect(hijacked.data.error).toMatchObject({ code: 'DO_TENANT_MISMATCH' });
 
+    const badStateRes = await stub.fetch('https://staff-agent/state?tenantId=ten_2');
+    expect(badStateRes.status).toBe(403);
+    expect(await badStateRes.json()).toMatchObject({ error: { code: 'DO_TENANT_MISMATCH' } });
+
     const stateRes = await stub.fetch('https://staff-agent/state');
     expect(stateRes.status).toBe(200);
     expect((await stateRes.json()) as StaffCopilotDoState).toMatchObject({

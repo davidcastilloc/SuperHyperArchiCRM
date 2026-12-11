@@ -82,7 +82,9 @@ export function extractCodemodeSnippet(llmText: string, toolCalls?: readonly Llm
 function findNavigationAction(value: unknown, depth = 0): { readonly path: string } | null {
   if (depth > 2 || typeof value !== 'object' || value === null) return null;
   const rec = value as Record<string, unknown>;
-  if (rec.ok === true && typeof rec.path === 'string' && rec.path.startsWith('/')) return { path: rec.path };
+  if (rec.ok === true && typeof rec.path === 'string') {
+    try { return { path: sanitizeInternalSpaPath(rec.path) }; } catch { return null; }
+  }
   for (const child of Object.values(rec)) {
     const nested = findNavigationAction(child, depth + 1);
     if (nested) return nested;
@@ -179,6 +181,13 @@ function errorResponse(err: unknown): Response {
 /** SQLite-backed Durable Object for the Staff Copilot conversation & Code Mode turn loop. */
 export class StaffCopilotAgent extends Agent<Cloudflare.Env & AiAgentPlatformBindings, StaffCopilotDoState> {
   initialState: StaffCopilotDoState = { tenantId: '', orgId: '', conversationId: '', lastRoutePath: '/', turnsCount: 0, updatedAt: 0, recentTurns: [] };
+  private turnQueue: Promise<void> = Promise.resolve();
+
+  private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.turnQueue.then(fn, fn);
+    this.turnQueue = next.then(() => undefined, () => undefined);
+    return next;
+  }
 
   override async fetch(request: Request): Promise<Response> {
     if (!request.headers.get('x-partykit-room')) {
@@ -195,7 +204,10 @@ export class StaffCopilotAgent extends Agent<Cloudflare.Env & AiAgentPlatformBin
       const url = new URL(request.url);
       if (request.method === 'GET' && url.pathname === '/state') {
         const tenantParam = url.searchParams.get('tenantId');
-        if (tenantParam && this.state.tenantId && this.state.tenantId !== tenantParam) throw new AppError('DO_TENANT_MISMATCH', 403, 'Durable Object is locked to a different tenant');
+        const orgParam = url.searchParams.get('orgId');
+        if ((tenantParam && this.state.tenantId && this.state.tenantId !== tenantParam) || (orgParam && this.state.orgId && this.state.orgId !== orgParam)) {
+          throw new AppError('DO_TENANT_MISMATCH', 403, 'Durable Object is locked to a different tenant or organization');
+        }
         return Response.json(this.state, { status: 200 });
       }
       if (request.method !== 'POST' || url.pathname !== '/turn') return Response.json({ error: { code: 'NOT_FOUND', message: 'Unknown StaffCopilotAgent route' } }, { status: 404 });
@@ -205,19 +217,23 @@ export class StaffCopilotAgent extends Agent<Cloudflare.Env & AiAgentPlatformBin
       const parsed = turnInputSchema.safeParse(rawBody);
       if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid StaffCopilot turn payload', parsed.error.flatten());
 
-      const existing = this.state;
-      if (existing.tenantId && existing.tenantId !== parsed.data.tenantId) throw new AppError('DO_TENANT_MISMATCH', 403, 'Durable Object is locked to a different tenant');
-
-      const profile = await createProfileLoader(0).load(this.env.CONFIG_KV);
-      const turnResult = await executeStaffCopilotTurn(this.env, profile, existing, parsed.data);
-      const nowSec = Math.floor(Date.now() / 1000);
-      this.setState({
-        tenantId: parsed.data.tenantId, orgId: parsed.data.orgId, conversationId: parsed.data.conversationId,
-        lastRoutePath: turnResult.lastRoutePath, turnsCount: turnResult.turnsCount, updatedAt: nowSec,
-        recentTurns: [
-          ...(existing.recentTurns ?? []).slice(-9),
-          { promptPreview: parsed.data.prompt.slice(0, 120), routeContext: turnResult.lastRoutePath, modelId: turnResult.modelId, proposalIds: turnResult.proposals.map((p) => p.proposalId), createdAt: nowSec },
-        ],
+      const turnResult = await this.runSerialized(async () => {
+        const existing = this.state;
+        if (existing.tenantId && (existing.tenantId !== parsed.data.tenantId || (existing.orgId && existing.orgId !== parsed.data.orgId))) {
+          throw new AppError('DO_TENANT_MISMATCH', 403, 'Durable Object is locked to a different tenant or organization');
+        }
+        const profile = await createProfileLoader(0).load(this.env.CONFIG_KV);
+        const out = await executeStaffCopilotTurn(this.env, profile, existing, parsed.data);
+        const nowSec = Math.floor(Date.now() / 1000);
+        this.setState({
+          tenantId: parsed.data.tenantId, orgId: parsed.data.orgId, conversationId: parsed.data.conversationId,
+          lastRoutePath: out.lastRoutePath, turnsCount: out.turnsCount, updatedAt: nowSec,
+          recentTurns: [
+            ...(existing.recentTurns ?? []).slice(-9),
+            { promptPreview: parsed.data.prompt.slice(0, 120), routeContext: out.lastRoutePath, modelId: out.modelId, proposalIds: out.proposals.map((p) => p.proposalId), createdAt: nowSec },
+          ],
+        });
+        return out;
       });
       return Response.json(turnResult, { status: 200 });
     } catch (err) {

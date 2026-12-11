@@ -36,7 +36,7 @@ export interface AiGatewayBindingConfig {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const toInt = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0);
 const hasErrorEnvelope = (p: Record<string, unknown>): boolean =>
-  p.success === false || p.error !== undefined || (Array.isArray(p.errors) && p.errors.length > 0);
+  p.success === false || (p.error !== undefined && p.error !== null) || (Array.isArray(p.errors) && p.errors.length > 0);
 
 function collectCodes(value: unknown, codes: Set<string>, depth = 0): void {
   if (depth > 4 || value === null || value === undefined) return;

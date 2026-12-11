@@ -127,6 +127,7 @@ export function AiAssistantDrawer({
   const [quota, setQuota] = useState<StaffQuotaStatus | null>(initialQuota);
   const [messages, setMessages] = useState<DrawerChatMessage[]>(() => initialMessages ?? []);
   const [outcomes, setOutcomes] = useState<Record<string, ProposalDecisionOutcome>>({});
+  const [pendingProposals, setPendingProposals] = useState<Record<string, boolean>>({});
   const [proposalErrors, setProposalErrors] = useState<Record<string, string>>({});
 
   const effectivePath = sanitizeDrawerNavigationPath(pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/')) ?? '/';
@@ -150,11 +151,13 @@ export function AiAssistantDrawer({
 
   const decideMutation = useMutation({
     mutationFn: (vars: { proposalId: string; decision: 'APPROVED' | 'REJECTED'; humanConfirmed: boolean }) => submitProposalDecision(rpc, vars),
+    onMutate: (vars) => setPendingProposals((prev) => ({ ...prev, [vars.proposalId]: true })),
     onSuccess: (outcome, vars) => {
       setOutcomes((prev) => ({ ...prev, [vars.proposalId]: outcome }));
       setProposalErrors((prev) => { const next = { ...prev }; delete next[vars.proposalId]; return next; });
     },
     onError: (err, vars) => setProposalErrors((prev) => ({ ...prev, [vars.proposalId]: err.message })),
+    onSettled: (_data, _err, vars) => setPendingProposals((prev) => { const next = { ...prev }; delete next[vars.proposalId]; return next; }),
   });
 
   if (!open) return null;
@@ -210,7 +213,7 @@ export function AiAssistantDrawer({
                 </p>
               </div>
               {m.proposals?.map((p) => {
-                const isPendingCard = decideMutation.isPending && decideMutation.variables?.proposalId === p.proposalId;
+                const isPendingCard = Boolean(pendingProposals[p.proposalId]);
                 const onDecide = (decision: 'APPROVED' | 'REJECTED', humanConfirmed: boolean) =>
                   decideMutation.mutate({ proposalId: p.proposalId, decision, humanConfirmed });
                 return extractBatchPreviewRows(p.proposedDiff).length > 0 ? (

@@ -266,5 +266,13 @@ describe('@shac/mod-ai-agents BYOK crypto & Cloudflare AI Gateway adapter', () =
     expect(aiAgentsBarrel.DEFAULT_STAFF_MODEL_ID).toBe(DEFAULT_STAFF_MODEL_ID);
     expect(typeof aiAgentsBarrel.encryptByokApiKey).toBe('function');
     expect(typeof aiAgentsBarrel.AiGatewayAdapter).toBe('function');
+
+    const nullErrAdapter = new AiGatewayAdapter({
+      accountId: 'acc_null', gatewayId: 'gw_null', providerId: 'openai',
+      metadata: { tenantId: 'ten_1', orgId: 'org_1', agentKind: 'staff_copilot', planTier: 'pro' },
+      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ response: 'healthy', error: null }), { status: 200 })),
+    });
+    const nullErrResp = await nullErrAdapter.generateTurn({ modelId: 'gpt-4o', messages: [{ role: 'user', content: 'ping' }], apiKey: 'sk-null-ok' });
+    expect(nullErrResp.content).toBe('healthy');
   });
 });

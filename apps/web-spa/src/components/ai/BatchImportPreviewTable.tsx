@@ -72,8 +72,10 @@ export function extractBatchPreviewRows(proposedDiff: Record<string, unknown>): 
   return rows;
 }
 
-function summaryBadgeTone(status: ProposalDecisionOutcome['executionStatus']): string {
-  if (status === 'EXECUTED') return 'border-status-success-border bg-status-success-bg text-status-success-text';
+function summaryBadgeTone(
+  status: ProposalDecisionOutcome['executionStatus'] | StaffProposalItem['disposition'],
+): string {
+  if (status === 'EXECUTED' || status === 'APPROVED') return 'border-status-success-border bg-status-success-bg text-status-success-text';
   if (status === 'PARTIAL') return 'border-status-warning-border bg-status-warning-bg text-status-warning-text';
   if (status === 'FAILED') return 'border-destructive/40 bg-destructive/10 text-destructive';
   return 'border-border bg-muted text-muted-foreground';
@@ -148,7 +150,7 @@ export function BatchImportPreviewTable({
       ) : (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${summaryBadgeTone(outcome?.executionStatus ?? 'ABORTED')}`}>
+            <span className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${summaryBadgeTone(outcome?.executionStatus ?? proposal.disposition)}`}>
               {outcome?.executionStatus ?? proposal.disposition}
             </span>
             {summary ? (
