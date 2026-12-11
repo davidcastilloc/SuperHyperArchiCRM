@@ -10,6 +10,12 @@ import {
 import { AppError, defineCommand, sha256Hex } from '@shac/kernel';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
+import {
+  executeApprovedProposal,
+  type ProposalAwareContext,
+  type ProposalBatchSummary,
+  type ProposalExecutionOutcome,
+} from '../proposal-executor.js';
 
 const decideProposalInputSchema = z.object({
   clientMutationId: z.string().min(1).max(128),
@@ -18,16 +24,25 @@ const decideProposalInputSchema = z.object({
   humanConfirmed: z.boolean().default(false),
 });
 
+const batchSummarySchema: z.ZodType<ProposalBatchSummary> = z.object({
+  total: z.number().int().nonnegative(),
+  succeeded: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  errors: z.array(z.string()),
+});
+
 const decideProposalOutputSchema = z.object({
   id: z.string(),
   tenantId: z.string(),
   orgId: z.string(),
   targetCommandId: z.string(),
   targetRecordId: z.string().nullable(),
-  disposition: z.enum(['APPROVED', 'REJECTED']),
-  executionStatus: z.enum(['EXECUTED', 'ABORTED']),
+  disposition: z.enum(['APPROVED', 'REJECTED', 'FAILED']),
+  executionStatus: z.enum(['EXECUTED', 'ABORTED', 'FAILED', 'PARTIAL']),
   resolvedByUserId: z.string(),
   executedAt: z.number().int().nullable(),
+  executionError: z.string().nullable().optional(),
+  batchSummary: batchSummarySchema.optional(),
 });
 
 export const automationProposalsDecideCommand = defineCommand<
@@ -127,9 +142,12 @@ export const automationProposalsDecideCommand = defineCommand<
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
-    const executedAt = input.decision === 'APPROVED' ? nowSec : null;
-    const executionStatus =
-      input.decision === 'APPROVED' ? ('EXECUTED' as const) : ('ABORTED' as const);
+    const outcome:
+      | ProposalExecutionOutcome
+      | { disposition: 'REJECTED'; executionStatus: 'ABORTED'; executedAt: null } =
+      input.decision === 'APPROVED'
+        ? await executeApprovedProposal(ctx as ProposalAwareContext, row.proposal, nowSec)
+        : { disposition: 'REJECTED', executionStatus: 'ABORTED', executedAt: null };
 
     const result: z.infer<typeof decideProposalOutputSchema> = {
       id: row.proposal.id,
@@ -137,10 +155,14 @@ export const automationProposalsDecideCommand = defineCommand<
       orgId: row.proposal.orgId,
       targetCommandId: row.proposal.targetCommandId,
       targetRecordId: row.proposal.targetRecordId,
-      disposition: input.decision,
-      executionStatus,
+      disposition: outcome.disposition,
+      executionStatus: outcome.executionStatus,
       resolvedByUserId: ctx.actor.id,
-      executedAt,
+      executedAt: outcome.executedAt,
+      ...('executionError' in outcome ? { executionError: outcome.executionError } : {}),
+      ...('batchSummary' in outcome && outcome.batchSummary
+        ? { batchSummary: outcome.batchSummary }
+        : {}),
     };
 
     const responseJson = JSON.stringify(result);
@@ -149,9 +171,9 @@ export const automationProposalsDecideCommand = defineCommand<
       ctx.db
         .update(kernelAiProposals)
         .set({
-          disposition: input.decision,
+          disposition: outcome.disposition,
           resolvedByUserId: ctx.actor.id,
-          executedAt,
+          executedAt: outcome.executedAt,
           version: row.proposal.version + 1,
           updatedAt: nowSec,
         })

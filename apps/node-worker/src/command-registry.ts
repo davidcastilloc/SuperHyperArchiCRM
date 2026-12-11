@@ -3,6 +3,8 @@ import {
   AppError,
   authenticateRequest,
   enforceModuleGate,
+  getDefaultRegionalCommerceConfig,
+  profileSchema,
   type AuthenticatedActor,
   type CommandSpec,
   type ExecutionContext,
@@ -16,9 +18,9 @@ import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { z } from 'zod';
 import type { CorsEnv } from './cors.js';
-import { PHASE3_COMMANDS } from './pos-wms-registry.js';
 import { PHASE7_COMMANDS } from './phase7-registry.js';
 import { PHASE8_COMMANDS } from './phase8-registry.js';
+import { PHASE3_COMMANDS } from './pos-wms-registry.js';
 import { PHASE6_COMMANDS } from './spaces-leases-registry.js';
 import { PHASE4_SYSTEM_COMMANDS } from './system-routes.js';
 
@@ -38,10 +40,13 @@ export interface WorkerEnv extends CorsEnv {
 }
 
 export type HonoEnv = { Bindings: WorkerEnv };
-
-type QueryInput<T> = {
-  [K in keyof T]?: string | string[];
-};
+type QueryInput<T> = { [K in keyof T]?: string | string[] };
+type ProposalCommandDispatcher = (params: {
+  targetCommandId: string;
+  targetRecordId: string | null;
+  clientMutationId: string;
+  payload: Record<string, unknown>;
+}) => Promise<unknown>;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const ALL_COMMANDS: readonly CommandSpec<any, any, ShacD1Database>[] = [
@@ -74,18 +79,11 @@ function parsePublicKeyJwk(raw?: string): JsonWebKey {
   }
 }
 
-function hasPermission(
-  perms: readonly string[],
-  requiredPermission: string,
-): boolean {
-  if (perms.includes('*') || perms.includes(requiredPermission)) {
-    return true;
-  }
+export function hasPermission(perms: readonly string[], requiredPermission: string): boolean {
+  if (perms.includes('*') || perms.includes(requiredPermission)) return true;
   const parts = requiredPermission.split('.');
   for (let i = parts.length - 1; i >= 1; i -= 1) {
-    if (perms.includes(`${parts.slice(0, i).join('.')}.*`)) {
-      return true;
-    }
+    if (perms.includes(`${parts.slice(0, i).join('.')}.*`)) return true;
   }
   return false;
 }
@@ -99,35 +97,24 @@ export async function authenticateWorkerActor(
 ): Promise<{ profile: TenantMarketProfile; actor: AuthenticatedActor }> {
   const profile = await profileLoader.load(env.CONFIG_KV);
   enforceModuleGate(profile, moduleId);
-
-  const headers = normalizeAuthHeaders(rawHeaders);
   const actor = await authenticateRequest(
-    headers,
+    normalizeAuthHeaders(rawHeaders),
     env.SESSION_KV,
     parsePublicKeyJwk(env.JWT_PUBLIC_KEY_JWK),
   );
-
   if (!hasPermission(actor.perms, requiredPermission)) {
-    throw new AppError(
-      'FORBIDDEN',
-      403,
-      `Missing required permission: ${requiredPermission}`,
-    );
+    throw new AppError('FORBIDDEN', 403, `Missing required permission: ${requiredPermission}`);
   }
-
   return { profile, actor };
 }
 
-export async function readJsonBodyWithMutationId(
-  c: Context<HonoEnv>,
-): Promise<unknown> {
+export async function readJsonBodyWithMutationId(c: Context<HonoEnv>): Promise<unknown> {
   let rawInput: unknown;
   try {
     rawInput = await c.req.json();
   } catch {
     throw new AppError('BAD_REQUEST', 400, 'Invalid JSON request body');
   }
-
   const headerMutationId = c.req.header('X-Client-Mutation-Id');
   if (
     headerMutationId &&
@@ -139,6 +126,73 @@ export async function readJsonBodyWithMutationId(
     (rawInput as Record<string, unknown>).clientMutationId = headerMutationId;
   }
   return rawInput;
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+}
+
+async function applyProfilePatch(
+  env: WorkerEnv,
+  profileLoader: ProfileLoader,
+  profile: TenantMarketProfile,
+  payload: Record<string, unknown>,
+): Promise<TenantMarketProfile> {
+  const currency = asRecord(payload.currency);
+  const entitlements = asRecord(payload.entitlements);
+  const commerce = asRecord(payload.commerce);
+  const baseCommerce = profile.commerce ?? getDefaultRegionalCommerceConfig(profile.regionPack);
+  const candidate = {
+    ...profile,
+    ...(typeof payload.editionPreset === 'string' ? { editionPreset: payload.editionPreset } : {}),
+    ...(typeof payload.regionPack === 'string' ? { regionPack: payload.regionPack } : {}),
+    ...(Array.isArray(payload.activeModules) ? { activeModules: payload.activeModules } : {}),
+    ...(currency ? { currency: { ...profile.currency, ...currency } } : {}),
+    ...(entitlements ? { entitlements: { ...profile.entitlements, ...entitlements } } : {}),
+    ...(commerce ? { commerce: { ...baseCommerce, ...commerce } } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  const parsed = profileSchema.safeParse(candidate);
+  if (!parsed.success) {
+    throw new AppError('VALIDATION_ERROR', 400, 'Invalid profile patch', parsed.error.flatten());
+  }
+  await env.CONFIG_KV.put('profile:current', JSON.stringify(parsed.data));
+  profileLoader.invalidate();
+  return parsed.data;
+}
+
+function createProposalDispatcher(
+  env: WorkerEnv,
+  profileLoader: ProfileLoader,
+  actor: AuthenticatedActor,
+  profile: TenantMarketProfile,
+  baseCtx: ExecutionContext<ShacD1Database>,
+): ProposalCommandDispatcher {
+  return async ({ targetCommandId, clientMutationId, payload }) => {
+    if (targetCommandId === 'automation.proposals.decide') {
+      throw new AppError('INVALID_PROPOSAL_TARGET', 400, 'Cannot recurse into proposals.decide');
+    }
+    if (targetCommandId === 'system.profile.patch') {
+      enforceModuleGate(profile, 'iam');
+      if (!hasPermission(actor.perms, 'iam.orgs.write')) {
+        throw new AppError('FORBIDDEN', 403, 'Missing required permission: iam.orgs.write');
+      }
+      return applyProfilePatch(env, profileLoader, profile, payload);
+    }
+    const targetCmd = ALL_COMMANDS.find((c) => c.id === targetCommandId);
+    if (!targetCmd) throw new AppError('NOT_FOUND', 404, `Unknown command: ${targetCommandId}`);
+    enforceModuleGate(profile, targetCmd.moduleId);
+    if (!hasPermission(actor.perms, targetCmd.requiredPermission)) {
+      throw new AppError('FORBIDDEN', 403, `Missing required permission: ${targetCmd.requiredPermission}`);
+    }
+    const parsed = targetCmd.inputSchema.safeParse({ ...payload, clientMutationId });
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_ERROR', 400, 'Invalid proposal payload', parsed.error.flatten());
+    }
+    return targetCmd.handler(baseCtx, parsed.data);
+  };
 }
 
 export async function executeCommand<TIn extends z.ZodTypeAny, TOut>(
@@ -156,18 +210,11 @@ export async function executeCommand<TIn extends z.ZodTypeAny, TOut>(
     cmd.moduleId,
     cmd.requiredPermission,
   );
-
   const parsed = cmd.inputSchema.safeParse(rawInput);
   if (!parsed.success) {
-    throw new AppError(
-      'VALIDATION_ERROR',
-      400,
-      'Invalid command input',
-      parsed.error.flatten(),
-    );
+    throw new AppError('VALIDATION_ERROR', 400, 'Invalid command input', parsed.error.flatten());
   }
-
-  const ctx: ExecutionContext<ShacD1Database> = {
+  const baseCtx: ExecutionContext<ShacD1Database> = {
     tenantId: actor.tenantId,
     orgId: actor.orgId,
     orgPath: actor.orgPath,
@@ -182,12 +229,14 @@ export async function executeCommand<TIn extends z.ZodTypeAny, TOut>(
     sessionKv: env.SESSION_KV,
     configKv: env.CONFIG_KV,
     branchDo: {
-      getByBranchKey: (key: string) =>
-        env.BRANCH_DO.get(env.BRANCH_DO.idFromName(key)),
+      getByBranchKey: (key: string) => env.BRANCH_DO.get(env.BRANCH_DO.idFromName(key)),
     },
     requestId,
   };
-
+  const ctx = {
+    ...baseCtx,
+    proposalDispatcher: createProposalDispatcher(env, profileLoader, actor, profile, baseCtx),
+  };
   return cmd.handler(ctx, parsed.data);
 }
 
@@ -203,22 +252,11 @@ export function jsonCommandHandler<TIn extends z.ZodTypeAny, TOut>(
   profileLoader: ProfileLoader,
 ) {
   return async (
-    c: Context<
-      HonoEnv,
-      string,
-      { in: { json: z.input<TIn> }; out: { json: z.output<TIn> } }
-    >,
+    c: Context<HonoEnv, string, { in: { json: z.input<TIn> }; out: { json: z.output<TIn> } }>,
   ) => {
     const requestId = stampEdgeHeaders(c);
     const rawInput = await readJsonBodyWithMutationId(c);
-    const output = await executeCommand(
-      cmd,
-      c.env,
-      c.req.raw.headers,
-      rawInput,
-      profileLoader,
-      requestId,
-    );
+    const output = await executeCommand(cmd, c.env, c.req.raw.headers, rawInput, profileLoader, requestId);
     return c.json(output, 200);
   };
 }
@@ -228,21 +266,10 @@ export function queryCommandHandler<TIn extends z.ZodTypeAny, TOut>(
   profileLoader: ProfileLoader,
 ) {
   return async (
-    c: Context<
-      HonoEnv,
-      string,
-      { in: { query: QueryInput<z.input<TIn>> }; out: { query: z.output<TIn> } }
-    >,
+    c: Context<HonoEnv, string, { in: { query: QueryInput<z.input<TIn>> }; out: { query: z.output<TIn> } }>,
   ) => {
     const requestId = stampEdgeHeaders(c);
-    const output = await executeCommand(
-      cmd,
-      c.env,
-      c.req.raw.headers,
-      c.req.query(),
-      profileLoader,
-      requestId,
-    );
+    const output = await executeCommand(cmd, c.env, c.req.raw.headers, c.req.query(), profileLoader, requestId);
     return c.json(output, 200);
   };
 }
@@ -250,18 +277,9 @@ export function queryCommandHandler<TIn extends z.ZodTypeAny, TOut>(
 export function onWorkerError(err: Error, c: Context<HonoEnv>): Response {
   if (err instanceof AppError) {
     return c.json(
-      {
-        error: {
-          code: err.code,
-          message: err.message,
-          ...(err.details !== undefined ? { details: err.details } : {}),
-        },
-      },
+      { error: { code: err.code, message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) } },
       err.status as ContentfulStatusCode,
     );
   }
-  return c.json(
-    { error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } },
-    500,
-  );
+  return c.json({ error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } }, 500);
 }
