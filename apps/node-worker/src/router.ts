@@ -28,6 +28,7 @@ import { createMcpHandler } from 'agents/mcp/server';
 import { Hono } from 'hono';
 import { createAiStaffRoutes } from './ai-staff-routes.js';
 import { createAiKbRoutes } from './ai-kb-routes.js';
+import { createAiPublicRoutes } from './ai-public-routes.js';
 import { createAuthRoutes } from './auth-routes.js';
 import {
   createBranchPosRoutes,
@@ -85,6 +86,7 @@ import {
 export type { WorkerEnv } from './command-registry.js';
 
 const defaultProfileLoader = createProfileLoader();
+const adaptiveCors = createAdaptiveCorsMiddleware<HonoEnv>();
 
 export function invalidateProfileCache(): void {
   defaultProfileLoader.invalidate();
@@ -95,7 +97,10 @@ function createWorkerApp(
 ) {
   setProfileInvalidator(() => profileLoader.invalidate());
   return new Hono<HonoEnv>()
-    .use('*', createAdaptiveCorsMiddleware<HonoEnv>())
+    .use('*', async (c, next) => {
+      if (c.req.path.startsWith('/api/public/ai')) return next();
+      return adaptiveCors(c, next);
+    })
     .onError(onWorkerError)
     .get('/api/health', (c) =>
       c.json({ ok: true, service: 'shac-node-worker' }, 200),
@@ -226,6 +231,7 @@ function createWorkerApp(
     .route('/api', createConnectorsRoutes(profileLoader))
     .route('/api/ai/staff', createAiStaffRoutes(profileLoader))
     .route('/api/ai/kb', createAiKbRoutes(profileLoader))
+    .route('/api/public/ai', createAiPublicRoutes(profileLoader))
     .route(
       '/api/system',
       createSystemRoutes(profileLoader, authenticateWorkerActor),
