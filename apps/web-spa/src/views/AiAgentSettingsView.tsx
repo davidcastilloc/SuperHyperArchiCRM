@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, KeyRound, Save, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import type { MarketVocabulary } from '@shac/kernel';
@@ -109,6 +109,14 @@ export async function submitAgentProfileSave(
 const parseOrigins = (raw: string): string[] => raw.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
 const pickProfileForOrg = (items: readonly AiAgentProfileItem[] | undefined, kind: AiAgentKind, orgId?: string) =>
   (orgId ? items?.find((i) => i.agentKind === kind && i.orgId === orgId) : undefined) ?? items?.find((i) => i.agentKind === kind);
+
+/** Syncs local form draft only when server profile id/version changes, preventing background refetches from wiping edits. */
+export function syncDraftOnVersionChange<T>(synced: Record<string, string>, slot: string, row: AiAgentProfileItem | undefined, prev: T, build: (r?: AiAgentProfileItem) => T): T {
+  const token = `${row?.id ?? 'none'}:${row?.version ?? 0}`;
+  if (synced[slot] === token) return prev;
+  synced[slot] = token;
+  return build(row);
+}
 const draftFromProfile = (kind: AiAgentKind, item?: AiAgentProfileItem): AgentDraftState => ({
   displayName: item?.displayName ?? (kind === 'staff_copilot' ? 'Clippy Operativo' : 'Customer Concierge'),
   personaPrompt: item?.personaPrompt ?? '', tone: item?.tone ?? (kind === 'staff_copilot' ? 'professional' : 'friendly'),
@@ -150,11 +158,15 @@ export function AiAgentSettingsView({
   }));
   const [whiteLabel, setWhiteLabel] = useState<WhiteLabelConfigState>(() => whiteLabelFromProfile(custRow));
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+  const syncedRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     if (!data) return;
-    setDrafts({ staff_copilot: draftFromProfile('staff_copilot', staffRow), customer_concierge: draftFromProfile('customer_concierge', custRow) });
-    setWhiteLabel(whiteLabelFromProfile(custRow));
+    setDrafts((p) => ({
+      staff_copilot: syncDraftOnVersionChange(syncedRef.current, 'staff', staffRow, p.staff_copilot, (r) => draftFromProfile('staff_copilot', r)),
+      customer_concierge: syncDraftOnVersionChange(syncedRef.current, 'cust', custRow, p.customer_concierge, (r) => draftFromProfile('customer_concierge', r)),
+    }));
+    setWhiteLabel((p) => syncDraftOnVersionChange(syncedRef.current, 'wl', custRow, p, whiteLabelFromProfile));
   }, [data, staffRow, custRow]);
 
   const saveMutation = useMutation({
@@ -165,6 +177,8 @@ export function AiAgentSettingsView({
     },
     onSuccess: (res, vars) => {
       const nextProf: AiAgentProfileItem = vars.clearApiKey ? { ...res.profile, providerMode: 'managed', providerId: 'workers-ai', modelId: defaultManagedModel(vars.kind), hasApiKey: false, maskedApiKey: null } : res.profile;
+      syncedRef.current[vars.kind === 'staff_copilot' ? 'staff' : 'cust'] = `${nextProf.id}:${nextProf.version}`;
+      if (vars.kind === 'customer_concierge') { syncedRef.current.wl = `${nextProf.id}:${nextProf.version}`; setWhiteLabel(whiteLabelFromProfile(nextProf)); }
       setDrafts((prev) => ({ ...prev, [vars.kind]: draftFromProfile(vars.kind, nextProf) }));
       qc.setQueryData<AiProfilesResponse>(['ai', 'kb', 'profiles'], (old) => {
         if (!old) return old;

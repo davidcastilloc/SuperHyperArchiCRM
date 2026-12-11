@@ -24,6 +24,7 @@ import {
   AiAgentSettingsView,
   resolveQuotaTone,
   submitAgentProfileSave,
+  syncDraftOnVersionChange,
   type AiProfilesResponse,
 } from '../src/views/AiAgentSettingsView';
 
@@ -266,5 +267,14 @@ describe('T-AI-12a: Dual AI & White-Label Settings Console', () => {
     expect(viewHtml).toContain('type="password"');
     expect(viewHtml).toContain('kb/ten_ai_1/org_1/doc_1');
     expect(viewHtml).toContain('shac-widget.js');
+
+    const synced: Record<string, string> = {};
+    const draftEdited = { displayName: 'Edited Unsaved Draft', providerMode: 'byok' };
+    const firstHydrate = syncDraftOnVersionChange(synced, 'staff', sampleProfilesData.items[0], { displayName: 'Init' }, (r) => ({ displayName: r?.displayName ?? '' }));
+    expect(firstHydrate.displayName).toBe('Clippy Operativo');
+    const refetchSameVer = syncDraftOnVersionChange(synced, 'staff', { ...sampleProfilesData.items[0]! }, draftEdited, (r) => ({ displayName: r?.displayName ?? '' }));
+    expect(refetchSameVer).toBe(draftEdited);
+    const bumpedVer = syncDraftOnVersionChange(synced, 'staff', { ...sampleProfilesData.items[0]!, version: 99, displayName: 'Server v99' }, draftEdited, (r) => ({ displayName: r?.displayName ?? '' }));
+    expect(bumpedVer.displayName).toBe('Server v99');
   });
 });
