@@ -78,3 +78,9 @@ Al cerrar **T-AI-13** con resultado verde satisfactorio en toda la suite de prue
 - [x] `T-AI-08`..`T-AI-13`: Customer Concierge Omnicanal + AI Search + Handoff + Red-Team (Ola 2, `60a3c6a6ec`..`006abf21d6`, Auditoría Final Aprobada; entra Compuerta Comercial Etapa A -> B)
 - [ ] `T-AI-14`..`T-AI-20`: Canales externos y escala (Congelado hasta superar Compuerta Comercial Etapa A -> B)
 
+### QA E2E en Vivo, Despliegue Productivo y Compuerta Etapa A (2026-12-11)
+- [x] QA E2E en Chrome real + `wrangler dev` + Workers AI: `5` escenarios aprobados con `0` errores de consola/página/5xx y fixes TDD (`90ca5029ca`, `82b028b026`, `fd1009a27e`)
+- [x] Aprovisionamiento Cloudflare en producción (`shac-kb`, `shac-ai-gateway`, `BYOK_KEK_SECRET`, migración D1 remota `0009_ai_agent_platform.sql` en `shac-pc911itglobal`, `CONFIG_KV` actualizado a `omni-enterprise` + `aiProvider: enterprise`, commits `c409ceb2ab`, `27c548cae3`)
+- [x] Verificación en producción y remediaciones post-deploy sobre `https://crm.pc911itglobal.com` (`fbd72120f8` tool nativa `codemode` + síntesis en 2 pasadas; `20cbe6dc0d` `stripEmptyArgs` + `pos.sales.top_products` -> Workers Build `c3cb57a3-6642-4163-b3de-9e2420b9a212`, versión activa `7f1f90cf-bb32-450d-a2ca-0cfdf9917ace`, `120` archivos / `469` tests en verde, `544.16 KiB` gzip)
+- [x] Inicio formal de la compuerta de validación comercial Etapa A de 14 días (`2026-12-11`); `T-AI-14..T-AI-20` permanecen `- [ ]` congeladas
+
