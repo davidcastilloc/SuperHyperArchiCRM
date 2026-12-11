@@ -198,4 +198,35 @@ describe('@shac/editions', () => {
     expect(summary.familyPacks).toHaveLength(4);
     expect(summary.protectedModules).toEqual(['core', 'iam']);
   });
+
+  it('preserves entitlements.aiProvider when switching editionPreset in replace mode', () => {
+    const base = buildMarketProfileFromPreset({
+      deploymentId: 'dep-ai-1',
+      tenantId: 'ten-ai-1',
+      editionPreset: 'retail-pos',
+      regionPack: 'global',
+    });
+    const withAi = {
+      ...base,
+      entitlements: {
+        ...base.entitlements,
+        aiProvider: {
+          planTier: 'enterprise' as const,
+          monthlyStaffTurnsLimit: 10000,
+          monthlyCustomerTurnsLimit: 25000,
+          allowByok: true,
+          customerAgentEnabled: true,
+          whatsappEnabled: true,
+        },
+      },
+    };
+    const switched = applyAppStoreToggle(withAi, {
+      switchPreset: 'omni-enterprise',
+      presetMode: 'replace',
+      updatedAt: '2026-12-11T19:05:00.000Z',
+    });
+    expect(switched.editionPreset).toBe('omni-enterprise');
+    expect(switched.entitlements.maxBranches).toBe(50);
+    expect(switched.entitlements.aiProvider).toEqual(withAi.entitlements.aiProvider);
+  });
 });

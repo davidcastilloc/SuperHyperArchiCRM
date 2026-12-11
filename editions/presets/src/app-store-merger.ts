@@ -219,7 +219,12 @@ export function applyAppStoreToggle(
   const baseVocabulary =
     isReplace && targetPreset ? targetPreset.vocabulary : currentProfile.vocabulary;
   const nextEntitlements =
-    isReplace && targetPreset ? { ...targetPreset.entitlements } : { ...currentProfile.entitlements };
+    isReplace && targetPreset
+      ? {
+          ...targetPreset.entitlements,
+          ...(currentProfile.entitlements.aiProvider ? { aiProvider: currentProfile.entitlements.aiProvider } : {}),
+        }
+      : { ...currentProfile.entitlements };
 
   const baseCurrency = resetCommerce
     ? getDefaultCurrencyProfile(nextRegion)
