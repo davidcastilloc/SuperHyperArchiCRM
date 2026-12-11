@@ -60,3 +60,23 @@ export {
   type StaffCodemodeToolset,
   type StaffProposalCardMetadata,
 } from './staff-toolset-builder.js';
+
+export {
+  MAX_KB_DOC_BYTES,
+  buildKbObjectPrefix,
+  buildKbTenantPrefix,
+  searchTenantKnowledgeBase,
+  upsertTenantKbDocument,
+  validateAndPrepareKbDocument,
+  type AiSearchHit,
+  type AiSearchLike,
+  type AiSearchQueryOptions,
+  type KbAudience,
+  type KbMimeType,
+  type KbSearchResultItem,
+  type PrepareKbDocumentInput,
+  type PreparedKbDocument,
+  type SearchTenantKbInput,
+  type SearchTenantKbResult,
+  type UpsertTenantKbDocumentInput,
+} from './ai-search-kb.js';
