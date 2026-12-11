@@ -76,6 +76,16 @@ const branchCommerceOverrideSchema = z.object({
     .optional(),
 });
 
+export const aiProviderEntitlementsSchema = z.object({
+  planTier: z.enum(['starter', 'growth', 'pro', 'enterprise']).optional(),
+  monthlyStaffTurnsLimit: z.number().int().nonnegative(),
+  monthlyCustomerTurnsLimit: z.number().int().nonnegative(),
+  monthlyManagedTurnsLimit: z.number().int().nonnegative().optional(),
+  allowByok: z.boolean(),
+  customerAgentEnabled: z.boolean(),
+  whatsappEnabled: z.boolean(),
+});
+
 /** Zod schema validating TenantMarketProfile persisted under profile:current in CONFIG_KV. */
 export const profileSchema = z.object({
   deploymentId: z.string().min(1),
@@ -110,6 +120,7 @@ export const profileSchema = z.object({
     maxSpacesOrUnits: z.number().int().nonnegative(),
     aiCopilotEnabled: z.boolean(),
     customEntitiesLimit: z.number().int().nonnegative(),
+    aiProvider: aiProviderEntitlementsSchema.optional(),
   }),
   federation: z.object({
     enabled: z.boolean(),

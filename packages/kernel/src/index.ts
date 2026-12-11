@@ -3,6 +3,8 @@ export {
   defineCommand,
   defineModule,
   type ActorType,
+  type AiProviderEntitlements,
+  type AiProviderPlanTier,
   type BranchCommerceOverride,
   type CommandDescriptor,
   type CommandModuleManifest,
@@ -82,6 +84,11 @@ export {
   type CursorPageResult,
   type KeysetCursor,
 } from './cursor-pagination.js';
+
+export {
+  aiProviderEntitlementsSchema,
+  profileSchema,
+} from './profile-schema.js';
 
 export {
   cloneRegionalCommerceConfig,

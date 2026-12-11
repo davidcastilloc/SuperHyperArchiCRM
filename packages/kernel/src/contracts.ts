@@ -97,6 +97,18 @@ export interface BranchCommerceOverride {
   commerce?: RegionalCommerceOverride;
 }
 
+export type AiProviderPlanTier = 'starter' | 'growth' | 'pro' | 'enterprise';
+
+export interface AiProviderEntitlements {
+  planTier?: AiProviderPlanTier;
+  monthlyStaffTurnsLimit: number;
+  monthlyCustomerTurnsLimit: number;
+  monthlyManagedTurnsLimit?: number;
+  allowByok: boolean;
+  customerAgentEnabled: boolean;
+  whatsappEnabled: boolean;
+}
+
 export interface TenantMarketProfile {
   deploymentId: string;
   tenantId: string;
@@ -113,6 +125,7 @@ export interface TenantMarketProfile {
     maxSpacesOrUnits: number;
     aiCopilotEnabled: boolean;
     customEntitiesLimit: number;
+    aiProvider?: AiProviderEntitlements;
   };
   federation: {
     enabled: boolean;
