@@ -6,6 +6,7 @@ import {
 } from '@shac/mod-ai-agents';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
+import { sanitizePublicWidgetConfig, sanitizeWidgetText } from './ai-kb-routes.js';
 import type { HonoEnv, WorkerEnv } from './command-registry.js';
 
 interface AiPublicBindings {
@@ -156,14 +157,11 @@ export function createAiPublicRoutes(profileLoader: ProfileLoader) {
       const rawCfg = parseJsonRecord(row?.config_json);
       const customerEntitled = profile.entitlements.aiProvider?.customerAgentEnabled !== false;
       return c.json({
-        ok: true as const, tenantId, orgId, displayName: row?.display_name ?? 'Customer Concierge', tone: row?.tone ?? 'friendly',
+        ok: true as const, tenantId, orgId,
+        displayName: sanitizeWidgetText(row?.display_name, 'Customer Concierge', 120),
+        tone: sanitizeWidgetText(row?.tone, 'friendly', 64),
         isEnabled: customerEntitled && (row ? Boolean(row.is_enabled) : true),
-        config: {
-          welcomeMessage: typeof rawCfg.welcomeMessage === 'string' && rawCfg.welcomeMessage.trim() ? rawCfg.welcomeMessage : 'Hello! How can I help you today?',
-          brandColor: typeof rawCfg.brandColor === 'string' && rawCfg.brandColor.trim() ? rawCfg.brandColor : '#0f172a',
-          brandLogoUrl: typeof rawCfg.brandLogoUrl === 'string' && rawCfg.brandLogoUrl.trim() ? rawCfg.brandLogoUrl : null,
-          requirePreChatForm: Boolean(rawCfg.requirePreChatForm),
-        },
+        config: sanitizePublicWidgetConfig(rawCfg),
       }, 200);
     })
     .post('/chat', async (c: ChatCtx) => {

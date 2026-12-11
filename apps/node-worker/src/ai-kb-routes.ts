@@ -108,10 +108,40 @@ function buildAgentQuota(usageRows: readonly UsageRow[], orgId: string, agentKin
   return { periodYm, turnsUsed, turnsLimit, usagePct, warning80Pct, exhausted, allowByok, bypassedManagedQuota };
 }
 
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+/** Strip HTML/script markup from public widget display text with bounded fallback. */
+export function sanitizeWidgetText(raw: unknown, fallback: string, maxLen: number): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(/<script\b[\s\S]*?(?:<\/script>|$)/gi, '').replace(/<[^>]*>?/g, '').replace(/[<>]/g, '').trim().slice(0, maxLen);
+  return cleaned || fallback;
+}
+
+function sanitizeBrandLogoUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const u = new URL(raw.trim());
+    const isLocal = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+    return (u.protocol === 'https:' || isLocal) && !u.username && !u.password ? u.toString() : null;
+  } catch { return null; }
+}
+
+/** Sanitize public widget config keys with strict hex color and https-only logo constraints. */
+export function sanitizePublicWidgetConfig(raw: Record<string, unknown>) {
+  return {
+    welcomeMessage: sanitizeWidgetText(raw.welcomeMessage, 'Hello! How can I help you today?', 500),
+    brandColor: typeof raw.brandColor === 'string' && HEX_COLOR_RE.test(raw.brandColor.trim()) ? raw.brandColor.trim() : '#0f172a',
+    brandLogoUrl: sanitizeBrandLogoUrl(raw.brandLogoUrl),
+    requirePreChatForm: Boolean(raw.requirePreChatForm),
+  };
+}
+
 function sanitizeProfileRow(row: AgentProfileRow, mask: { hasApiKey: boolean; maskedApiKey: string | null }) {
   return {
-    id: row.id, tenantId: row.tenant_id, orgId: row.org_id, agentKind: row.agent_kind, displayName: row.display_name,
-    personaPrompt: row.persona_prompt, tone: row.tone, providerMode: row.provider_mode, providerId: row.provider_id,
+    id: row.id, tenantId: row.tenant_id, orgId: row.org_id, agentKind: row.agent_kind,
+    displayName: sanitizeWidgetText(row.display_name, 'Agent', 120),
+    personaPrompt: row.persona_prompt, tone: sanitizeWidgetText(row.tone, 'professional', 64),
+    providerMode: row.provider_mode, providerId: row.provider_id,
     modelId: row.model_id, hasApiKey: mask.hasApiKey, maskedApiKey: mask.maskedApiKey,
     allowedOrigins: parseJsonArray(row.allowed_origins_json), isEnabled: Boolean(row.is_enabled),
     config: parseJsonRecord(row.config_json), version: row.version, createdAt: row.created_at, updatedAt: row.updated_at,
@@ -238,6 +268,12 @@ export function createAiKbRoutes(profileLoader: ProfileLoader) {
           mask = await safeMaskStoredByok(apiKeyEnc, kek, actor.tenantId, targetOrgId, d.providerId);
         }
       }
+      const safeDisplayName = sanitizeWidgetText(d.displayName, d.agentKind === 'customer_concierge' ? 'Customer Concierge' : 'Staff Copilot', 120);
+      const safeTone = sanitizeWidgetText(d.tone, 'professional', 64);
+      const safeConfig: Record<string, unknown> = { ...d.config };
+      if ('welcomeMessage' in safeConfig) safeConfig.welcomeMessage = sanitizeWidgetText(safeConfig.welcomeMessage, 'Hello! How can I help you today?', 500);
+      if ('brandColor' in safeConfig) safeConfig.brandColor = sanitizePublicWidgetConfig(safeConfig).brandColor;
+      if ('brandLogoUrl' in safeConfig) safeConfig.brandLogoUrl = sanitizeBrandLogoUrl(safeConfig.brandLogoUrl);
       const nowSec = Math.floor(Date.now() / 1000);
       const upserted = await c.env.DB.prepare(
         `INSERT INTO ai_agent_profiles (id, tenant_id, org_id, agent_kind, display_name, persona_prompt, tone, provider_mode, provider_id, model_id, api_key_enc, allowed_origins_json, is_enabled, config_json, version, created_at, updated_at, deleted_at)
@@ -249,7 +285,7 @@ export function createAiKbRoutes(profileLoader: ProfileLoader) {
            is_enabled = excluded.is_enabled, config_json = excluded.config_json,
            version = ai_agent_profiles.version + 1, updated_at = excluded.updated_at, deleted_at = NULL
          RETURNING id, tenant_id, org_id, agent_kind, display_name, persona_prompt, tone, provider_mode, provider_id, model_id, allowed_origins_json, is_enabled, config_json, version, created_at, updated_at`,
-      ).bind(`prof_${crypto.randomUUID()}`, actor.tenantId, targetOrgId, d.agentKind, d.displayName, d.personaPrompt, d.tone, d.providerMode, d.providerId, d.modelId, apiKeyEnc, JSON.stringify(allowedOrigins), d.isEnabled ? 1 : 0, JSON.stringify(d.config), nowSec).first<AgentProfileRow>();
+      ).bind(`prof_${crypto.randomUUID()}`, actor.tenantId, targetOrgId, d.agentKind, safeDisplayName, d.personaPrompt, safeTone, d.providerMode, d.providerId, d.modelId, apiKeyEnc, JSON.stringify(allowedOrigins), d.isEnabled ? 1 : 0, JSON.stringify(safeConfig), nowSec).first<AgentProfileRow>();
       if (!upserted) throw new AppError('INTERNAL_ERROR', 500, 'Failed to persist AI agent profile');
       return c.json({ ok: true as const, profile: sanitizeProfileRow(upserted, mask) }, 200);
     });
