@@ -32,7 +32,7 @@
       "ignoreExportsUsedInFile": true
     },
     "apps/web-spa": {
-      "entry": ["src/main.tsx!", "test/**/*.test.{ts,tsx}"],
+      "entry": ["src/main.tsx!", "src/views/AiAgentSettingsView.tsx!", "test/**/*.test.{ts,tsx}"],
       "project": ["src/**/*.{ts,tsx}!", "test/**/*.{ts,tsx}"],
       "ignoreExportsUsedInFile": true
     },
