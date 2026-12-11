@@ -80,3 +80,6 @@ export {
   type SearchTenantKbResult,
   type UpsertTenantKbDocumentInput,
 } from './ai-search-kb.js';
+
+export * from './customer-public-tools.js';
+export * from './customer-concierge-runtime.js';
