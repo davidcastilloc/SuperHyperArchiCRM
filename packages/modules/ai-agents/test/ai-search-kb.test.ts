@@ -4,6 +4,9 @@ import { AppError } from '@shac/kernel';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import sql0009 from '../../../db-d1/migrations/0009_ai_agent_platform.sql?raw';
 import {
+  DEFAULT_CUSTOMER_MODEL_ID,
+} from '../src/customer-concierge-runtime.js';
+import {
   buildKbObjectPrefix,
   buildKbTenantPrefix,
   MAX_KB_DOC_BYTES,
@@ -257,5 +260,16 @@ describe('@shac/mod-ai-agents multi-tenant AI Search & D1 RRF KB engine', () => 
     expect(unknownRes.results.map((r) => r.id)).toEqual(['doc_pub_fc']);
     const staffRes = await searchTenantKnowledgeBase({ db, tenantId: 'ten_1', query: 'secret margin', audience: 'staff', forceDeterministic: true });
     expect(staffRes.results.map((r) => r.id)).toContain('doc_priv_fc');
+  });
+
+  it('degrades gracefully when AI_SEARCH RPC proxy rejects put/search without failing D1 persistence', async () => {
+    const db = createD1Client(env.DB);
+    const rpcErr = new TypeError('RPC receiver does not implement method');
+    const throwingRpcProxy = { put: vi.fn(async () => { throw rpcErr; }), search: vi.fn(async () => { throw rpcErr; }) };
+    const upserted = await upsertTenantKbDocument({ db, tenantId: 'ten_1', orgId: 'org_1', docId: 'doc_rpc_err', title: 'Garantia RPC Safe', contentText: '12 meses garantia oficial.', isPublic: true, aiSearch: throwingRpcProxy });
+    expect(upserted.indexedInAiSearch).toBe(false);
+    const searchRes = await searchTenantKnowledgeBase({ db, tenantId: 'ten_1', query: 'garantia oficial', audience: 'public', aiSearch: throwingRpcProxy });
+    expect(searchRes.results.map((r) => r.id)).toContain('doc_rpc_err');
+    expect(DEFAULT_CUSTOMER_MODEL_ID).toBe('@cf/meta/llama-3.3-70b-instruct-fp8-fast');
   });
 });

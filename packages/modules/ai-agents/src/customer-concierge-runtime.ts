@@ -11,7 +11,7 @@ import { evaluateTenantAiQuota, recordTenantAiUsage } from './risk-and-quota.js'
 
 export const MAX_PUBLIC_TOOL_CALLS = 3;
 export const PUBLIC_MAX_OUTPUT_TOKENS = 512;
-export const DEFAULT_CUSTOMER_MODEL_ID = '@cf/meta/llama-3.1-8b-instruct';
+export const DEFAULT_CUSTOMER_MODEL_ID = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const ALLOWLIST = new Set<string>(CUSTOMER_PUBLIC_TOOL_NAMES);
 
 export interface ExecutedPublicToolRecord {

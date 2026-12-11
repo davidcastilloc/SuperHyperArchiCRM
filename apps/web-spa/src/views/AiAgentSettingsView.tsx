@@ -41,7 +41,7 @@ interface AgentDraftState {
 }
 
 const DEFAULT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
-const DEFAULT_CUSTOMER_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const DEFAULT_CUSTOMER_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const defaultManagedModel = (kind: AiAgentKind): string => (kind === 'customer_concierge' ? DEFAULT_CUSTOMER_MODEL : DEFAULT_MODEL);
 const PROVIDER_DEFAULT_MODELS: Record<AiProviderId, string> = {
   'workers-ai': DEFAULT_MODEL, openai: 'gpt-4o-mini', 'google-ai-studio': 'gemini-2.5-flash', anthropic: 'claude-3-5-sonnet-latest',

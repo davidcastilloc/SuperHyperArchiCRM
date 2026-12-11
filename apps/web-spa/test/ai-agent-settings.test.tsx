@@ -221,7 +221,7 @@ describe('T-AI-12a: Dual AI & White-Label Settings Console', () => {
     expect(bodies[2]).toMatchObject({ providerMode: 'managed', providerId: 'workers-ai', modelId: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', clearApiKey: true });
 
     await submitAgentProfileSave(rpc, { ...baseSave, agentKind: 'customer_concierge', displayName: 'Customer Concierge', providerId: 'anthropic', modelId: 'claude-3-5-sonnet-latest', clearApiKey: true });
-    expect(bodies[3]).toMatchObject({ providerMode: 'managed', providerId: 'workers-ai', modelId: '@cf/meta/llama-3.1-8b-instruct', clearApiKey: true });
+    expect(bodies[3]).toMatchObject({ providerMode: 'managed', providerId: 'workers-ai', modelId: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', clearApiKey: true });
 
     const errRpc = createRpcClient('https://edge.shac.local', {
       fetchImpl: vi.fn(async () => new Response(JSON.stringify({

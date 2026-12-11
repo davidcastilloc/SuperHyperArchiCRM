@@ -123,12 +123,16 @@ export async function upsertTenantKbDocument(opts: UpsertTenantKbDocumentInput) 
   const row = rows[0];
   if (!row) throw new AppError('KB_TENANT_MISMATCH', 403, 'Knowledge document belongs to another tenant or org');
   const indexFn = opts.aiSearch?.put ?? opts.aiSearch?.upsert;
+  let indexedInAiSearch = false;
   if (typeof indexFn === 'function') {
-    await indexFn.call(opts.aiSearch, {
-      key: prefix, content: `${prepared.title}\n\n${prepared.contentText}`, metadata: { tenantId, orgId, category, isPublic },
-    });
+    try {
+      await indexFn.call(opts.aiSearch, {
+        key: prefix, content: `${prepared.title}\n\n${prepared.contentText}`, metadata: { tenantId, orgId, category, isPublic },
+      });
+      indexedInAiSearch = true;
+    } catch { /* AI_SEARCH RPC indexing unavailable locally; D1 KB doc persists cleanly */ }
   }
-  return { docId, prefix, version: row.version, byteLength: prepared.byteLength, indexedInAiSearch: typeof indexFn === 'function' };
+  return { docId, prefix, version: row.version, byteLength: prepared.byteLength, indexedInAiSearch };
 }
 
 function scoreLexicalDoc(doc: { title: string; category: string; keywordsJson: string; contentText: string; priority: number }, terms: readonly string[]): number {
@@ -202,10 +206,13 @@ export async function searchTenantKnowledgeBase(opts: SearchTenantKbInput): Prom
   const vectorRankMap = new Map<string, number>();
 
   if (typeof searchFn === 'function') {
-    const raw = await searchFn.call(opts.aiSearch, {
-      query: opts.query, folder: scopePrefix, prefix: scopePrefix, maxResults: 20,
-      filters: { tenantId, ...(orgId ? { orgId } : {}), ...(opts.audience !== 'staff' ? { isPublic: true } : {}) },
-    });
+    let raw: unknown = { data: [] };
+    try {
+      raw = await searchFn.call(opts.aiSearch, {
+        query: opts.query, folder: scopePrefix, prefix: scopePrefix, maxResults: 20,
+        filters: { tenantId, ...(orgId ? { orgId } : {}), ...(opts.audience !== 'staff' ? { isPublic: true } : {}) },
+      });
+    } catch { raw = { data: [] }; }
     const hits: readonly AiSearchHit[] = Array.isArray(raw) ? raw : ((raw as { readonly data?: readonly AiSearchHit[]; readonly results?: readonly AiSearchHit[] } | undefined)?.data ?? (raw as { readonly results?: readonly AiSearchHit[] } | undefined)?.results ?? []);
     let rank = 1;
     for (const hit of hits) {
