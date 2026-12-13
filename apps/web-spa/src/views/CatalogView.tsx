@@ -4,7 +4,7 @@ import { Coins, FileSpreadsheet, Package, Plus } from 'lucide-react';
 import { DataTable, EmptyState, FilterBar, KpiCard, PageHeader, StatusBadge } from '@shac/ui';
 import { computeCatalogKpis, formatBpsPercent, formatRateMicrosDecimal } from '../lib/catalogHelpers';
 import { getCatalogStrings } from '../lib/catalogLocale';
-import { useEffectiveCommerce, useLocale, useMarketVocabulary } from '../lib/marketProfile';
+import { useEffectiveCommerce, useLocale, useMarketProfile, useMarketVocabulary } from '../lib/marketProfile';
 import {
   CatalogCsvImportPanel,
   CatalogProductFormPanel,
@@ -21,6 +21,8 @@ type FilterChipId = 'all' | 'tax_16' | 'tax_8' | 'tax_0' | 'fefo';
 export function CatalogView({ rpc }: Phase2ViewProps) {
   const [locale] = useLocale();
   const s = getCatalogStrings(locale).catalog;
+  const profile = useMarketProfile();
+  const wmsEnabled = profile.activeModules.includes('wms');
   const vocabulary = useMarketVocabulary();
   const effective = useEffectiveCommerce();
   const queryClient = useQueryClient();
@@ -247,7 +249,7 @@ export function CatalogView({ rpc }: Phase2ViewProps) {
             rpc={rpc} locale={locale} product={selectedProduct} baseCurrency={baseCurrency} secondaryCurrency={secondaryCurrency}
             isDualCurrency={isDualCurrency} isSeniat={isSeniat} rateMicros={rateMicros} receivePending={receiveLotMutation.isPending}
             onEdit={(p) => { setEditingProduct(p); setShowForm(true); }}
-            onReceiveStock={(p) => receiveLotMutation.mutate(p)}
+            onReceiveStock={wmsEnabled ? (p) => receiveLotMutation.mutate(p) : undefined}
             onStatus={(msg) => { setErrorMsg(null); setFeedback(msg); }}
             onError={setErrorMsg}
           />

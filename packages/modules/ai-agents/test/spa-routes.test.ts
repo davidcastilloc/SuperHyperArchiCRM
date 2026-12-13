@@ -45,4 +45,29 @@ describe('@shac/mod-ai-agents canonical SPA route registry', () => {
     expect(promptList).toContain('/pos');
     expect(promptList).not.toContain('/finance');
   });
+
+  it('filters vertical routes by editionPreset as well as activeModules', () => {
+    const clinicMods = ['core', 'iam', 'customers', 'catalog', 'spaces', 'cases', 'services', 'finance', 'portal', 'automation'];
+    expect(resolveStaffSpaPath('/clinical-ehr', clinicMods, 'clinic-practice')).toBe('/clinical-ehr');
+    expect(() => resolveStaffSpaPath('/legal-hub', clinicMods, 'clinic-practice')).toThrow(/preset/);
+    expect(() => resolveStaffSpaPath('/spaces', clinicMods, 'clinic-practice')).toThrow(/preset/);
+    const clinicPrompt = formatValidStaffRoutesForPrompt(clinicMods, 'clinic-practice');
+    expect(clinicPrompt).toContain('/clinical-ehr');
+    expect(clinicPrompt).not.toContain('/legal-hub');
+    expect(clinicPrompt).not.toContain('/spaces');
+
+    const legalMods = ['core', 'iam', 'customers', 'spaces', 'cases', 'finance', 'portal', 'automation'];
+    expect(resolveStaffSpaPath('/legal-hub', legalMods, 'legal-psa')).toBe('/legal-hub');
+    expect(() => resolveStaffSpaPath('/clinical-ehr', legalMods, 'legal-psa')).toThrow(/preset/);
+    expect(() => resolveStaffSpaPath('/spaces', legalMods, 'legal-psa')).toThrow(/preset/);
+
+    const gateMods = ['core', 'iam', 'customers', 'spaces', 'services', 'physical', 'automation'];
+    expect(resolveStaffSpaPath('/physical', gateMods, 'industrial-gate')).toBe('/physical');
+    expect(() => resolveStaffSpaPath('/spaces', gateMods, 'industrial-gate')).toThrow(/preset/);
+
+    const omniMods = [...clinicMods, 'pos', 'wms', 'regional', 'leases', 'physical'];
+    for (const path of ['/clinical-ehr', '/legal-hub', '/spaces', '/leases', '/physical']) {
+      expect(resolveStaffSpaPath(path, omniMods, 'omni-enterprise')).toBe(path);
+    }
+  });
 });

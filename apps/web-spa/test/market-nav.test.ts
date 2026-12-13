@@ -36,6 +36,10 @@ describe('@shac/web-spa MarketProfile, 5 Workstations & Route Density', () => {
       expect(visible.length, `${presetId} count=${visible.length}`).toBeGreaterThanOrEqual(6);
       expect(visible.length, `${presetId} count=${visible.length}`).toBeLessThanOrEqual(13);
     }
+    for (const presetId of [...specialized, 'omni-enterprise'] as EditionPresetId[]) {
+      expect(visibleItemsForPreset(presetId).some((i) => i.href === '/iam-admin'), `${presetId} missing /iam-admin`).toBe(true);
+    }
+    expect(visibleItemsForPreset('tech-service').some((i) => i.href === '/orders')).toBe(true);
     const retail = visibleItemsForPreset('retail-pos');
     expect(retail.some((i) => i.href === '/app-store')).toBe(true);
   });

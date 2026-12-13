@@ -39,7 +39,7 @@ export function CatalogSkuInspectorCard({
   isSeniat: boolean;
   rateMicros: number;
   onEdit: (p: CatalogProductItem) => void;
-  onReceiveStock: (p: CatalogProductItem) => void;
+  onReceiveStock?: (p: CatalogProductItem) => void;
   receivePending: boolean;
   onStatus: (msg: string) => void;
   onError: (msg: string) => void;
@@ -241,7 +241,7 @@ export function CatalogSkuInspectorCard({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className={onReceiveStock ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
           <button
             type="button"
             onClick={() => onEdit(product)}
@@ -250,15 +250,17 @@ export function CatalogSkuInspectorCard({
             <Edit3 className="size-3.5 text-muted-foreground" />
             <span>{s.editSku}</span>
           </button>
-          <button
-            type="button"
-            disabled={receivePending}
-            onClick={() => onReceiveStock(product)}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
-          >
-            <PackagePlus className="size-3.5 text-muted-foreground" />
-            <span>{s.receiveFefo}</span>
-          </button>
+          {onReceiveStock ? (
+            <button
+              type="button"
+              disabled={receivePending}
+              onClick={() => onReceiveStock(product)}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+            >
+              <PackagePlus className="size-3.5 text-muted-foreground" />
+              <span>{s.receiveFefo}</span>
+            </button>
+          ) : null}
         </div>
       </div>
     </aside>

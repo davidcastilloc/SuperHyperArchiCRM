@@ -6,6 +6,7 @@ interface StaffSpaRoute {
   readonly path: string;
   readonly moduleId: string;
   readonly altModuleId?: string;
+  readonly allowedPresets?: readonly string[];
   readonly label: string;
 }
 
@@ -13,7 +14,7 @@ const STAFF_SPA_ROUTES: readonly StaffSpaRoute[] = [
   { path: '/', moduleId: 'core', label: 'Dashboard' },
   { path: '/pos', moduleId: 'pos', label: 'POS' },
   { path: '/orders', moduleId: 'catalog', altModuleId: 'pos', label: 'Sales & Orders / Ventas y Órdenes' },
-  { path: '/kiosk/price-check', moduleId: 'pos', label: 'SmartCheck' },
+  { path: '/kiosk/price-check', moduleId: 'pos', allowedPresets: ['retail-pos', 'omni-enterprise'], label: 'SmartCheck' },
   { path: '/parties', moduleId: 'customers', label: 'Customers & Parties / Clientes' },
   { path: '/tasks', moduleId: 'customers', label: 'Schedule & Tasks' },
   { path: '/deals', moduleId: 'customers', label: 'Deals Pipeline' },
@@ -26,11 +27,11 @@ const STAFF_SPA_ROUTES: readonly StaffSpaRoute[] = [
   { path: '/labels-fleet', moduleId: 'wms', label: 'Labels & Fleet' },
   { path: '/eudr', moduleId: 'wms', label: 'EUDR' },
   { path: '/claims', moduleId: 'services', label: 'Claims & RMA' },
-  { path: '/spaces', moduleId: 'spaces', label: 'Spaces & PMS' },
-  { path: '/leases', moduleId: 'leases', label: 'Leases & Condo' },
-  { path: '/clinical-ehr', moduleId: 'cases', label: 'Clinical EHR' },
-  { path: '/legal-hub', moduleId: 'cases', label: 'Legal Hub' },
-  { path: '/cases', moduleId: 'cases', label: 'Cases' },
+  { path: '/spaces', moduleId: 'spaces', allowedPresets: ['hospitality-pms', 'omni-enterprise'], label: 'Spaces & PMS' },
+  { path: '/leases', moduleId: 'leases', allowedPresets: ['property-condo', 'omni-enterprise'], label: 'Leases & Condo' },
+  { path: '/clinical-ehr', moduleId: 'cases', allowedPresets: ['clinic-practice', 'omni-enterprise'], label: 'Clinical EHR' },
+  { path: '/legal-hub', moduleId: 'cases', allowedPresets: ['legal-psa', 'omni-enterprise'], label: 'Legal Hub' },
+  { path: '/cases', moduleId: 'cases', allowedPresets: ['clinic-practice', 'legal-psa', 'omni-enterprise'], label: 'Cases' },
   { path: '/finance', moduleId: 'finance', label: 'Finance & GAAP' },
   { path: '/portal', moduleId: 'portal', label: 'Customer Portal' },
   { path: '/forms', moduleId: 'portal', label: 'Public Forms' },
@@ -42,7 +43,7 @@ const STAFF_SPA_ROUTES: readonly StaffSpaRoute[] = [
   { path: '/workflows', moduleId: 'automation', label: 'Workflows' },
   { path: '/automation', moduleId: 'automation', label: 'Automation' },
   { path: '/integrations', moduleId: 'core', label: 'Integrations' },
-  { path: '/physical', moduleId: 'physical', label: 'Physical & IoT' },
+  { path: '/physical', moduleId: 'physical', allowedPresets: ['industrial-gate', 'hospitality-pms', 'property-condo', 'omni-enterprise'], label: 'Physical & IoT' },
   { path: '/app-store', moduleId: 'core', label: 'App Store & Settings' },
   { path: '/ai-agents', moduleId: 'core', label: 'AI Agents' },
   { path: '/demo-sop', moduleId: 'core', label: 'Demo & SOP' },
@@ -81,7 +82,8 @@ const SPA_ROUTE_ALIASES: Readonly<Record<string, string>> = {
   '/legal': '/legal-hub', '/matters': '/legal-hub', '/expedientes': '/legal-hub',
 };
 
-function isRouteEnabled(route: StaffSpaRoute, activeModules?: readonly string[]): boolean {
+function isRouteEnabled(route: StaffSpaRoute, activeModules?: readonly string[], editionPreset?: string): boolean {
+  if (editionPreset && route.allowedPresets && !route.allowedPresets.includes(editionPreset)) return false;
   if (!activeModules) return true;
   return route.moduleId === 'core' || activeModules.includes(route.moduleId) || Boolean(route.altModuleId && activeModules.includes(route.altModuleId));
 }
@@ -97,7 +99,7 @@ export function sanitizeInternalSpaPath(rawPath: string): string {
 }
 
 /** Resolves an internal SPA path or common alias to a registered route enabled for the active profile. */
-export function resolveStaffSpaPath(rawPath: string, activeModules?: readonly string[]): string {
+export function resolveStaffSpaPath(rawPath: string, activeModules?: readonly string[], editionPreset?: string): string {
   const safe = sanitizeInternalSpaPath(rawPath);
   const qIdx = safe.indexOf('?');
   const basePath = qIdx >= 0 ? safe.slice(0, qIdx) : safe;
@@ -106,17 +108,20 @@ export function resolveStaffSpaPath(rawPath: string, activeModules?: readonly st
   const canonical = SPA_ROUTE_ALIASES[normalized] ?? normalized;
   const route = ROUTE_MAP.get(canonical);
   if (!route) {
-    const available = STAFF_SPA_ROUTES.filter((r) => isRouteEnabled(r, activeModules)).map((r) => r.path).join(', ');
+    const available = STAFF_SPA_ROUTES.filter((r) => isRouteEnabled(r, activeModules, editionPreset)).map((r) => r.path).join(', ');
     throw new AppError('INVALID_SPA_PATH', 400, `INVALID_SPA_PATH: Unknown SPA route '${basePath}'. Valid routes: ${available}`);
   }
-  if (!isRouteEnabled(route, activeModules)) {
+  if (editionPreset && route.allowedPresets && !route.allowedPresets.includes(editionPreset)) {
+    throw new AppError('INVALID_SPA_PATH', 400, `INVALID_SPA_PATH: Route '${route.path}' is not enabled for preset '${editionPreset}'`);
+  }
+  if (!isRouteEnabled(route, activeModules, editionPreset)) {
     throw new AppError('INVALID_SPA_PATH', 400, `INVALID_SPA_PATH: Route '${route.path}' requires module '${route.moduleId}' which is not enabled`);
   }
   return query ? `${route.path}?${query}` : route.path;
 }
 
 /** Formats enabled staff SPA routes as a concise system-prompt reference for Staff Copilot. */
-export function formatValidStaffRoutesForPrompt(activeModules?: readonly string[]): string {
-  const list = STAFF_SPA_ROUTES.filter((r) => isRouteEnabled(r, activeModules)).map((r) => `${r.path} (${r.label})`).join(', ');
+export function formatValidStaffRoutesForPrompt(activeModules?: readonly string[], editionPreset?: string): string {
+  const list = STAFF_SPA_ROUTES.filter((r) => isRouteEnabled(r, activeModules, editionPreset)).map((r) => `${r.path} (${r.label})`).join(', ');
   return `Valid SPA routes for ui_navigate (ONLY use these exact paths): ${list}`;
 }

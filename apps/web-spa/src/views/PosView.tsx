@@ -107,6 +107,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
 
   const balancesQuery = useQuery({
     queryKey: ['wms', 'balances', 'pos'],
+    enabled: profile.activeModules.includes('wms'),
     queryFn: async () => {
       const res = await rpc.api.branch.inventory.balances.$get({ query: {} });
       return res.ok ? res.json() : { lots: [] as Array<{ productId: string; availableQty: number }> };

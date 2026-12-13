@@ -55,7 +55,7 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
     },
     {
       id: 'orders', label: voc.orderSingular, href: '/orders', group: G_OPS, moduleId: 'catalog',
-      allowedPresets: ['retail-pos', 'distro-wms', 'omni-enterprise'], icon: navIcon(FileSpreadsheet),
+      allowedPresets: ['retail-pos', 'distro-wms', 'tech-service', 'omni-enterprise'], icon: navIcon(FileSpreadsheet),
     },
     {
       id: 'kiosk', label: 'SmartCheck 10s', href: '/kiosk/price-check', group: G_OPS, moduleId: 'pos',
@@ -150,7 +150,7 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
       allowedPresets: ['legal-psa', 'tech-service', 'omni-enterprise'], icon: navIcon(FolderKanban),
     },
 
-    { id: 'iam-admin', label: en ? 'Users, Branches & PIN' : 'Usuarios, Sucursales & PIN', href: '/iam-admin', group: G_PLT, moduleId: 'iam', allowedPresets: ['retail-pos', 'industrial-gate', 'omni-enterprise'], icon: navIcon(Users) },
+    { id: 'iam-admin', label: en ? 'Users, Branches & PIN' : 'Usuarios, Sucursales & PIN', href: '/iam-admin', group: G_PLT, moduleId: 'iam', icon: navIcon(Users) },
     { id: 'automation', label: en ? 'Rules & InboxOps' : 'Reglas & InboxOps', href: '/automation', group: G_PLT, moduleId: 'automation', allowedPresets: ['industrial-gate', 'omni-enterprise'], icon: navIcon(Sparkles) },
     { id: 'ai-agents', label: en ? 'AI Agents & White-Label' : 'Agentes IA & White-Label', href: '/ai-agents', group: G_PLT, moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(Bot) },
     { id: 'app-store', label: en ? 'App Store & Region' : 'App Store & Región', href: '/app-store', group: G_PLT, moduleId: 'core', icon: navIcon(Blocks) },
