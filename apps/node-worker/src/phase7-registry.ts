@@ -143,6 +143,7 @@ export function createAutomationRoutes(profileLoader: ProfileLoader) {
         profileLoader,
         'automation',
         'automation.proposals.decide',
+        { allowAiCopilotEntitlement: true },
       );
       const orgPathPrefix = `${auth.actor.orgPath}%`;
       const rows = await c.env.DB.prepare(

@@ -170,4 +170,100 @@ describe('T-AI-03 automation.proposals.decide safety gates, failure handling, an
     expect(okRes.data.executionStatus).toBe('EXECUTED');
     expect(okRes.data.batchSummary).toEqual({ total: 2, succeeded: 2, failed: 0, errors: [] });
   });
+
+  it('7. allows proposal list and decide when aiCopilotEnabled=true without automation module (e.g. tech-service preset), while keeping automation rules and disabled target modules gated', async () => {
+    const techBase = makeProfile(['core', 'iam', 'customers', 'catalog', 'pos', 'wms', 'services', 'portal']);
+    const techProfile: TenantMarketProfile = {
+      ...techBase,
+      editionPreset: 'tech-service',
+      commerce: getDefaultRegionalCommerceConfig('global'),
+      entitlements: { ...techBase.entitlements, aiCopilotEnabled: true },
+    };
+    await env.CONFIG_KV.put('profile:current', JSON.stringify(techProfile));
+    invalidateProfileCache();
+    const testEnv = makeTestEnv();
+
+    await seedProposal({
+      id: 'prop_copilot_cust',
+      targetCommandId: 'customers.parties.upsert',
+      diff: { partyKind: 'person', rolesMask: ['customer'], displayName: 'Juan Perez' },
+    });
+    await seedProposal({
+      id: 'prop_copilot_fin',
+      targetCommandId: 'finance.journal.post',
+      diff: { entryNumber: 'JE-BLOCKED', entryDate: nowSec, fiscalYear: 2026, fiscalPeriod: 12, description: 'Blocked', lines: [] },
+    });
+
+    const listRes = await callWorkerJson<{ items: Array<{ id: string }> }>(
+      workerApp, testEnv, '/api/automation/proposals', adminToken,
+    );
+    expect(listRes.status).toBe(200);
+    expect(listRes.data.items.some((p) => p.id === 'prop_copilot_cust')).toBe(true);
+
+    const custRes = await callWorkerJson<DecideResponse>(
+      workerApp, testEnv, '/api/automation/proposals/decide', adminToken,
+      { clientMutationId: 'mut-copilot-cust', proposalId: 'prop_copilot_cust', decision: 'APPROVED', humanConfirmed: true },
+    );
+    expect(custRes.status).toBe(200);
+    expect(custRes.data.disposition).toBe('APPROVED');
+    expect(custRes.data.executionStatus).toBe('EXECUTED');
+
+    const createdParty = await env.DB.prepare(
+      `SELECT display_name FROM crm_parties WHERE tenant_id = 'ten_1' AND display_name = 'Juan Perez' LIMIT 1`,
+    ).first<{ display_name: string }>();
+    expect(createdParty?.display_name).toBe('Juan Perez');
+
+    const finRes = await callWorkerJson<ErrorResponse>(
+      workerApp, testEnv, '/api/automation/proposals/decide', adminToken,
+      { clientMutationId: 'mut-copilot-fin', proposalId: 'prop_copilot_fin', decision: 'APPROVED', humanConfirmed: true },
+    );
+    expect(finRes.status).toBe(403);
+    expect(finRes.data.error.code).toBe('MODULE_NOT_ENABLED');
+    const finRow = await env.DB.prepare(
+      `SELECT disposition FROM kernel_ai_proposals WHERE id = 'prop_copilot_fin'`,
+    ).first<{ disposition: string }>();
+    expect(finRow?.disposition).toBe('PENDING');
+
+    const rulesRes = await callWorkerJson<ErrorResponse>(
+      workerApp, testEnv, '/api/automation/rules/evaluate', adminToken,
+      { entityType: 'work_order', lifecycleEvent: 'on_create', payload: { priority: 'URGENT' } },
+    );
+    expect(rulesRes.status).toBe(403);
+    expect(rulesRes.data.error.code).toBe('MODULE_NOT_ENABLED');
+  });
+
+  it('8. blocks proposal list and decide with 403 MODULE_NOT_ENABLED when both automation module and aiCopilotEnabled are disabled', async () => {
+    const lockedBase = makeProfile(['core', 'iam', 'customers']);
+    const lockedProfile: TenantMarketProfile = {
+      ...lockedBase,
+      commerce: getDefaultRegionalCommerceConfig('global'),
+      entitlements: { ...lockedBase.entitlements, aiCopilotEnabled: false },
+    };
+    await env.CONFIG_KV.put('profile:current', JSON.stringify(lockedProfile));
+    invalidateProfileCache();
+    const testEnv = makeTestEnv();
+
+    await seedProposal({
+      id: 'prop_blocked_all',
+      targetCommandId: 'customers.parties.upsert',
+      diff: { partyKind: 'person', rolesMask: ['customer'], displayName: 'Blocked User' },
+    });
+
+    const listRes = await callWorkerJson<ErrorResponse>(
+      workerApp, testEnv, '/api/automation/proposals', adminToken,
+    );
+    expect(listRes.status).toBe(403);
+    expect(listRes.data.error.code).toBe('MODULE_NOT_ENABLED');
+
+    const decideRes = await callWorkerJson<ErrorResponse>(
+      workerApp, testEnv, '/api/automation/proposals/decide', adminToken,
+      { clientMutationId: 'mut-blocked-all', proposalId: 'prop_blocked_all', decision: 'APPROVED', humanConfirmed: true },
+    );
+    expect(decideRes.status).toBe(403);
+    expect(decideRes.data.error.code).toBe('MODULE_NOT_ENABLED');
+    const blockedRow = await env.DB.prepare(
+      `SELECT disposition FROM kernel_ai_proposals WHERE id = 'prop_blocked_all'`,
+    ).first<{ disposition: string }>();
+    expect(blockedRow?.disposition).toBe('PENDING');
+  });
 });

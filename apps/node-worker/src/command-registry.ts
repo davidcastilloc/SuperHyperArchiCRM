@@ -96,9 +96,12 @@ export async function authenticateWorkerActor(
   profileLoader: ProfileLoader,
   moduleId: string,
   requiredPermission: string,
+  options?: { allowAiCopilotEntitlement?: boolean },
 ): Promise<{ profile: TenantMarketProfile; actor: AuthenticatedActor }> {
   const profile = await profileLoader.load(env.CONFIG_KV);
-  enforceModuleGate(profile, moduleId);
+  if (!(options?.allowAiCopilotEntitlement && profile.entitlements.aiCopilotEnabled)) {
+    enforceModuleGate(profile, moduleId);
+  }
   const actor = await authenticateRequest(
     normalizeAuthHeaders(rawHeaders),
     env.SESSION_KV,
@@ -215,6 +218,7 @@ export async function executeCommand<TIn extends z.ZodTypeAny, TOut>(
     profileLoader,
     cmd.moduleId,
     cmd.requiredPermission,
+    { allowAiCopilotEntitlement: cmd.id === 'automation.proposals.decide' },
   );
   const parsed = cmd.inputSchema.safeParse(rawInput);
   if (!parsed.success) {
