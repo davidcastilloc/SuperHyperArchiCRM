@@ -8,8 +8,7 @@ import type { createRpcClient } from '../lib/rpc';
 import { buildNavItems, type DEFAULT_BRANCHES, getDefaultCollapsedGroups } from '../nav';
 import { AiAssistantDrawer } from './AiAssistantDrawer';
 import { AuthPage } from './AuthPage';
-
-const ROUTE_FALLBACK = <div className="p-6 text-xs text-muted-foreground">Cargando módulo...</div>;
+import { RouteLoadingFallback } from './SystemStatusViews';
 
 export interface RootShellFrameProps {
   rpc: ReturnType<typeof createRpcClient>;
@@ -41,7 +40,7 @@ export function RootShellFrame({
 }: RootShellFrameProps) {
   const [locale] = useLocale();
   const content = (
-    <Suspense fallback={ROUTE_FALLBACK}>
+    <Suspense fallback={<RouteLoadingFallback />}>
       {session || pathname === '/auth' || isPublicPortalRoute ? (
         <Outlet />
       ) : (
@@ -59,7 +58,7 @@ export function RootShellFrame({
         onToggleTheme={toggleTheme}
         density={density}
       >
-        {content}
+        <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>{content}</ViewErrorBoundary>
       </ExternalPortalShell>
     );
   }
@@ -94,7 +93,7 @@ export function RootShellFrame({
         </div>
       }
     >
-      <ViewErrorBoundary viewId={pathname} key={pathname}>{content}</ViewErrorBoundary>
+      <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>{content}</ViewErrorBoundary>
       <AiAssistantDrawer open={aiOpen} onClose={() => setAiOpen(() => false)} rpc={rpc} />
     </ShacAppShell>
   );

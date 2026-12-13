@@ -93,3 +93,11 @@ export {
   ViewErrorBoundary,
   type ViewErrorBoundaryProps,
 } from './components/ViewErrorBoundary.js';
+export {
+  resolveErrorStatusCode,
+  StatusPage,
+  type StatusPageAction,
+  type StatusPageCode,
+  type StatusPageProps,
+  type StatusPageQuickLink,
+} from './components/StatusPage.js';

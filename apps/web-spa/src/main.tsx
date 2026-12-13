@@ -21,6 +21,7 @@ import { AuthPage } from './views/AuthPage';
 import { PublicFormView } from './views/PublicFormAndQuoteView';
 import { PublicQuoteView } from './views/PublicQuoteView';
 import { RootShellFrame } from './views/RootShellFrame';
+import { AppNotFoundView, AppRouteErrorView, AppStatusRouteView, RouteLoadingFallback } from './views/SystemStatusViews';
 import type { Phase2ViewProps } from './views/phase2-format';
 import {
   AiAgentSettingsView, AppStoreView, AuditLogsView, AutomationView, CatalogStructureView, CatalogView,
@@ -181,7 +182,17 @@ function CasesRedirectPage() {
   void navigate;
 }
 
-const rootRoute = createRootRoute({ component: RootLayout });
+function RouterNotFound() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  return <AppNotFoundView pathname={pathname} onNavigate={(href) => void router.navigate({ to: href })} />;
+}
+
+function RouterError({ error, reset }: { error: unknown; reset?: () => void }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  return <AppRouteErrorView error={error} reset={reset} pathname={pathname} onNavigate={(href) => void router.navigate({ to: href })} />;
+}
+
+const rootRoute = createRootRoute({ component: RootLayout, notFoundComponent: RouterNotFound, errorComponent: RouterError });
 export const routeSpecs: Array<[string, () => ReturnType<typeof HomePage>]> = [
   ['/', HomePage],
   ['/auth', () => <AuthPage rpc={rpcClient} onAuthenticated={() => void router.navigate({ to: '/' })} />],
@@ -223,6 +234,12 @@ export const routeSpecs: Array<[string, () => ReturnType<typeof HomePage>]> = [
   ['/chat', () => <PublicAiChatView />],
   ['/f/$slug', () => <PublicFormRoutePage />],
   ['/quote/$orderNumber', () => <PublicQuoteRoutePage />],
+  ['/401', () => <AppStatusRouteView code={401} onNavigate={(href) => void router.navigate({ to: href })} />],
+  ['/403', () => <AppStatusRouteView code={403} onNavigate={(href) => void router.navigate({ to: href })} />],
+  ['/404', () => <AppStatusRouteView code={404} onNavigate={(href) => void router.navigate({ to: href })} />],
+  ['/500', () => <AppStatusRouteView code={500} onNavigate={(href) => void router.navigate({ to: href })} />],
+  ['/503', () => <AppStatusRouteView code={503} onNavigate={(href) => void router.navigate({ to: href })} />],
+  ['/offline', () => <AppStatusRouteView code="offline" onNavigate={(href) => void router.navigate({ to: href })} />],
 ];
 
 function PublicFormRoutePage() {
@@ -238,7 +255,7 @@ function PublicQuoteRoutePage() {
 const routeTree = rootRoute.addChildren(
   routeSpecs.map(([path, component]) => createRoute({ getParentRoute: () => rootRoute, path, component })),
 );
-const router = createRouter({ routeTree });
+const router = createRouter({ routeTree, defaultNotFoundComponent: RouterNotFound, defaultErrorComponent: RouterError, defaultPendingComponent: RouteLoadingFallback });
 
 declare module '@tanstack/react-router' {
   interface Register {

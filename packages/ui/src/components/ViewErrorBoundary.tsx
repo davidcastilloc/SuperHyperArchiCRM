@@ -1,13 +1,17 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { resolveErrorStatusCode, StatusPage } from './StatusPage.js';
 
 export interface ViewErrorBoundaryProps {
   readonly viewId: string;
   readonly children: ReactNode;
+  readonly locale?: 'es' | 'en';
   readonly onResetView?: (viewId: string) => void;
+  readonly onGoHome?: () => void;
 }
 
 interface ViewErrorBoundaryState {
   hasError: boolean;
+  error: unknown;
   errorMessage: string | null;
 }
 
@@ -17,12 +21,14 @@ export class ViewErrorBoundary extends Component<
 > {
   override state: ViewErrorBoundaryState = {
     hasError: false,
+    error: null,
     errorMessage: null,
   };
 
   static getDerivedStateFromError(error: unknown): ViewErrorBoundaryState {
     return {
       hasError: true,
+      error,
       errorMessage:
         error instanceof Error ? error.message : 'Unexpected view rendering error',
     };
@@ -37,7 +43,7 @@ export class ViewErrorBoundary extends Component<
   }
 
   private handleRetry = (): void => {
-    this.setState({ hasError: false, errorMessage: null });
+    this.setState({ hasError: false, error: null, errorMessage: null });
     this.props.onResetView?.(this.props.viewId);
   };
 
@@ -45,24 +51,24 @@ export class ViewErrorBoundary extends Component<
     if (!this.state.hasError) {
       return this.props.children;
     }
+    const locale = this.props.locale ?? 'es';
     return (
-      <div
-        role="alert"
-        data-testid={`view-error-boundary-${this.props.viewId}`}
-        className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-6 text-sm"
-      >
-        <h3 className="font-semibold text-amber-300">
-          Módulo aislado por seguridad ({this.props.viewId})
-        </h3>
-        <p className="mt-1 text-slate-300">{this.state.errorMessage}</p>
-        <button
-          type="button"
-          onClick={this.handleRetry}
-          className="mt-4 rounded-lg bg-amber-500 px-3 py-1.5 font-medium text-slate-950 hover:bg-amber-400"
-        >
-          Reintentar módulo
-        </button>
-      </div>
+      <StatusPage
+        code={resolveErrorStatusCode(this.state.error)}
+        locale={locale}
+        pathname={this.props.viewId}
+        title={locale === 'en' ? `Module isolated for safety (${this.props.viewId})` : `Módulo aislado por seguridad (${this.props.viewId})`}
+        detail={this.state.errorMessage}
+        testId={`view-error-boundary-${this.props.viewId}`}
+        primaryAction={{
+          label: locale === 'en' ? 'Retry module' : 'Reintentar módulo',
+          onClick: this.handleRetry,
+        }}
+        secondaryAction={this.props.onGoHome ? {
+          label: locale === 'en' ? 'Go to Dashboard' : 'Ir al Dashboard',
+          onClick: this.props.onGoHome,
+        } : undefined}
+      />
     );
   }
 }
