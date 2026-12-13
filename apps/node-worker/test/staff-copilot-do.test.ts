@@ -275,4 +275,29 @@ describe('T-AI-06b StaffCopilotAgent SQLite Durable Object with Code Mode sandbo
     expect(greetOut.replyText).not.toContain('codemode');
     expect(greetOut.replyText.length).toBeGreaterThan(5);
   });
+
+  it('5. resolves /sales alias to /orders and blocks unknown SPA routes in sandbox', async () => {
+    const stub = env.STAFF_COPILOT_AGENT!.get(env.STAFF_COPILOT_AGENT!.idFromName('ten_1:org_1:conv_nav_alias'));
+    const aliasTurn = await postTurn(stub, {
+      tenantId: 'ten_1', orgId: 'org_1', orgPath: '/org_1',
+      conversationId: 'conv_nav_alias', routeContext: '/',
+      actor: { id: 'usr_1', type: 'staff', perms: ['*'] },
+      prompt: 'donde estan mis ventas?',
+      codeOverride: "async () => await codemode.ui_navigate({ path: '/sales' })",
+    });
+    expect(aliasTurn.status).toBe(200);
+    expect((aliasTurn.data as unknown as StaffCopilotTurnResult).navigationAction).toEqual({ path: '/orders' });
+
+    const badTurn = await postTurn(stub, {
+      tenantId: 'ten_1', orgId: 'org_1', orgPath: '/org_1',
+      conversationId: 'conv_nav_alias', routeContext: '/',
+      actor: { id: 'usr_1', type: 'staff', perms: ['*'] },
+      prompt: 'ir a ruta inventada',
+      codeOverride: "async () => await codemode.ui_navigate({ path: '/nonexistent-route' })",
+    });
+    expect(badTurn.status).toBe(200);
+    const badBody = badTurn.data as unknown as StaffCopilotTurnResult;
+    expect(badBody.navigationAction).toBeNull();
+    expect(badBody.sandboxError).toContain('Unknown SPA route');
+  });
 });

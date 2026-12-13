@@ -53,7 +53,6 @@ export {
   hasPermission,
   parseCatalogPasteToMinorUnits,
   runStaffCodemodeSandbox,
-  sanitizeInternalSpaPath,
   type BuildStaffCodemodeToolsetOptions,
   type ParsedCatalogPasteItem,
   type StaffCodemodeActor,
@@ -84,3 +83,9 @@ export {
 
 export * from './customer-public-tools.js';
 export * from './customer-concierge-runtime.js';
+
+export {
+  formatValidStaffRoutesForPrompt,
+  resolveStaffSpaPath,
+  sanitizeInternalSpaPath,
+} from './spa-routes.js';

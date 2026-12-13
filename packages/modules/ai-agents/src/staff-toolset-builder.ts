@@ -12,11 +12,11 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { DEFAULT_STAFF_MODEL_ID } from './ai-gateway-adapter.js';
 import { classifyCommandRisk } from './risk-and-quota.js';
+import { resolveStaffSpaPath } from './spa-routes.js';
 
 type JsonSchema7 = JsonSchemaToolDescriptors[string]['inputSchema'];
 type SandboxWorkerLoader = ConstructorParameters<typeof DynamicWorkerExecutor>[0]['loader'];
 
-const INTERNAL_SPA_PATH_RE = /^\/(?!\/)[a-zA-Z0-9/_-]*(\?[a-zA-Z0-9_=&%-]*)?$/;
 const uiNavigateSchema = z.object({ path: z.string().min(1).max(512) });
 const catalogBatchPasteSchema = z.object({
   rawText: z.string().min(1).max(16_000), currency: z.string().trim().min(3).max(8).default('USD'), orgId: z.string().min(1).optional(),
@@ -65,15 +65,6 @@ export function hasPermission(perms: readonly string[], requiredPermission: stri
   return false;
 }
 
-/** Restricts SPA navigation targets strictly to safe relative `/...` paths. */
-export function sanitizeInternalSpaPath(rawPath: string): string {
-  if (typeof rawPath !== 'string') throw new AppError('INVALID_SPA_PATH', 400, 'INVALID_SPA_PATH: Path must be a string');
-  const trimmed = rawPath.trim();
-  if (!trimmed || trimmed.includes('..') || /%2e/i.test(trimmed) || /[\r\n\\]/.test(trimmed) || !INTERNAL_SPA_PATH_RE.test(trimmed)) {
-    throw new AppError('INVALID_SPA_PATH', 400, 'INVALID_SPA_PATH: Invalid internal SPA route path');
-  }
-  return trimmed;
-}
 
 const PRIMITIVE_ZOD_TYPES: Record<string, JsonSchema7> = {
   ZodString: { type: 'string' }, ZodNumber: { type: 'number' }, ZodBoolean: { type: 'boolean' },
@@ -250,9 +241,9 @@ export function buildStaffCodemodeToolset(opts: BuildStaffCodemodeToolsetOptions
     fns[safeName] = fn;
   };
 
-  registerTool('ui_navigate', 'Navigate the staff SPA to a safe internal /... route.', uiNavigateSchema, async (rawArgs) => {
+  registerTool('ui_navigate', 'Navigate the staff SPA to an exact registered route (e.g. /orders for sales, /pos, /parties for customers, /catalog, /wms, /claims, /quotes, /app-store).', uiNavigateSchema, async (rawArgs) => {
     const { cleanRawArgs } = await enforceServerScope(opts, rawArgs);
-    return { ok: true, path: sanitizeInternalSpaPath(String(parseCommandInput(uiNavigateSchema, cleanRawArgs, 'GET').path)) };
+    return { ok: true, path: resolveStaffSpaPath(String(parseCommandInput(uiNavigateSchema, cleanRawArgs, 'GET').path), opts.profile.activeModules) };
   });
 
   if (opts.profile.activeModules.includes('catalog') && hasPermission(opts.actor.perms, 'catalog.products.write')) {

@@ -163,7 +163,7 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     expect(turn1.data.reply).toContain('Cliente Alfa');
     expect(turn1.data.reply).not.toContain('```');
     expect(turn1.data.quota.warning80Pct).toBe(true);
-    expect(turn1.data.navigationAction).toEqual({ path: '/customers' });
+    expect(turn1.data.navigationAction).toEqual({ path: '/parties' });
     expect(turn1.data.proposals).toEqual([]);
     expect(doNames[0]).toBe('ten_1:org_1:conv_staff_1');
     expect(inputs[0]?.codeOverride).toBeUndefined();

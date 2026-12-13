@@ -2,7 +2,7 @@ import { createD1Client, type ShacD1Database } from '@shac/db-d1';
 import { AppError, createProfileLoader, type ExecutionContext, type TenantMarketProfile } from '@shac/kernel';
 import {
   AiGatewayAdapter, buildStaffCodemodeToolset, DEFAULT_STAFF_MODEL_ID, decryptByokApiKey,
-  frameUntrustedToolOutput, runStaffCodemodeSandbox, sanitizeInternalSpaPath, stripCodeFences,
+  formatValidStaffRoutesForPrompt, frameUntrustedToolOutput, resolveStaffSpaPath, runStaffCodemodeSandbox, sanitizeInternalSpaPath, stripCodeFences,
   type LlmProviderAdapter, type LlmProviderId, type LlmToolCall, type LlmToolDefinition,
   type StaffProposalCardMetadata, type WorkersAiLike,
 } from '@shac/mod-ai-agents';
@@ -87,7 +87,7 @@ export function extractCodemodeSnippet(llmText: string, toolCalls?: readonly Llm
   return EXEC_EXPR_RE.test(codeStart) ? fenced : null;
 }
 
-function buildStaffSystemPrompt(input: StaffCopilotTurnInput, lastRoutePath: string, typesText: string): string {
+function buildStaffSystemPrompt(input: StaffCopilotTurnInput, lastRoutePath: string, typesText: string, activeModules: readonly string[]): string {
   const name = input.displayName?.trim() || 'Clippy Operativo';
   const tone = input.tone?.trim() || 'helpful and concise';
   const extraPersona = input.personaPrompt?.trim() ? `\nWorkspace instructions: ${input.personaPrompt.trim().slice(0, 1200)}` : '';
@@ -96,20 +96,22 @@ function buildStaffSystemPrompt(input: StaffCopilotTurnInput, lastRoutePath: str
     'Reply to the user in their language using clear plain text. NEVER output JS/TS code, pseudocode, or ```js blocks.',
     'For greetings, small talk, or capability questions, reply warmly in plain text WITHOUT calling `codemode`.',
     'Only call the `codemode` tool (`{"code":"async () => ..."}`) to read live CRM data, navigate a valid route, or create an approval proposal.',
+    'Navigation rule: for ui_navigate use ONLY exact paths from the valid SPA routes list (use /orders for sales/ventas or /pos for point of sale; NEVER invent /sales or /customers).',
+    formatValidStaffRoutesForPrompt(activeModules),
     'Money/rates rule: all *Minor fields are integer cents (divide by 100, e.g. 85000 = $850.00) and *Bps fields are basis points (divide by 100, e.g. 1600 = 16.00%).',
     extraPersona,
     `\nInternal codemode tool API (never echo to user):\n${typesText}`,
   ].filter(Boolean).join('\n');
 }
 
-function findNavigationAction(value: unknown, depth = 0): { readonly path: string } | null {
+function findNavigationAction(value: unknown, activeModules: readonly string[], depth = 0): { readonly path: string } | null {
   if (depth > 2 || typeof value !== 'object' || value === null) return null;
   const rec = value as Record<string, unknown>;
   if (rec.ok === true && typeof rec.path === 'string') {
-    try { return { path: sanitizeInternalSpaPath(rec.path) }; } catch { return null; }
+    try { return { path: resolveStaffSpaPath(rec.path, activeModules) }; } catch { return null; }
   }
   for (const child of Object.values(rec)) {
-    const nested = findNavigationAction(child, depth + 1);
+    const nested = findNavigationAction(child, activeModules, depth + 1);
     if (nested) return nested;
   }
   return null;
@@ -163,7 +165,7 @@ export async function executeStaffCopilotTurn(
       storedByokKeyAlias: input.storedByokKeyAlias, providerId,
       metadata: { tenantId: input.tenantId, orgId: input.orgId, agentKind: 'staff_copilot', planTier: profile.entitlements.aiProvider?.planTier ?? 'starter' },
     });
-    systemPrompt = buildStaffSystemPrompt(input, lastRoutePath, toolset.typesText);
+    systemPrompt = buildStaffSystemPrompt(input, lastRoutePath, toolset.typesText, profile.activeModules);
     const llmResp = await adapter.generateTurn({
       modelId, tools: [CODEMODE_TOOL_DEF], temperature: 0.2,
       messages: [{ role: 'system', content: systemPrompt }, ...(input.history ?? []), { role: 'user', content: input.prompt }],
@@ -191,7 +193,7 @@ export async function executeStaffCopilotTurn(
     }
   }
 
-  const navigationAction = findNavigationAction(result);
+  const navigationAction = findNavigationAction(result, profile.activeModules);
   const resKeys = result && typeof result === 'object' && !Array.isArray(result) ? Object.keys(result as Record<string, unknown>) : [];
   const isPureNav = Boolean(navigationAction) && toolset.createdProposals.length === 0 && resKeys.length > 0 && resKeys.every((k) => k === 'ok' || k === 'path');
   if (adapter && !input.codeOverride && usedCodemodeTool && snippet && !sandboxError && !isPureNav && toolset.createdProposals.length === 0) {
