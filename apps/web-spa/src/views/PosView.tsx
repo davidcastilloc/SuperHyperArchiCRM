@@ -23,7 +23,12 @@ import { PosProModals } from './PosProModals';
 import { PosTenderModal } from './PosTenderModal';
 import { buildPosTaxChips, PosCatalogGrid, PosToolbar } from './PosTipAndHeaderStrip';
 
-/** Adaptive single-/dual-currency 62/38 tactile POS (Stitch 3E) with WO/Quote loader & custom line discounts. */
+function withHospitalityRoomCharge(methods: PosPaymentMethodDraft[], includeRoomCharge: boolean, label: string, baseCurrency: string): PosPaymentMethodDraft[] {
+  return !includeRoomCharge || methods.some((m) => m.key === 'ROOM_CHARGE')
+    ? methods : [...methods, { key: 'ROOM_CHARGE', label, currency: baseCurrency, enabled: false, amountInput: '0.00', reference: '' }];
+}
+
+/** Adaptive single-/dual-currency 62/38 tactile POS (Stitch 3E) with WO/Quote loader & room folio charge. */
 export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const profile = useMarketProfile();
   const effective = useEffectiveCommerce();
@@ -62,7 +67,10 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const [confirmReceiptOpen, setConfirmReceiptOpen] = useState(false);
   const [lastReceiptOpen, setLastReceiptOpen] = useState(false);
   const [paymentProcessed, setPaymentProcessed] = useState(false);
-  const [paymentMethods, setPaymentMethods] = useState<PosPaymentMethodDraft[]>(() => createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods));
+  const includeRoomCharge = profile.editionPreset === 'hospitality-pms' || profile.activeModules.includes('spaces');
+  const roomChargeLabel = locale === 'en' ? 'Room / Folio Charge' : 'Cargo a Habitación / Folio';
+  const [paymentMethods, setPaymentMethods] = useState<PosPaymentMethodDraft[]>(() =>
+    withHospitalityRoomCharge(createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods), includeRoomCharge, roomChargeLabel, effective.currency.baseCurrency));
   const [selectedCustomer, setSelectedCustomer] = useState<PosSelectedCustomer>(() => buildDefaultPosCustomer(effective.commerce.localization));
   const [editingQtyLine, setEditingQtyLine] = useState<PosCartLine | null>(null);
   const [quickProductCode, setQuickProductCode] = useState<string | null>(null);
@@ -75,15 +83,13 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const [usdMethod, setUsdMethod] = useState<'USD_CASH' | 'ZELLE' | 'POS_DEBIT'>('USD_CASH');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const focusScannerInput = useCallback(() => { setTimeout(() => searchInputRef.current?.focus(), 0); }, []);
-
   const activeBranchId = profile.orgId ?? profile.activeOrgId ?? session?.actor.orgId ?? 'org_1';
   useEffect(() => { savePersistedPosState(scopeKey, { shiftId, registerId, cart }); }, [scopeKey, shiftId, registerId, cart]);
   useEffect(() => {
-    setPaymentMethods(createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods));
+    setPaymentMethods(withHospitalityRoomCharge(createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods), includeRoomCharge, roomChargeLabel, effective.currency.baseCurrency));
     setPaymentProcessed(false); setTipBps(0); setCustomTipInput(''); setTaxFilterRateBps('all');
-    setIsTaxExempt(false); setTaxExemptCertRef('');
-    setSelectedCustomer(buildDefaultPosCustomer(effective.commerce.localization));
-  }, [effective.regionPack, activeBranchId, effective.commerce.paymentMethods, effective.commerce.localization]);
+    setIsTaxExempt(false); setTaxExemptCertRef(''); setSelectedCustomer(buildDefaultPosCustomer(effective.commerce.localization));
+  }, [effective.regionPack, activeBranchId, effective.commerce.paymentMethods, effective.commerce.localization, includeRoomCharge, roomChargeLabel, effective.currency.baseCurrency]);
 
   const latestRateQuery = useQuery({
     queryKey: ['catalog', 'rate-latest', 'pos', effective.currency.baseCurrency, effective.secondaryCurrency ?? ''],
@@ -245,13 +251,11 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
         heldCount={heldOrders.length} onOpenHeld={() => setHeldOpen(true)} onOpenPin={() => setPinOpen(true)} onOpenReturn={() => setReturnOpen(true)}
         queueCount={queueItems.length} onSyncQueue={() => syncMutation.mutate()} syncPending={syncMutation.isPending}
       />
-
       {statusMsg ? (
         <div role="status" className="flex shrink-0 items-center justify-between rounded-lg border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-foreground">
           <span>{statusMsg}</span><button type="button" onClick={() => setStatusMsg(null)} className="font-mono text-xs underline">OK</button>
         </div>
       ) : null}
-
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[62fr_38fr]">
         <div className="flex min-h-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-xs">
           <div className="flex shrink-0 items-center gap-2">
@@ -298,7 +302,6 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
           }}
         />
       </div>
-
       <PosCameraScannerModal open={scannerOpen} onClose={() => setScannerOpen(false)} onDetected={handleScanCode} />
       <PosCustomerPickerModal open={customerPickerOpen} onClose={() => setCustomerPickerOpen(false)} rpc={rpc} locale={locale} localization={effective.commerce.localization} selectedCustomer={selectedCustomer} onSelectCustomer={setSelectedCustomer} />
       <PosPendingDocsModal open={pendingDocsOpen} onClose={() => setPendingDocsOpen(false)} rpc={rpc} servicesEnabled={profile.activeModules.includes('services')} onLoadDoc={(docLines, label) => { setPaymentProcessed(false); setCart((prev) => [...prev, ...docLines]); setStatusMsg(`Documento ${label} cargado a caja.`); }} />

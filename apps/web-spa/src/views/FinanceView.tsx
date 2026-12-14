@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpenCheck, Landmark, Receipt, Scale, ShieldCheck, Table2, Wallet } from 'lucide-react';
+import { Building2, BookOpenCheck, Landmark, MoonStar, Receipt, Scale, ShieldCheck, Table2, Wallet } from 'lucide-react';
 import { AiCopilotBanner, DataTable, KpiCard, PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
 import { useMarketProfile } from '../lib/marketProfile';
 import { getDefaultFinanceTab, shouldShowTrustEscrowTab } from '../lib/verticalProfiles';
+import { CondoHoaFinancePanel } from './CondoHoaFinancePanel';
 import { FinanceApAndReconPanel } from './FinanceApAndReconPanel';
 import { FinanceArPanel, type AgingSummary, type ArInvoiceItem } from './FinanceArPanel';
+import { HospitalityNightAuditPanel } from './HospitalityNightAuditPanel';
 import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, readApiError, type Phase2ViewProps } from './phase2-format';
 
-type FinanceTab = 'ar' | 'trust' | 'coa' | 'gl' | 'ap' | 'recon';
+type FinanceTab = 'ar' | 'trust' | 'coa' | 'gl' | 'ap' | 'recon' | 'night_audit' | 'hoa';
 
 /** Full GAAP Accounting Suite: AR Aging, AP Vendors, COA/Trial Balance, GL & Legal-only Trust/IOLTA. */
 export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
@@ -16,6 +18,8 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
   const queryClient = useQueryClient();
   const showTrust = shouldShowTrustEscrowTab(profile.editionPreset);
   const isLegal = profile.editionPreset === 'legal-psa';
+  const isHospitality = profile.editionPreset === 'hospitality-pms';
+  const isCondo = profile.editionPreset === 'property-condo';
   const [tab, setTab] = useState<FinanceTab>(() => getDefaultFinanceTab(profile.editionPreset));
   const [ledgerId, setLedgerId] = useState('');
   const [partyId, setPartyId] = useState('');
@@ -29,7 +33,8 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const trustLabel = isLegal ? 'Trust IOLTA' : 'Custodia & Escrow';
-  const resolvedTab: FinanceTab = tab === 'trust' && !showTrust ? 'ar' : tab;
+  const resolvedTab: FinanceTab =
+    (tab === 'trust' && !showTrust) || (tab === 'night_audit' && !isHospitality) || (tab === 'hoa' && !isCondo) ? 'ar' : tab;
 
   const overviewQuery = useQuery({
     queryKey: ['finance', 'overview'],
@@ -163,10 +168,16 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
           { id: 'coa', label: 'Balance Comprobación', count: accounts.length, icon: <Table2 className="size-3.5" /> },
           { id: 'gl', label: 'Libro Mayor GL', count: journalEntries.length, icon: <BookOpenCheck className="size-3.5" /> },
           { id: 'recon', label: 'Conciliación Bancaria', count: reconciliations.length, icon: <Scale className="size-3.5" /> },
+          ...(isHospitality ? [{ id: 'night_audit', label: 'Auditoría Nocturna', icon: <MoonStar className="size-3.5" /> }] : []),
+          ...(isCondo ? [{ id: 'hoa', label: 'Cuotas HOA & Morosidad', icon: <Building2 className="size-3.5" /> }] : []),
         ]}
       />
 
-      {resolvedTab === 'trust' && showTrust ? (
+      {resolvedTab === 'night_audit' && isHospitality ? (
+        <HospitalityNightAuditPanel rpc={rpc} onFeedback={(m) => { setErrorMsg(null); setFeedback(m); }} onError={(m) => setErrorMsg(m)} />
+      ) : resolvedTab === 'hoa' && isCondo ? (
+        <CondoHoaFinancePanel rpc={rpc} arInvoices={arInvoices} onFeedback={(m) => { setErrorMsg(null); setFeedback(m); }} onError={(m) => setErrorMsg(m)} />
+      ) : resolvedTab === 'trust' && showTrust ? (
         <div className="space-y-4">
           <form onSubmit={handleTrust} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-12">
             <label className="min-w-0 space-y-1 text-xs lg:col-span-3">

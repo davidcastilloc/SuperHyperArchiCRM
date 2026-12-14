@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { formatPartyRole } from '../lib/humanLabels';
-import { useLocale } from '../lib/marketProfile';
+import { useLocale, useMarketProfile } from '../lib/marketProfile';
 import { CustomFieldsSection } from './CustomFieldsSection';
 import { INPUT_CLS, type Phase2ViewProps } from './phase2-format';
 
@@ -53,8 +53,12 @@ export function PartyUpsertForm({
   onSubmitPayload: (payload: PartyFormPayload) => void;
   onCancelEdit?: () => void;
 }) {
+  const profile = useMarketProfile();
   const [locale] = useLocale();
   const en = locale === 'en';
+  const isHospitality = profile.editionPreset === 'hospitality-pms';
+  const isCondo = profile.editionPreset === 'property-condo';
+  const setCustomVal = (k: string, val: string) => setCustomFields((prev) => ({ ...prev, [k]: val }));
   const roleChoices = allowedRoles.length > 0 ? allowedRoles : PARTY_ROLE_OPTIONS;
   const [displayName, setDisplayName] = useState(initialValues.displayName);
   const [role, setRole] = useState<PartyRoleOption>(
@@ -123,6 +127,50 @@ export function PartyUpsertForm({
           </button>
         ) : null}
       </div>
+      {isHospitality ? (
+        <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3 md:col-span-6 sm:grid-cols-5">
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Pasaporte / ID</span>
+            <input value={String(customFields.passportId ?? '')} onChange={(e) => setCustomVal('passportId', e.target.value)} placeholder="P-994821" className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Nacionalidad</span>
+            <input value={String(customFields.nationality ?? '')} onChange={(e) => setCustomVal('nationality', e.target.value)} placeholder="Venezuela / US" className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Fecha Nacimiento</span>
+            <input type="date" value={String(customFields.birthDate ?? '')} onChange={(e) => setCustomVal('birthDate', e.target.value)} className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Teléfono</span>
+            <input value={String(customFields.phone ?? '')} onChange={(e) => setCustomVal('phone', e.target.value)} placeholder="+1 555-0140" className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Preferencias</span>
+            <input value={String(customFields.preferences ?? '')} onChange={(e) => setCustomVal('preferences', e.target.value)} placeholder="Piso alto / Cama King" className={`${INPUT_CLS} w-full`} />
+          </label>
+        </div>
+      ) : null}
+      {isCondo ? (
+        <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3 md:col-span-6 sm:grid-cols-3">
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Unidad Vinculada</span>
+            <input value={String(customFields.unitNumber ?? '')} onChange={(e) => setCustomVal('unitNumber', e.target.value)} placeholder="Ej. TORRE-A-4B" className={`${INPUT_CLS} w-full font-mono`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Vínculo con Unidad</span>
+            <select value={String(customFields.occupancyRole ?? 'Propietario')} onChange={(e) => setCustomVal('occupancyRole', e.target.value)} className={`${INPUT_CLS} w-full`}>
+              <option value="Propietario">Propietario</option>
+              <option value="Inquilino">Inquilino</option>
+              <option value="Residente Autorizado">Residente Autorizado</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Teléfono / Placa</span>
+            <input value={String(customFields.phone ?? '')} onChange={(e) => setCustomVal('phone', e.target.value)} placeholder="+58 412 / ABC-123" className={`${INPUT_CLS} w-full`} />
+          </label>
+        </div>
+      ) : null}
       <div className="md:col-span-6">
         <CustomFieldsSection rpc={rpc} targetEntity="crm_parties" values={customFields} onChange={setCustomFields} />
       </div>
