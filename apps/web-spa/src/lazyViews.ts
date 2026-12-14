@@ -1,16 +1,17 @@
-import { lazy, type ComponentType } from 'react';
+import type { ComponentType } from 'react';
+import { lazyWithChunkRecovery } from './lib/chunkRecovery';
 import type { Phase2ViewProps } from './views/phase2-format';
 
 const lazyView = <K extends string>(
   loader: () => Promise<Record<K, ComponentType<Phase2ViewProps>>>,
   key: K,
-) => lazy(() => loader().then((m) => ({ default: m[key] })));
+) => lazyWithChunkRecovery(() => loader().then((m) => ({ default: m[key] })));
 
-export const DashboardView = lazy(() => import('./views/DashboardView').then((m) => ({ default: m.DashboardView })));
-export const SalesOrdersView = lazy(() => import('./views/SalesOrdersView').then((m) => ({ default: m.SalesOrdersView })));
-export const DemoAndSopCenterView = lazy(() => import('./views/DemoAndSopCenterView').then((m) => ({ default: m.DemoAndSopCenterView })));
-export const AppStoreView = lazy(() => import('./views/AppStoreView').then((m) => ({ default: m.AppStoreView })));
-export const PublicAiChatView = lazy(() => import('./views/PublicAiChatView').then((m) => ({ default: m.PublicAiChatView })));
+export const DashboardView = lazyWithChunkRecovery(() => import('./views/DashboardView').then((m) => ({ default: m.DashboardView })));
+export const SalesOrdersView = lazyWithChunkRecovery(() => import('./views/SalesOrdersView').then((m) => ({ default: m.SalesOrdersView })));
+export const DemoAndSopCenterView = lazyWithChunkRecovery(() => import('./views/DemoAndSopCenterView').then((m) => ({ default: m.DemoAndSopCenterView })));
+export const AppStoreView = lazyWithChunkRecovery(() => import('./views/AppStoreView').then((m) => ({ default: m.AppStoreView })));
+export const PublicAiChatView = lazyWithChunkRecovery(() => import('./views/PublicAiChatView').then((m) => ({ default: m.PublicAiChatView })));
 export const AiAgentSettingsView = lazyView(() => import('./views/AiAgentSettingsView'), 'AiAgentSettingsView');
 export const AuditLogsView = lazyView(() => import('./views/AuditLogsView'), 'AuditLogsView');
 export const AutomationView = lazyView(() => import('./views/AutomationView'), 'AutomationView');

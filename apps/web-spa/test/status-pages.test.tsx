@@ -1,6 +1,7 @@
 import { isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { attemptOneShotChunkReload } from '../src/lib/chunkRecovery';
 import { MarketProfileProvider } from '../src/lib/marketProfile';
 import { routeSpecs } from '../src/main';
 import { DEFAULT_PROFILE } from '../src/nav';
@@ -55,5 +56,33 @@ describe('@shac/web-spa status pages (401/403/404/500/503/offline)', () => {
 
     const htmlLoading = wrap(<RouteLoadingFallback />);
     expect(htmlLoading).toContain('data-slot="route-loading-fallback"');
+
+    const htmlStaleChunk = wrap(
+      <AppRouteErrorView
+        error={new Error('Failed to fetch dynamically imported module: https://crm.pc911itglobal.com/assets/PosView-DFA0Rp-L.js')}
+        pathname="/pos"
+        onNavigate={() => {}}
+      />,
+    );
+    expect(htmlStaleChunk).toContain('HTTP 503');
+    expect(htmlStaleChunk).toContain('Nueva versión disponible');
+    expect(htmlStaleChunk).not.toContain('OFFLINE');
+    expect(htmlStaleChunk).not.toContain('You are offline');
+  });
+
+  it('triggers one-shot chunk reload once within cooldown window and skips when offline', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+    };
+    let reloads = 0;
+    const reload = () => { reloads += 1; };
+
+    expect(attemptOneShotChunkReload({ nowMs: 1_000, online: false, storage, reload })).toBe(false);
+    expect(attemptOneShotChunkReload({ nowMs: 1_000, online: true, storage, reload })).toBe(true);
+    expect(attemptOneShotChunkReload({ nowMs: 5_000, online: true, storage, reload })).toBe(false);
+    expect(attemptOneShotChunkReload({ nowMs: 20_000, online: true, storage, reload })).toBe(true);
+    expect(reloads).toBe(2);
   });
 });

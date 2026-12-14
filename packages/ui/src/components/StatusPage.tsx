@@ -130,6 +130,15 @@ const PRESETS: Record<StatusPageCode, StatusPreset> = {
   },
 };
 
+const DYNAMIC_IMPORT_ERR_RE =
+  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError|Unable to preload CSS/i;
+
+/** Detects Vite/ESM stale hashed chunk import failures after a deploy. */
+export function isDynamicImportError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return DYNAMIC_IMPORT_ERR_RE.test(msg);
+}
+
 /** Maps thrown HTTP/network/runtime errors to the closest canonical StatusPageCode. */
 export function resolveErrorStatusCode(error: unknown): StatusPageCode {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
@@ -142,6 +151,7 @@ export function resolveErrorStatusCode(error: unknown): StatusPageCode {
     if (rec.code === 'NOT_FOUND') return 404;
   }
   const msg = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (isDynamicImportError(error)) return 503;
   if (/Failed to fetch|NetworkError|ERR_INTERNET_DISCONNECTED|offline/i.test(msg)) return 'offline';
   if (/\b401\b|UNAUTHORIZED|INVALID_SESSION/i.test(msg)) return 401;
   if (/\b403\b|FORBIDDEN|MODULE_NOT_ENABLED/i.test(msg)) return 403;

@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { resolveErrorStatusCode, StatusPage } from './StatusPage.js';
+import { isDynamicImportError, resolveErrorStatusCode, StatusPage } from './StatusPage.js';
 
 export interface ViewErrorBoundaryProps {
   readonly viewId: string;
@@ -52,17 +52,29 @@ export class ViewErrorBoundary extends Component<
       return this.props.children;
     }
     const locale = this.props.locale ?? 'es';
+    const isChunkErr = isDynamicImportError(this.state.error);
+    const title = isChunkErr
+      ? (locale === 'en' ? 'New version available' : 'Nueva versión disponible')
+      : (locale === 'en' ? `Module isolated for safety (${this.props.viewId})` : `Módulo aislado por seguridad (${this.props.viewId})`);
+    const description = isChunkErr
+      ? (locale === 'en'
+          ? 'A newer version of the app was deployed. Reload to load the latest modules.'
+          : 'Se publicó una actualización del sistema. Recarga la página para cargar los módulos más recientes.')
+      : undefined;
     return (
       <StatusPage
         code={resolveErrorStatusCode(this.state.error)}
         locale={locale}
         pathname={this.props.viewId}
-        title={locale === 'en' ? `Module isolated for safety (${this.props.viewId})` : `Módulo aislado por seguridad (${this.props.viewId})`}
+        title={title}
+        description={description}
         detail={this.state.errorMessage}
         testId={`view-error-boundary-${this.props.viewId}`}
         primaryAction={{
-          label: locale === 'en' ? 'Retry module' : 'Reintentar módulo',
-          onClick: this.handleRetry,
+          label: isChunkErr
+            ? (locale === 'en' ? 'Reload app' : 'Recargar aplicación')
+            : (locale === 'en' ? 'Retry module' : 'Reintentar módulo'),
+          onClick: isChunkErr ? () => { if (typeof window !== 'undefined') window.location.reload(); } : this.handleRetry,
         }}
         secondaryAction={this.props.onGoHome ? {
           label: locale === 'en' ? 'Go to Dashboard' : 'Ir al Dashboard',

@@ -94,6 +94,7 @@ export {
   type ViewErrorBoundaryProps,
 } from './components/ViewErrorBoundary.js';
 export {
+  isDynamicImportError,
   resolveErrorStatusCode,
   StatusPage,
   type StatusPageAction,

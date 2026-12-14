@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react';
-import { resolveErrorStatusCode, StatusPage, type StatusPageCode, type StatusPageQuickLink } from '@shac/ui';
+import { isDynamicImportError, resolveErrorStatusCode, StatusPage, type StatusPageCode, type StatusPageQuickLink } from '@shac/ui';
 import { useLocale, useMarketProfile, type ActiveMarketProfile } from '../lib/marketProfile';
 import type { UiLocale } from '../lib/posLocale';
 import { buildNavItems } from '../nav';
@@ -85,13 +85,19 @@ export function AppRouteErrorView({ error, reset, pathname, onNavigate }: AppRou
   const code = resolveErrorStatusCode(error);
   const detail = error instanceof Error ? error.message : typeof error === 'string' ? error : null;
   const isModuleDisabled = Boolean(detail && /MODULE_NOT_ENABLED|not enabled/i.test(detail));
+  const isChunkErr = isDynamicImportError(error);
 
-  const primaryAction = code === 401
-    ? { label: locale === 'en' ? 'Sign in' : 'Iniciar sesión', onClick: () => go('/auth') }
-    : {
-        label: locale === 'en' ? 'Retry' : 'Reintentar',
-        onClick: () => { if (reset) reset(); else if (typeof window !== 'undefined') window.location.reload(); },
-      };
+  const primaryAction = isChunkErr
+    ? {
+        label: locale === 'en' ? 'Reload page' : 'Recargar página',
+        onClick: () => { if (typeof window !== 'undefined') window.location.reload(); },
+      }
+    : code === 401
+      ? { label: locale === 'en' ? 'Sign in' : 'Iniciar sesión', onClick: () => go('/auth') }
+      : {
+          label: locale === 'en' ? 'Retry' : 'Reintentar',
+          onClick: () => { if (reset) reset(); else if (typeof window !== 'undefined') window.location.reload(); },
+        };
 
   const secondaryAction = code === 403 && isModuleDisabled
     ? { label: locale === 'en' ? 'Open App Store' : 'Abrir App Store', onClick: () => go('/app-store') }
@@ -101,6 +107,8 @@ export function AppRouteErrorView({ error, reset, pathname, onNavigate }: AppRou
     <StatusPage
       code={code}
       locale={locale}
+      title={isChunkErr ? (locale === 'en' ? 'New version available' : 'Nueva versión disponible') : undefined}
+      description={isChunkErr ? (locale === 'en' ? 'A newer version of the app was deployed. Reload to load the latest modules.' : 'Se publicó una actualización del sistema. Recarga la página para cargar los módulos más recientes.') : undefined}
       pathname={pathname}
       detail={detail}
       primaryAction={primaryAction}

@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  isDynamicImportError,
   resolveErrorStatusCode,
   StatusPage,
   type StatusPageCode,
@@ -31,6 +32,14 @@ describe('@shac/ui StatusPage & ViewErrorBoundary', () => {
     expect(resolveErrorStatusCode(new Error('HTTP 404 NOT_FOUND'))).toBe(404);
     expect(resolveErrorStatusCode(new Error('HTTP 503 SERVICE_UNAVAILABLE'))).toBe(503);
     expect(resolveErrorStatusCode(new Error('Failed to fetch'))).toBe('offline');
+    expect(
+      resolveErrorStatusCode(
+        new Error('Failed to fetch dynamically imported module: https://crm.pc911itglobal.com/assets/PosView-DFA0Rp-L.js'),
+      ),
+    ).toBe(503);
+    expect(isDynamicImportError(new Error('Failed to fetch dynamically imported module: /assets/x.js'))).toBe(true);
+    expect(isDynamicImportError(new Error('Importing a module script failed.'))).toBe(true);
+    expect(isDynamicImportError(new Error('Failed to fetch'))).toBe(false);
     expect(resolveErrorStatusCode(new Error('Boom'))).toBe(500);
   });
 
