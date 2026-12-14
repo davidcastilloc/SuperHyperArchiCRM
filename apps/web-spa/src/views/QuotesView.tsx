@@ -8,6 +8,7 @@ import { formatBpsPercent } from '../lib/catalogHelpers';
 import { useEffectiveCommerce, useLocale, useMarketProfile } from '../lib/marketProfile';
 import { QuoteInspectorCard, type QuoteRowItem } from './QuoteInspectorCard';
 import {
+  defaultRateMicrosForCurrency,
   formatMinorToInput,
   formatMinorUnits,
   INPUT_CLS,
@@ -110,7 +111,7 @@ export function QuotesView({ vocabulary, rpc }: Phase2ViewProps) {
   const convertedCount = ordersCountQuery.data?.items.length ?? 0;
   const parties = partiesQuery.data?.items ?? [];
   const products = productsQuery.data?.items ?? [];
-  const rateMicros = rateQuery.data?.rate?.rateMicros ?? 54_750_000;
+  const rateMicros = rateQuery.data?.rate?.rateMicros ?? defaultRateMicrosForCurrency(secondaryCurrency);
   const kpis = useMemo(() => computeQuotesKpis(items, convertedCount), [items, convertedCount]);
   const selectedQuote = items.find((q) => q.id === selectedId) ?? items[0] ?? null;
 
@@ -141,7 +142,7 @@ export function QuotesView({ vocabulary, rpc }: Phase2ViewProps) {
         <div className="space-y-0.5 text-right font-mono tabular-nums">
           <p className="text-xs font-semibold">{formatMinorUnits(q.grandTotalMinor, q.currency)}</p>
           {isDualCurrency && q.currency === 'USD' ? (
-            <p className="text-[11px] text-muted-foreground">{formatMinorUnits(usdToVesMinor(q.grandTotalMinor, rateMicros), secondaryCurrency)}</p>
+            <p className="text-[11px] text-muted-foreground">{rateMicros !== null ? formatMinorUnits(usdToVesMinor(q.grandTotalMinor, rateMicros), secondaryCurrency) : '—'}</p>
           ) : null}
         </div>
       ),

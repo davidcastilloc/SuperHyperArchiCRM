@@ -238,14 +238,14 @@ function createWorkerApp(
     )
     .all('/mcp', async (c) => {
       const requestId = c.req.header('X-Request-Id') ?? crypto.randomUUID();
+      const server = await buildMcpServerForRequest(
+        c.env,
+        c.req.raw.headers,
+        profileLoader,
+        requestId,
+      );
       const handler = createMcpHandler(
-        () =>
-          buildMcpServerForRequest(
-            c.env,
-            c.req.raw.headers,
-            profileLoader,
-            requestId,
-          ),
+        () => server,
         {
           route: '/mcp',
           corsOptions: false,

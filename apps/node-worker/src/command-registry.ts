@@ -17,6 +17,7 @@ import { iamModule } from '@shac/mod-iam';
 import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { z } from 'zod';
+import { authenticateCfAccessRequest } from './cf-access-auth.js';
 import type { CorsEnv } from './cors.js';
 import { aiKbUpsertCommand } from './ai-kb-routes.js';
 import { PHASE7_COMMANDS } from './phase7-registry.js';
@@ -38,6 +39,9 @@ export interface WorkerEnv extends CorsEnv {
   AI?: WorkersAiBinding;
   JWT_PUBLIC_KEY_JWK?: string;
   LICENSE_HMAC_SECRET?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
+  CF_ACCESS_JWKS_JSON?: string;
 }
 
 export type HonoEnv = { Bindings: WorkerEnv };
@@ -90,6 +94,18 @@ export function hasPermission(perms: readonly string[], requiredPermission: stri
   return false;
 }
 
+export function hasExplicitAuthHeader(h: Headers): boolean {
+  return Boolean(h.get('Authorization') || h.get('X-API-Key') || h.get('X-Delegation-Pin') || h.get('Cf-Access-Jwt-Assertion'));
+}
+
+export async function resolveWorkerActor(env: WorkerEnv, rawHeaders: Headers, profile: TenantMarketProfile): Promise<AuthenticatedActor> {
+  if (rawHeaders.get('Authorization') || rawHeaders.get('X-API-Key') || rawHeaders.get('X-Delegation-Pin')) {
+    return authenticateRequest(normalizeAuthHeaders(rawHeaders), env.SESSION_KV, parsePublicKeyJwk(env.JWT_PUBLIC_KEY_JWK));
+  }
+  if (rawHeaders.get('Cf-Access-Jwt-Assertion')) return authenticateCfAccessRequest(env, rawHeaders, profile);
+  throw new AppError('UNAUTHORIZED', 401, 'Missing Bearer token, delegation PIN, or Cloudflare Access JWT');
+}
+
 export async function authenticateWorkerActor(
   env: WorkerEnv,
   rawHeaders: Headers,
@@ -102,11 +118,7 @@ export async function authenticateWorkerActor(
   if (!(options?.allowAiCopilotEntitlement && profile.entitlements.aiCopilotEnabled)) {
     enforceModuleGate(profile, moduleId);
   }
-  const actor = await authenticateRequest(
-    normalizeAuthHeaders(rawHeaders),
-    env.SESSION_KV,
-    parsePublicKeyJwk(env.JWT_PUBLIC_KEY_JWK),
-  );
+  const actor = await resolveWorkerActor(env, rawHeaders, profile);
   if (!hasPermission(actor.perms, requiredPermission)) {
     throw new AppError('FORBIDDEN', 403, `Missing required permission: ${requiredPermission}`);
   }

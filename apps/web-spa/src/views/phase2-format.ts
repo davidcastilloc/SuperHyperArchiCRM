@@ -129,6 +129,16 @@ export async function readApiError(res: {
   }
 }
 
+/** Default rate micros fallback only applies to VES; other currencies return null until configured in D1. */
+export function defaultRateMicrosForCurrency(secondaryCurrency: string): number | null {
+  return secondaryCurrency === 'VES' ? 54_750_000 : null;
+}
+
+/** Default rate input string scoped cleanly per secondary currency. */
+export function defaultRateInputForCurrency(secondaryCurrency: string): string {
+  return secondaryCurrency === 'VES' ? '54.75' : '1.00';
+}
+
 /** Parses human decimal FX rate ('54.75') into integer micros (54_750_000). */
 export function parseRateToMicros(raw: string): number {
   const clean = raw.trim().replace(',', '.');

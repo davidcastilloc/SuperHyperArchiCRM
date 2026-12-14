@@ -13,7 +13,7 @@ import {
 } from './CatalogProductFormPanel';
 import { CatalogSkuInspectorCard } from './CatalogSkuInspectorCard';
 import { buildCatalogTableColumns } from './catalogTableColumns';
-import { INPUT_CLS, parseRateToMicros, readApiError, SELECT_CLS, type Phase2ViewProps } from './phase2-format';
+import { defaultRateInputForCurrency, INPUT_CLS, parseRateToMicros, readApiError, SELECT_CLS, type Phase2ViewProps } from './phase2-format';
 
 type FilterChipId = 'all' | 'tax_16' | 'tax_8' | 'tax_0' | 'fefo';
 
@@ -39,7 +39,7 @@ export function CatalogView({ rpc }: Phase2ViewProps) {
   const [showForm, setShowForm] = useState(false);
   const [showCsv, setShowCsv] = useState(false);
   const [editingProduct, setEditingProduct] = useState<CatalogProductItem | null>(null);
-  const [rateInput, setRateInput] = useState('54.75');
+  const [rateInput, setRateInput] = useState(() => defaultRateInputForCurrency(secondaryCurrency));
   const [rateDirty, setRateDirty] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

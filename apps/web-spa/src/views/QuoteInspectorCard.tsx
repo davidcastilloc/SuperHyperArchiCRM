@@ -33,7 +33,7 @@ export function QuoteInspectorCard({
   branchName: string;
   isDualCurrency: boolean;
   secondaryCurrency: string;
-  rateMicros: number;
+  rateMicros: number | null;
   copiedOrder: string | null;
   onCopyLink: (orderNumber: string) => void;
   onConverted: (orderNumber: string) => void;
@@ -83,7 +83,7 @@ export function QuoteInspectorCard({
         </p>
         {isDualCurrency && quote.currency === 'USD' ? (
           <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-            Equiv.: {formatMinorUnits(usdToVesMinor(quote.grandTotalMinor, rateMicros), secondaryCurrency)}
+            Equiv.: {rateMicros !== null ? formatMinorUnits(usdToVesMinor(quote.grandTotalMinor, rateMicros), secondaryCurrency) : '—'}
           </p>
         ) : null}
         <a

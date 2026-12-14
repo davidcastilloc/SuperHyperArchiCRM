@@ -10,7 +10,7 @@ import { getPosStrings } from '../lib/posLocale';
 import { computeDynamicTaxBreakdownMinor, computePreTaxTipMinor, computeTenderSurchargeMinor, createPaymentMethodDraftsFromConfig, DEMO_POS_SKUS, type PosPaymentMethodDraft } from '../lib/posTaxAndTender';
 import { findProductByScanCode, useDebouncedValue, useGlobalBarcodeHid } from '../lib/usePosScanner';
 import { buildDefaultPosCustomer, loadPersistedPosState, savePersistedPosState, usePosShiftAndCheckout } from '../lib/usePosShiftAndCheckout';
-import { formatMinorToInput, parseMajorToMinor, parseRateToMicros, readApiError, usdToVesMinor, type Phase2ViewProps } from './phase2-format';
+import { defaultRateInputForCurrency, formatMinorToInput, parseMajorToMinor, parseRateToMicros, readApiError, usdToVesMinor, type Phase2ViewProps } from './phase2-format';
 import { PosCameraScannerModal } from './PosCameraScannerModal';
 import { PosCashClosingModal } from './PosCashClosingModal';
 import { PosConfirmReceiptModal, type PosSelectedCustomer } from './PosConfirmReceiptModal';
@@ -44,7 +44,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const [taxExemptCertRef, setTaxExemptCertRef] = useState('');
   const [tipBps, setTipBps] = useState(0);
   const [customTipInput, setCustomTipInput] = useState('');
-  const [rateInput, setRateInput] = useState('54.75');
+  const [rateInput, setRateInput] = useState(() => defaultRateInputForCurrency(effective.secondaryCurrency ?? effective.currency.baseCurrency));
   const [rateUnlocked, setRateUnlocked] = useState(false);
   const [cart, setCart] = useState<PosCartLine[]>(() => initialPersisted?.cart ?? []);
   const [usdInput, setUsdInput] = useState('0.00');
