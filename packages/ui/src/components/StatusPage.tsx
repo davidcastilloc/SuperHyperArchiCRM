@@ -131,7 +131,7 @@ const PRESETS: Record<StatusPageCode, StatusPreset> = {
 };
 
 const DYNAMIC_IMPORT_ERR_RE =
-  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError|Unable to preload CSS/i;
+  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError|Unable to preload CSS|Loading chunk|Failed to load module script/i;
 
 /** Detects Vite/ESM stale hashed chunk import failures after a deploy. */
 export function isDynamicImportError(error: unknown): boolean {
