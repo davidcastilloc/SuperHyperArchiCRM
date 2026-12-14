@@ -9,12 +9,21 @@ const COMMENT_PREFIX_RE = /^(?:\s*(?:\/\/[^\r\n]*|\/\*[\s\S]*?\*\/))*\s*/;
 export const PURE_GREETING_RE =
   /^(?:¡?\s*)?(?:hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|buenas|hey|hi|hello|saludos|qu[eé]\s+tal|good\s+(?:morning|afternoon|evening))[\s!.,¿?]*$/i;
 
-const EN_HINT_RE = /\b(?:what|how|show|list|create|update|open|go\s+to|find|search|top|best|sales|customers|orders|products|inventory)\b/i;
+const EN_HINT_RE = /\b(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|what|how|show|list|create|update|open|go\s+to|find|search|top|best|sales|customers|orders|products|inventory)\b/i;
 const ES_HINT_RE = /[áéíóúñ¿¡]|\b(?:hola|cuales|cuáles|donde|dónde|llévame|llevame|ir\s+a|abre|abrir|crea|crear|muestra|lista|productos|ventas|clientes|ordenes|órdenes|mas\s+vendidos|más\s+vendidos|correo|cotizacion|cotización)\b/i;
 
 /** Returns true only for pure small-talk greetings (never operational queries or writes). */
 export function isPureGreeting(prompt: string): boolean {
   return PURE_GREETING_RE.test(prompt.trim());
+}
+
+/** Deterministic localized greeting for pure small-talk turns (zero LLM calls). */
+export function buildPureGreetingReply(prompt: string, displayName: string, routePath: string): string {
+  const safeName = displayName.trim() || 'Clippy Operativo';
+  if (detectStaffPromptLang(prompt) === 'en') {
+    return `Hi! I'm ${safeName} (at ${routePath}). How can I help you today with customers, catalog, sales, or navigation?`;
+  }
+  return `¡Hola! Soy ${safeName} (en ${routePath}). ¿En qué te ayudo hoy con tus clientes, catálogo, ventas o navegación?`;
 }
 
 /** Infers Spanish vs English from the staff user prompt for non-LLM operational fallbacks. */

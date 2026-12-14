@@ -67,6 +67,8 @@ describe('ADR-118 P1 StaffCopilotAgent operational reliability (no silent greeti
     );
     expect(out1.replyText).not.toContain('¡Hola! Soy Clippy Operativo');
     expect(out1.replyText).toContain('ventas');
+    expect(Number((directRun.mock.calls[0]?.[1] as Record<string, unknown> | undefined)?.max_tokens ?? 0)).toBeGreaterThanOrEqual(768);
+    expect(Number((directRun.mock.calls[1]?.[1] as Record<string, unknown> | undefined)?.max_tokens ?? 0)).toBeGreaterThanOrEqual(1024);
 
     const bareAwaitRun = vi.fn()
       .mockResolvedValueOnce({
@@ -148,14 +150,23 @@ describe('ADR-118 P1 StaffCopilotAgent operational reliability (no silent greeti
     expect(outEmpty.replyText).toMatch(/reintent|procesar/i);
     warnSpy.mockRestore();
 
-    const greetRun = vi.fn().mockResolvedValue({ response: '' });
+    const greetRun = vi.fn().mockResolvedValue({ response: "I'm happy to help you, but I don't see a specific question." });
     const greetOut = await executeStaffCopilotTurn(
       { ...env, AI: { run: greetRun }, AI_GATEWAY_ID: 'shac-gw' },
       profile,
       INITIAL_STATE,
       { ...baseInput, prompt: 'hola' },
     );
-    expect(greetRun).toHaveBeenCalledTimes(1);
+    expect(greetRun).toHaveBeenCalledTimes(0);
     expect(greetOut.replyText).toContain('¡Hola! Soy Clippy Operativo');
+
+    const enGreetOut = await executeStaffCopilotTurn(
+      { ...env, AI: { run: greetRun }, AI_GATEWAY_ID: 'shac-gw' },
+      profile,
+      INITIAL_STATE,
+      { ...baseInput, prompt: 'hello' },
+    );
+    expect(greetRun).toHaveBeenCalledTimes(0);
+    expect(enGreetOut.replyText).toContain("Hi! I'm Clippy Operativo");
   });
 });

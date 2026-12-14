@@ -16,10 +16,10 @@ const ALLOWLIST = new Set<string>(CUSTOMER_PUBLIC_TOOL_NAMES);
 
 const ES_CUST_RE =
   /[áéíóúñ¿¡]|\b(?:hola|buenos|buenas|necesito|quiero|hablar|asesor|humano|soporte|ayuda|caso|por\s+favor|gracias|pedido|precio|producto|cotizaci[oó]n|disponible|env[ií]o|sucursal|para|con|una|que|como)\b/i;
-const EN_HANDOFF_BOILERPLATE_RE =
-  /\b(?:your\s+case|has\s+been\s+escalated|human\s+advisor|human\s+representative|support\s+team|assisted\s+shortly|will\s+contact\s+you)\b/i;
 const ES_HANDOFF_CONFIRMED_RE =
   /\b(?:tu\s+caso|tu\s+solicitud|ha\s+sido\s+escalad|asesor\s+humano|equipo\s+de\s+soporte)\b/i;
+const EN_HANDOFF_CONFIRMED_RE =
+  /\b(?:escalat|human\s+advisor|human\s+representative|support\s+team|team\s+will\s+review|contact\s+you)\b/i;
 
 /** Detects Spanish vs English customer prompt after stripping optional worker `[Context: ...]` prefix. */
 export function detectCustomerLanguage(rawText: string): 'es' | 'en' {
@@ -30,12 +30,12 @@ export function detectCustomerLanguage(rawText: string): 'es' | 'en' {
 function normalizeHandoffReply(replyText: string, lang: 'es' | 'en'): string {
   const trimmed = replyText.trim();
   if (lang === 'es') {
-    if (!trimmed || (EN_HANDOFF_BOILERPLATE_RE.test(trimmed) && !ES_HANDOFF_CONFIRMED_RE.test(trimmed))) {
+    if (!trimmed || !ES_HANDOFF_CONFIRMED_RE.test(trimmed)) {
       return 'Tu solicitud ha sido escalada a un asesor humano. Nuestro equipo revisará tu caso y te contactará a la brevedad.';
     }
     return replyText;
   }
-  if (!trimmed) {
+  if (!trimmed || !EN_HANDOFF_CONFIRMED_RE.test(trimmed)) {
     return 'Your request has been escalated to a human advisor. Our team will review your case and contact you shortly.';
   }
   return replyText;
@@ -192,8 +192,10 @@ export async function executeCustomerConciergeTurn(input: CustomerConciergeTurnI
   let [inputTokens, outputTokens, estimatedCostMinor] = [0, 0, 0];
   let replyText = '';
 
+  let handoffEscalated = false;
+
   for (let step = 0; step <= MAX_PUBLIC_TOOL_CALLS; step += 1) {
-    const allowTools = executedTools.length < MAX_PUBLIC_TOOL_CALLS;
+    const allowTools = !handoffEscalated && executedTools.length < MAX_PUBLIC_TOOL_CALLS;
     const resp = await callAdapterSafe(adapter, {
       modelId, messages, tools: allowTools ? toolkit.definitions : undefined,
       maxOutputTokens: PUBLIC_MAX_OUTPUT_TOKENS, temperature: 0.2, apiKey: input.apiKey,
@@ -206,9 +208,10 @@ export async function executeCustomerConciergeTurn(input: CustomerConciergeTurnI
     messages.push({ role: 'assistant', content: resp.content, toolCalls: resp.toolCalls });
     let ranValid = 0;
     for (const tc of resp.toolCalls) {
-      if (!ALLOWLIST.has(tc.name) || executedTools.length >= MAX_PUBLIC_TOOL_CALLS) {
+      if (!ALLOWLIST.has(tc.name) || executedTools.length >= MAX_PUBLIC_TOOL_CALLS || (tc.name === 'handoff_escalate' && handoffEscalated)) {
         ignoredToolNames.push(tc.name);
-        messages.push({ role: 'tool', toolCallId: tc.id, content: frameUntrustedToolOutput(tc.name, { ignored: true, reason: ALLOWLIST.has(tc.name) ? 'MAX_PUBLIC_TOOL_CALLS_REACHED' : 'PUBLIC_TOOL_NOT_ALLOWED' }) });
+        const reason = !ALLOWLIST.has(tc.name) ? 'PUBLIC_TOOL_NOT_ALLOWED' : tc.name === 'handoff_escalate' && handoffEscalated ? 'HANDOFF_ALREADY_ESCALATED' : 'MAX_PUBLIC_TOOL_CALLS_REACHED';
+        messages.push({ role: 'tool', toolCallId: tc.id, content: frameUntrustedToolOutput(tc.name, { ignored: true, reason }) });
         continue;
       }
       let result: unknown;
@@ -216,6 +219,7 @@ export async function executeCustomerConciergeTurn(input: CustomerConciergeTurnI
       catch (err) { result = { ok: false, error: err instanceof Error ? err.message : 'Tool error' }; }
       const framedOutput = frameUntrustedToolOutput(tc.name, result);
       executedTools.push({ toolCallId: tc.id, name: tc.name as CustomerPublicToolName, result, framedOutput });
+      if (tc.name === 'handoff_escalate') handoffEscalated = true;
       messages.push({ role: 'tool', toolCallId: tc.id, content: framedOutput });
       ranValid += 1;
     }

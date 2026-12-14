@@ -11,9 +11,12 @@ import { z } from 'zod';
 import { ALL_COMMANDS } from './command-registry.js';
 import type { AiAgentPlatformBindings, WorkerLoaderBinding } from './env.js';
 import {
-  buildEmptyTurnRetryReply, detectStaffPromptLang, extractCodemodeSnippet, isPureGreeting,
-  summarizeSandboxResultFallback,
+  buildEmptyTurnRetryReply, buildPureGreetingReply, detectStaffPromptLang, extractCodemodeSnippet,
+  isPureGreeting, summarizeSandboxResultFallback,
 } from './staff-copilot-helpers.js';
+
+const STAFF_TURN_MAX_OUTPUT_TOKENS = 768;
+const STAFF_SYNTHESIS_MAX_OUTPUT_TOKENS = 1024;
 
 interface StaffCopilotTurnSummary {
   readonly promptPreview: string; readonly routeContext: string; readonly modelId: string;
@@ -145,7 +148,9 @@ export async function executeStaffCopilotTurn(
   let hadToolCalls = false;
   let retried = false;
 
-  if (!snippet) {
+  if (!snippet && isPureGreeting(input.prompt)) {
+    replyText = buildPureGreetingReply(input.prompt, input.displayName?.trim() || 'Clippy Operativo', lastRoutePath);
+  } else if (!snippet) {
     const providerId: LlmProviderId = input.providerId ?? input.byokProviderId ?? 'workers-ai';
     apiKey = input.apiKeyEnc
       ? await decryptByokApiKey(input.apiKeyEnc, agentEnv.BYOK_KEK_SECRET ?? '', { tenantId: input.tenantId, orgId: input.orgId, providerId: input.byokProviderId ?? providerId })
@@ -158,7 +163,7 @@ export async function executeStaffCopilotTurn(
     });
     systemPrompt = buildStaffSystemPrompt(input, lastRoutePath, toolset.typesText, profile.activeModules, profile.editionPreset);
     const baseMessages = [{ role: 'system' as const, content: systemPrompt }, ...(input.history ?? []), { role: 'user' as const, content: input.prompt }];
-    let llmResp = await adapter.generateTurn({ modelId, tools: [CODEMODE_TOOL_DEF], temperature: 0.2, messages: baseMessages, ...(apiKey ? { apiKey } : {}) });
+    let llmResp = await adapter.generateTurn({ modelId, tools: [CODEMODE_TOOL_DEF], maxOutputTokens: STAFF_TURN_MAX_OUTPUT_TOKENS, temperature: 0.2, messages: baseMessages, ...(apiKey ? { apiKey } : {}) });
     usage = addUsage(usage, llmResp);
     if (llmResp.modelId) modelId = llmResp.modelId;
     replyText = stripCodeFences(llmResp.content);
@@ -168,7 +173,7 @@ export async function executeStaffCopilotTurn(
     if (!snippet && !replyText && !isPureGreeting(input.prompt)) {
       retried = true;
       llmResp = await adapter.generateTurn({
-        modelId, tools: [CODEMODE_TOOL_DEF], temperature: 0.1, ...(apiKey ? { apiKey } : {}),
+        modelId, tools: [CODEMODE_TOOL_DEF], maxOutputTokens: STAFF_TURN_MAX_OUTPUT_TOKENS, temperature: 0.1, ...(apiKey ? { apiKey } : {}),
         messages: [
           ...baseMessages,
           { role: 'user', content: 'Tu respuesta anterior estuvo vacía. Responde llamando ahora a la herramienta `codemode` con `{ "code": "async () => await codemode.<herramienta>(...)" }` o brinda una respuesta operativa concreta en texto plano.' },
@@ -203,7 +208,7 @@ export async function executeStaffCopilotTurn(
   if (adapter && !input.codeOverride && hadToolCalls && snippet && !sandboxError && !isPureNav && toolset.createdProposals.length === 0) {
     const framedOut = frameUntrustedToolOutput('codemode', { result, ...(logs?.length ? { logs } : {}) }).slice(0, 6000);
     const synth = await adapter.generateTurn({
-      modelId, temperature: 0.2, ...(apiKey ? { apiKey } : {}),
+      modelId, maxOutputTokens: STAFF_SYNTHESIS_MAX_OUTPUT_TOKENS, temperature: 0.2, ...(apiKey ? { apiKey } : {}),
       messages: [
         { role: 'system', content: systemPrompt }, ...(input.history ?? []), { role: 'user', content: input.prompt },
         { role: 'assistant', content: 'Ejecuté la consulta en el CRM.' },
@@ -221,9 +226,7 @@ export async function executeStaffCopilotTurn(
     else if (toolset.createdProposals.length > 0) replyText = `Generé ${toolset.createdProposals.length} propuesta(s) pendiente(s) para aprobación humana.`;
     else if (navigationAction) replyText = `Abriendo ${navigationAction.path}.`;
     else if (snippet && result !== null) replyText = summarizeSandboxResultFallback(result, lang);
-    else if (isPureGreeting(input.prompt)) {
-      replyText = `¡Hola! Soy ${input.displayName?.trim() || 'Clippy Operativo'} (en ${lastRoutePath}). ¿En qué te ayudo hoy con tus clientes, catálogo, ventas o navegación?`;
-    } else {
+    else {
       console.warn('[staff-copilot] empty_turn_fallback', {
         tenantId: input.tenantId, orgId: input.orgId, conversationId: input.conversationId, modelId, route: lastRoutePath, retried,
       });

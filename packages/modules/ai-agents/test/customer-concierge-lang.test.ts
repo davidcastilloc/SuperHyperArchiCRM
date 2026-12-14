@@ -82,4 +82,38 @@ describe('ADR-118 P2 CustomerConciergeAgent handoff_escalate language guard', ()
     expect(out.replyText).not.toContain('has been escalated to a human advisor');
     expect(out.replyText).toMatch(/escalada a un asesor humano/i);
   });
+
+  it('prevents duplicate handoff_escalate calls and enforces explicit Spanish confirmation over generic Spanish filler', async () => {
+    const db = createD1Client(env.DB);
+    const generateTurn = vi.fn<LlmProviderAdapter['generateTurn']>()
+      .mockResolvedValueOnce({
+        content: '',
+        modelId: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+        inputTokens: 20, outputTokens: 12, estimatedCostMinor: 0, finishReason: 'tool_calls',
+        toolCalls: [
+          { id: 'tc_h1', name: 'handoff_escalate', argumentsJson: JSON.stringify({ reason: 'soporte humano', urgency: 'normal' }) },
+          { id: 'tc_h2', name: 'handoff_escalate', argumentsJson: JSON.stringify({ reason: 'soporte humano', urgency: 'normal' }) },
+        ],
+      })
+      .mockResolvedValueOnce({
+        content: 'Gracias por escribirnos, ¿en qué más puedo ayudarte hoy?',
+        modelId: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+        inputTokens: 30, outputTokens: 14, estimatedCostMinor: 0, finishReason: 'stop', toolCalls: [],
+      });
+
+    const out = await executeCustomerConciergeTurn({
+      db,
+      profile: makeTestProfile(),
+      orgId: 'org_1',
+      conversationId: 'qa-retest-concierge-single',
+      userMessage: 'Necesito hablar con un asesor humano',
+      skipQuotaCheck: true,
+      nowSec: NOW,
+      llmAdapter: { providerId: 'workers-ai', generateTurn },
+    });
+
+    expect(out.executedTools.filter((t) => t.name === 'handoff_escalate')).toHaveLength(1);
+    expect(generateTurn.mock.calls[1]?.[0]?.tools).toBeUndefined();
+    expect(out.replyText).toMatch(/escalada a un asesor humano/i);
+  });
 });
