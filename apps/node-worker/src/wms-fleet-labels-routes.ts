@@ -19,6 +19,10 @@ const CycleCountSchema = z.object({
   productId: z.string().min(1),
   measuredValue: z.number().int(),
   normMin: z.number().int().default(0),
+  binCode: z.string().max(48).optional(),
+  lotCode: z.string().max(64).optional(),
+  expectedValue: z.number().int().nonnegative().optional(),
+  varianceValueMinor: z.number().int().optional(),
   status: z.string().min(1).default('completed'),
 });
 
@@ -26,6 +30,7 @@ const FleetDispatchSchema = z.object({
   vehicleCode: z.string().min(1).max(40),
   licensePlate: z.string().min(1).max(32),
   orderId: z.string().min(1).max(80),
+  orderIds: z.array(z.string().min(1).max(80)).max(25).optional(),
   epodRecipientName: z.string().max(120).optional(),
   status: z.string().min(1).default('en_route'),
 });
@@ -37,14 +42,24 @@ const QuickReturnSchema = z.object({
   currency: z.string().length(3).default('USD'),
 });
 
-/** Mounts CSV Bulk Import, Cycle Counts/Adjustments, Fleet ePOD Dispatch, and POS Quick Returns. */
+function parseMetaJson(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Mounts CSV Bulk Import, Cycle Counts/Variance Approval, Multi-Order Fleet Dispatch, and POS Quick Returns. */
 export function createWmsFleetLabelsRoutes(profileLoader: ProfileLoader) {
   return new Hono<HonoEnv>()
     .get('/wms/fleet-and-qc', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'wms', 'wms.inventory.read');
       const [ccRes, fleetRes, retRes] = await c.env.DB.batch([
         c.env.DB.prepare(
-          `SELECT id, warehouse_id, product_id, measured_value, norm_min, status, created_at
+          `SELECT id, warehouse_id, product_id, lot_id, location_id, measured_value, norm_min, status, custom_fields, created_at
            FROM wms_qc_and_cycle_counts WHERE tenant_id = ?1 AND deleted_at IS NULL
            ORDER BY created_at DESC LIMIT 50`,
         ).bind(auth.actor.tenantId),
@@ -59,8 +74,19 @@ export function createWmsFleetLabelsRoutes(profileLoader: ProfileLoader) {
            ORDER BY created_at DESC LIMIT 50`,
         ).bind(auth.actor.tenantId),
       ]);
+      const cycleCounts = ((ccRes?.results ?? []) as Array<Record<string, unknown>>).map((row) => {
+        const cf = parseMetaJson(row.custom_fields as string | null);
+        return {
+          ...row,
+          binCode: (cf.binCode as string | undefined) ?? (row.location_id as string | null) ?? null,
+          lotCode: (cf.lotCode as string | undefined) ?? (row.lot_id as string | null) ?? null,
+          expectedValue: typeof cf.expectedValue === 'number' ? cf.expectedValue : Number(row.norm_min ?? 0),
+          varianceUnits: typeof cf.varianceUnits === 'number' ? cf.varianceUnits : 0,
+          varianceValueMinor: typeof cf.varianceValueMinor === 'number' ? cf.varianceValueMinor : 0,
+        };
+      });
       return c.json({
-        cycleCounts: ccRes?.results ?? [],
+        cycleCounts,
         fleetTrips: fleetRes?.results ?? [],
         quickReturns: retRes?.results ?? [],
       });
@@ -89,12 +115,36 @@ export function createWmsFleetLabelsRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
+      const expectedValue = d.expectedValue ?? d.normMin;
+      const varianceUnits = d.measuredValue - expectedValue;
+      const varianceValueMinor = d.varianceValueMinor ?? 0;
+      const customFields = JSON.stringify({
+        binCode: d.binCode ?? null,
+        lotCode: d.lotCode ?? null,
+        expectedValue,
+        varianceUnits,
+        varianceValueMinor,
+      });
       await c.env.DB.prepare(
         `INSERT INTO wms_qc_and_cycle_counts
-          (id, tenant_id, org_id, record_kind, warehouse_id, product_id, measured_value, norm_min, status, inspector_user_id, created_at, updated_at)
-         VALUES (?1, ?2, ?3, 'cycle_count', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`,
-      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.warehouseId, d.productId, d.measuredValue, d.normMin, d.status, auth.actor.id || 'usr_system', nowSec).run();
-      return c.json({ id, ...d }, 201);
+          (id, tenant_id, org_id, record_kind, warehouse_id, location_id, product_id, lot_id, measured_value, norm_min, items_variance_json, status, inspector_user_id, custom_fields, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'cycle_count', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)`,
+      ).bind(
+        id, auth.actor.tenantId, auth.actor.orgId, d.warehouseId, d.binCode ?? null, d.productId, d.lotCode ?? null,
+        d.measuredValue, expectedValue, JSON.stringify([{ productId: d.productId, varianceUnits, varianceValueMinor }]),
+        d.status, auth.actor.id || 'usr_system', customFields, nowSec,
+      ).run();
+      return c.json({ id, ...d, expectedValue, varianceUnits, varianceValueMinor }, 201);
+    })
+    .post('/wms/cycle-counts/:id/approve', async (c) => {
+      const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'wms', 'wms.inventory.write');
+      const id = c.req.param('id').trim();
+      const nowSec = Math.floor(Date.now() / 1000);
+      const res = await c.env.DB.prepare(
+        `UPDATE wms_qc_and_cycle_counts SET status = 'adjusted', updated_at = ?1 WHERE id = ?2 AND tenant_id = ?3 AND deleted_at IS NULL`,
+      ).bind(nowSec, id, auth.actor.tenantId).run();
+      if ((res.meta?.changes ?? 0) === 0) throw new AppError('NOT_FOUND', 404, 'Cycle count not found');
+      return c.json({ ok: true, id, status: 'adjusted' });
     })
     .post('/wms/fleet-dispatch', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'wms', 'wms.inventory.write');
@@ -103,12 +153,13 @@ export function createWmsFleetLabelsRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
+      const manifestOrderRef = d.orderIds && d.orderIds.length > 0 ? d.orderIds.join(', ') : d.orderId.trim();
       await c.env.DB.prepare(
         `INSERT INTO wms_fleet_and_deliveries
           (id, tenant_id, org_id, record_kind, vehicle_code, license_plate, order_id, epod_recipient_name, status, departed_at, created_at, updated_at)
          VALUES (?1, ?2, ?3, 'delivery_trip', ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)`,
-      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.vehicleCode.trim(), d.licensePlate.trim().toUpperCase(), d.orderId.trim(), d.epodRecipientName ?? null, d.status, nowSec).run();
-      return c.json({ id, ...d }, 201);
+      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.vehicleCode.trim(), d.licensePlate.trim().toUpperCase(), manifestOrderRef, d.epodRecipientName ?? null, d.status, nowSec).run();
+      return c.json({ id, ...d, orderId: manifestOrderRef }, 201);
     })
     .post('/pos/returns-quick', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'pos', 'pos.sales.write');

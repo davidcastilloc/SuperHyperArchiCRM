@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ReceiptText, RotateCcw, Warehouse } from 'lucide-react';
+import { CheckCircle2, PackageCheck, ReceiptText, RotateCcw, Warehouse } from 'lucide-react';
 import { useState } from 'react';
 import { StatusBadge, ThermalReceiptModal } from '@shac/ui';
-import { getB2bMeshStrings } from '../lib/b2bMeshLocale';
 import { classifyOrderChannel, resolveFulfillmentStep } from '../lib/b2bMeshHelpers';
+import { getB2bMeshStrings } from '../lib/b2bMeshLocale';
 import { formatMinorUnits, readApiError, type Phase2ViewProps } from './phase2-format';
 
 export interface SalesOrderRowItem {
@@ -23,7 +23,7 @@ export interface SalesOrderRowItem {
   createdAt: number;
 }
 
-/** Right-hand 320px sticky inspector for Stitch 7C Sales Orders console. */
+/** Right-hand 320px sticky inspector for Stitch 7C Sales Orders console with direct Picking link & ticket reprint. */
 export function OrderInspectorCard({
   rpc, locale, order, partyFallback, statusLabel, statusTone, onNavigate, onUpdated, onError,
 }: {
@@ -115,8 +115,8 @@ export function OrderInspectorCard({
         <button type="button" onClick={() => onNavigate('/wms')} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover">
           <Warehouse className="size-3.5" /><span className="truncate">{s.openWms}</span>
         </button>
-        <button type="button" onClick={() => onNavigate('/pos')} className="inline-flex h-9 items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted">
-          <span className="truncate">{s.newPosSale}</span>
+        <button type="button" onClick={() => onNavigate(`/wms?tab=picking&order=${encodeURIComponent(order.orderNumber)}`)} className="inline-flex h-9 items-center justify-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20">
+          <PackageCheck className="size-3.5" /><span className="truncate">Generar Picking</span>
         </button>
       </div>
 
@@ -129,26 +129,23 @@ export function OrderInspectorCard({
         </button>
       </div>
 
-      {order.status !== 'cancelled' ? (
-        <button type="button" disabled={transitionMutation.isPending} onClick={() => transitionMutation.mutate('cancel')} className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-destructive/40 bg-background px-2 text-xs font-medium text-destructive hover:bg-destructive/10">
-          <RotateCcw className="size-3.5" /><span>Devolución / Reembolso</span>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => onNavigate('/pos')} className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted">
+          <span className="truncate">{s.newPosSale}</span>
         </button>
-      ) : null}
+        {order.status !== 'cancelled' ? (
+          <button type="button" disabled={transitionMutation.isPending} onClick={() => transitionMutation.mutate('cancel')} className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-destructive/40 bg-background px-2 text-xs font-medium text-destructive hover:bg-destructive/10">
+            <RotateCcw className="size-3.5" /><span className="truncate">Devolución / Reembolso</span>
+          </button>
+        ) : <div />}
+      </div>
 
       <ThermalReceiptModal
-        open={receiptOpen}
-        onClose={() => setReceiptOpen(false)}
-        locale={locale}
+        open={receiptOpen} onClose={() => setReceiptOpen(false)} locale={locale}
         receipt={{
-          storeName: 'SuperHyperArchiCRM · Sucursal',
-          orderNumber: order.orderNumber,
-          cashierName: order.partyName ?? partyFallback,
-          currencyCode: order.currency,
-          lines: orderLines.length > 0
-            ? orderLines.map((l) => ({ title: l.name, qty: l.qty, lineTotalMinor: l.lineTotalMinor }))
-            : [{ title: order.orderNumber, qty: 1, lineTotalMinor: order.grandTotalMinor }],
-          grandTotalMinor: order.grandTotalMinor,
-          kickCashDrawer: false,
+          storeName: 'SuperHyperArchiCRM · Sucursal', orderNumber: order.orderNumber, cashierName: order.partyName ?? partyFallback, currencyCode: order.currency,
+          lines: orderLines.length > 0 ? orderLines.map((l) => ({ title: l.name, qty: l.qty, lineTotalMinor: l.lineTotalMinor })) : [{ title: order.orderNumber, qty: 1, lineTotalMinor: order.grandTotalMinor }],
+          grandTotalMinor: order.grandTotalMinor, kickCashDrawer: false,
         }}
       />
     </aside>

@@ -43,7 +43,12 @@ export interface PosTenderModalProps {
 
 const QUICK_BILLS_MINOR = [100, 500, 1000, 2000, 5000, 10000] as const;
 
-/** Step 1 Adaptive Multi-Method Tender Modal with Optional Pre-Tax Tips & Per-Method Surcharges (Stitch 3F). */
+function isNonCashMethodKey(key: PosPaymentMethodKey): boolean {
+  const upper = String(key).toUpperCase();
+  return !upper.includes('CASH') && !upper.includes('EFECTIVO');
+}
+
+/** Step 1 Adaptive Multi-Method Tender Modal with Optional Reference/Batch, Tips & Surcharges (Stitch 3F). */
 export function PosTenderModal({
   open, onClose, totalUsdMinor, rateMicros, onUsdChange, onVesChange, onConfirmCheckout, submitting,
   methods: controlledMethods, onChangeMethods, onConfirmPaymentStep,
@@ -62,9 +67,7 @@ export function PosTenderModal({
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) onClose();
-    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !submitting) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, submitting, onClose]);
@@ -148,9 +151,7 @@ export function PosTenderModal({
                 Subtotal {fmtBase(resolvedSubtotalExclTax)} · {locale === 'en' ? 'Tax' : 'IVA'} {fmtBase(taxTotalMinor ?? 0)}
               </span>
             ) : null}
-            <button type="button" disabled={submitting} onClick={onClose} aria-label={t.cancelBtn} className="rounded-md p-1 text-muted-foreground hover:bg-muted disabled:opacity-40">
-              <X className="size-4" />
-            </button>
+            <button type="button" disabled={submitting} onClick={onClose} aria-label={t.cancelBtn} className="rounded-md p-1 text-muted-foreground hover:bg-muted disabled:opacity-40"><X className="size-4" /></button>
           </div>
         </div>
 
@@ -158,14 +159,8 @@ export function PosTenderModal({
           <div className="flex flex-col justify-between gap-2">
             {effective.commerce.tipping.enabled ? (
               <PosTipSelectorStrip
-                tipping={effective.commerce.tipping}
-                subtotalExclTaxMinor={resolvedSubtotalExclTax}
-                baseCurrency={baseCurrency}
-                selectedTipBps={activeTipBps}
-                customTipInput={activeCustomTip}
-                onSelectTipBps={handleSelectTipBps}
-                onChangeCustomTip={handleChangeCustomTip}
-                strings={t}
+                tipping={effective.commerce.tipping} subtotalExclTaxMinor={resolvedSubtotalExclTax} baseCurrency={baseCurrency}
+                selectedTipBps={activeTipBps} customTipInput={activeCustomTip} onSelectTipBps={handleSelectTipBps} onChangeCustomTip={handleChangeCustomTip} strings={t}
               />
             ) : null}
 
@@ -182,6 +177,7 @@ export function PosTenderModal({
                 const isFocused = activeKey === m.key;
                 const minorVal = parseMajorToMinor(m.amountInput);
                 const secEquiv = showDual && m.currency === baseCurrency ? usdToVesMinor(minorVal, rateMicros) : 0;
+                const showRefInput = m.enabled && (m.reference !== undefined || m.requiresReference || isNonCashMethodKey(m.key));
                 return (
                   <div key={m.key} className={`rounded-lg border p-2 transition-colors ${isFocused ? 'border-primary bg-primary/5' : m.enabled ? 'border-border bg-background' : 'border-border/70 bg-muted/20'}`}>
                     <div className="flex items-center gap-2">
@@ -189,16 +185,21 @@ export function PosTenderModal({
                       <button type="button" onClick={() => setActiveKey(m.key)} className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-left text-xs font-bold text-foreground">
                         <span className="truncate">{m.label}</span>
                         {(m.tenderTaxBps ?? 0) > 0 ? (
-                          <span className="rounded border border-status-warning-border bg-status-warning-bg px-1.5 py-0.5 font-mono text-[11px] font-bold text-status-warning-text tabular-nums">
-                            {m.tenderTaxLabel ?? `+${formatBpsLabel(m.tenderTaxBps!)}%`}
-                          </span>
+                          <span className="rounded border border-status-warning-border bg-status-warning-bg px-1.5 py-0.5 font-mono text-[11px] font-bold text-status-warning-text tabular-nums">{m.tenderTaxLabel ?? `+${formatBpsLabel(m.tenderTaxBps!)}%`}</span>
                         ) : null}
                         {showDual && secondaryCurrency && m.currency === baseCurrency && minorVal > 0 ? (
                           <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">(≈ {formatMinorUnits(secEquiv, secondaryCurrency)})</span>
                         ) : null}
                       </button>
-                      {(m.reference !== undefined || m.requiresReference) && m.enabled ? (
-                        <input type="text" value={m.reference ?? ''} onChange={(e) => updateMethodRef(m.key, e.target.value)} placeholder={t.referencePlaceholder} aria-label={`${t.referencePlaceholder} ${m.label}`} className="h-8 w-20 rounded border border-input bg-background px-1.5 font-mono text-[11px]" />
+                      {showRefInput ? (
+                        <input
+                          type="text"
+                          value={m.reference ?? ''}
+                          onChange={(e) => updateMethodRef(m.key, e.target.value)}
+                          placeholder={locale === 'en' ? 'Ref / Batch' : 'Ref / Lote (opc.)'}
+                          aria-label={`${t.referencePlaceholder} ${m.label}`}
+                          className="h-8 w-24 rounded border border-input bg-background px-1.5 font-mono text-[11px]"
+                        />
                       ) : null}
                       <input type="text" aria-label={m.label} value={m.amountInput} onFocus={() => setActiveKey(m.key)} onChange={(e) => updateMethodAmount(m.key, e.target.value)} className={`${INPUT_CLS} h-8 w-24 text-right font-mono text-xs font-bold tabular-nums`} />
                       <button type="button" onClick={() => fillMethodRestante(m.key)} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 font-mono text-[11px] font-bold text-primary hover:bg-primary/20">
@@ -218,21 +219,9 @@ export function PosTenderModal({
             ) : null}
 
             <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-xs tabular-nums">
-              <div>
-                <span className="block text-[11px] text-muted-foreground">{t.paidLabel}</span>
-                <span className="font-bold text-foreground">{fmtBase(summary.totalPaidUsdEquivMinor)}</span>
-                {showDual && secondaryCurrency ? <span className="block text-[11px] text-muted-foreground">{formatMinorUnits(summary.totalPaidVesEquivMinor, secondaryCurrency)}</span> : null}
-              </div>
-              <div>
-                <span className="block text-[11px] text-muted-foreground">{t.remainingLabel}</span>
-                <span className={`font-bold ${summary.remainingUsdMinor > 0 ? 'text-status-warning-text' : 'text-status-success-text'}`}>{fmtBase(summary.remainingUsdMinor)}</span>
-                {showDual && secondaryCurrency ? <span className="block text-[11px] text-muted-foreground">{formatMinorUnits(summary.remainingVesMinor, secondaryCurrency)}</span> : null}
-              </div>
-              <div>
-                <span className="block text-[11px] text-muted-foreground">{t.changeLabel}</span>
-                <span className="font-bold text-status-success-text">{fmtBase(summary.changeUsdMinor)}</span>
-                {showDual && secondaryCurrency ? <span className="block text-[11px] text-status-success-text">{formatMinorUnits(summary.changeVesMinor, secondaryCurrency)}</span> : null}
-              </div>
+              <div><span className="block text-[11px] text-muted-foreground">{t.paidLabel}</span><span className="font-bold text-foreground">{fmtBase(summary.totalPaidUsdEquivMinor)}</span>{showDual && secondaryCurrency ? <span className="block text-[11px] text-muted-foreground">{formatMinorUnits(summary.totalPaidVesEquivMinor, secondaryCurrency)}</span> : null}</div>
+              <div><span className="block text-[11px] text-muted-foreground">{t.remainingLabel}</span><span className={`font-bold ${summary.remainingUsdMinor > 0 ? 'text-status-warning-text' : 'text-status-success-text'}`}>{fmtBase(summary.remainingUsdMinor)}</span>{showDual && secondaryCurrency ? <span className="block text-[11px] text-muted-foreground">{formatMinorUnits(summary.remainingVesMinor, secondaryCurrency)}</span> : null}</div>
+              <div><span className="block text-[11px] text-muted-foreground">{t.changeLabel}</span><span className="font-bold text-status-success-text">{fmtBase(summary.changeUsdMinor)}</span>{showDual && secondaryCurrency ? <span className="block text-[11px] text-status-success-text">{formatMinorUnits(summary.changeVesMinor, secondaryCurrency)}</span> : null}</div>
             </div>
           </div>
 
@@ -249,16 +238,9 @@ export function PosTenderModal({
             </div>
 
             <PosVirtualKeypad
-              value={activeMethod.amountInput}
-              replaceOnFirstInput={true}
-              submitLabel={locale === 'en' ? 'Apply' : 'Aplicar'}
+              value={activeMethod.amountInput} replaceOnFirstInput={true} submitLabel={locale === 'en' ? 'Apply' : 'Aplicar'}
               onChange={(next) => updateMethodAmount(activeMethod.key, next)}
-              onSubmit={() => {
-                if (canConfirmTender && !submitting) {
-                  if (onConfirmPaymentStep) onConfirmPaymentStep();
-                  else onConfirmCheckout();
-                }
-              }}
+              onSubmit={() => { if (canConfirmTender && !submitting) { if (onConfirmPaymentStep) onConfirmPaymentStep(); else onConfirmCheckout(); } }}
             />
 
             <div className="space-y-1.5">
@@ -266,8 +248,7 @@ export function PosTenderModal({
                 <CheckCircle2 className="size-4" /><span>{t.confirmStep1Btn}</span><ArrowRight className="size-3.5" />
               </button>
               <button type="button" disabled={submitting || !canConfirmTender} onClick={onConfirmCheckout} className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-bold text-primary hover:bg-primary/20 disabled:opacity-45">
-                <Zap className="size-3.5" />
-                <span>{submitting ? strings.confirm.processingBtn : `${t.expressCheckoutBtn} (${effective.commerce.localization.anonymousCustomerLabel})`}</span>
+                <Zap className="size-3.5" /><span>{submitting ? strings.confirm.processingBtn : `${t.expressCheckoutBtn} (${effective.commerce.localization.anonymousCustomerLabel})`}</span>
               </button>
             </div>
           </div>

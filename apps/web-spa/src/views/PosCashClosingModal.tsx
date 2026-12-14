@@ -28,20 +28,25 @@ export {
   type DenomCountsByCurrency,
 };
 
-/** Resolves a safe active tab when branch/region currency configuration changes. */
-export function resolveClosingActiveTab(
-  activeTab: string,
-  activeCurrencies: readonly string[],
-  activeBase: string,
-): string {
-  return activeTab === '__lump_sum__' || activeCurrencies.includes(activeTab)
-    ? activeTab
-    : (activeCurrencies[0] ?? activeBase);
+export function resolveClosingActiveTab(activeTab: string, activeCurrencies: readonly string[], activeBase: string): string {
+  return activeTab === '__lump_sum__' || activeCurrencies.includes(activeTab) ? activeTab : (activeCurrencies[0] ?? activeBase);
 }
 
-/** Returns true on a true -> false open transition so transient closing state clears cleanly. */
 export function shouldResetClosingState(wasOpen: boolean, isOpen: boolean): boolean {
   return wasOpen && !isOpen;
+}
+
+function appendClosingExtras(
+  obs: string,
+  extras: { cardTotal: string; transferTotal: string; pettyIn: string; pettyOut: string },
+): string | undefined {
+  const parts: string[] = [];
+  if (obs.trim()) parts.push(obs.trim());
+  const nonZero = (v: string) => parseMajorToMinor(v) > 0;
+  if (nonZero(extras.cardTotal)) parts.push(`Tarjeta: ${extras.cardTotal}`);
+  if (nonZero(extras.transferTotal)) parts.push(`Transf: ${extras.transferTotal}`);
+  if (nonZero(extras.pettyIn) || nonZero(extras.pettyOut)) parts.push(`CajaChica: +${extras.pettyIn || '0'} / -${extras.pettyOut || '0'}`);
+  return parts.length > 0 ? parts.join(' | ') : undefined;
 }
 
 interface PosCashClosingModalProps {
@@ -114,7 +119,7 @@ export function PosCashClosingForm({
   );
 }
 
-/** Adaptive single-/dual-currency blind cash-closing modal (Screens 4A, 4B & 4C Z-Report). */
+/** Adaptive single-/dual-currency blind cash-closing modal with non-cash & petty cash totals (Z-Report). */
 export function PosCashClosingModal({
   open, onClose, registerId, cashierName, onConfirmClose, submitting, lastClosedReport, onClearReport,
   currencies, baseCurrency, secondaryCurrency, isDualCurrency, varianceChallenge, onRecount, closeError,
@@ -136,28 +141,26 @@ export function PosCashClosingModal({
   const [selectedDenomByCur, setSelectedDenomByCur] = useState<Record<string, string>>({});
   const [baseCounted, setBaseCounted] = useState('0.00');
   const [secCounted, setSecCounted] = useState('0.00');
+  const [cardTotal, setCardTotal] = useState('0.00');
+  const [transferTotal, setTransferTotal] = useState('0.00');
+  const [pettyIn, setPettyIn] = useState('0.00');
+  const [pettyOut, setPettyOut] = useState('0.00');
   const [observations, setObservations] = useState('');
   const [supervisorPin, setSupervisorPin] = useState('');
   const wasOpenRef = useRef(open);
 
   useEffect(() => {
     if (shouldResetClosingState(wasOpenRef.current, open)) {
-      setDenomCounts({});
-      setSelectedDenomByCur({});
-      setBaseCounted('0.00');
-      setSecCounted('0.00');
-      setObservations('');
-      setSupervisorPin('');
-      setActiveTab(activeCurrencies[0] ?? activeBase);
+      setDenomCounts({}); setSelectedDenomByCur({}); setBaseCounted('0.00'); setSecCounted('0.00');
+      setCardTotal('0.00'); setTransferTotal('0.00'); setPettyIn('0.00'); setPettyOut('0.00');
+      setObservations(''); setSupervisorPin(''); setActiveTab(activeCurrencies[0] ?? activeBase);
     }
     wasOpenRef.current = open;
   }, [open, activeCurrencies, activeBase]);
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) { onClearReport?.(); onClose(); }
-    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !submitting) { onClearReport?.(); onClose(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, submitting, onClose, onClearReport]);
@@ -178,6 +181,16 @@ export function PosCashClosingModal({
     ...activeCurrencies.map((cur) => ({ id: cur, label: locale === 'en' ? `Cash ${cur}` : `Efectivo ${cur}` })),
     { id: '__lump_sum__', label: c.screen4a.lumpSumMode },
   ];
+  const mergedObs = appendClosingExtras(observations, { cardTotal, transferTotal, pettyIn, pettyOut });
+
+  const nonCashAndPettyStrip = (
+    <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-muted/25 p-2.5 sm:grid-cols-4">
+      <label className="space-y-0.5 text-[11px]"><span className="font-medium text-muted-foreground">{locale === 'en' ? `Card (${activeBase})` : `Tarjeta (${activeBase})`}</span><input value={cardTotal} onChange={(e) => setCardTotal(e.target.value)} className={`${INPUT_CLS} h-8 w-full font-mono text-xs tabular-nums`} /></label>
+      <label className="space-y-0.5 text-[11px]"><span className="font-medium text-muted-foreground">{locale === 'en' ? `Transfer (${activeBase})` : `Transferencia (${activeBase})`}</span><input value={transferTotal} onChange={(e) => setTransferTotal(e.target.value)} className={`${INPUT_CLS} h-8 w-full font-mono text-xs tabular-nums`} /></label>
+      <label className="space-y-0.5 text-[11px]"><span className="font-medium text-muted-foreground">{locale === 'en' ? 'Cash In (+)' : 'Entradas Efectivo (+)'}</span><input value={pettyIn} onChange={(e) => setPettyIn(e.target.value)} className={`${INPUT_CLS} h-8 w-full font-mono text-xs tabular-nums`} /></label>
+      <label className="space-y-0.5 text-[11px]"><span className="font-medium text-muted-foreground">{locale === 'en' ? 'Cash Out (-)' : 'Salidas Efectivo (-)'}</span><input value={pettyOut} onChange={(e) => setPettyOut(e.target.value)} className={`${INPUT_CLS} h-8 w-full font-mono text-xs tabular-nums`} /></label>
+    </div>
+  );
 
   return (
     <div role="dialog" aria-modal="true" aria-label={z.closingTitle} className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
@@ -206,6 +219,7 @@ export function PosCashClosingModal({
         ) : (
           <div className="space-y-4">
             <SegmentedTabs tabs={tabs} activeId={effectiveTab} onSelect={(tab) => { if (!varianceChallenge) setActiveTab(tab); }} />
+            {nonCashAndPettyStrip}
             {isLumpSum ? (
               <div className="mx-auto max-w-md space-y-3">
                 {varianceChallenge ? (
@@ -216,7 +230,7 @@ export function PosCashClosingModal({
                     onConfirm={() => submitClose({
                       counted: { [activeBase]: parseMajorToMinor(baseCounted), ...(activeDual && activeSec ? { [activeSec]: parseMajorToMinor(secCounted) } : {}) },
                       confirmVariance: true,
-                      ...(observations.trim() ? { observations: observations.trim() } : {}),
+                      ...(mergedObs ? { observations: mergedObs } : {}),
                       ...(supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
                       recountAttempts,
                     })}
@@ -229,7 +243,7 @@ export function PosCashClosingModal({
                       baseCounted={baseCounted} secCounted={secCounted} onChangeBase={setBaseCounted} onChangeSec={setSecCounted}
                       onClose={onClose} submitting={submitting} locale={locale} fmtAmt={fmtAmt}
                       confirmCloseLabel={policy.blindMode ? c.screen4a.submitBlindBtn : c.screen4a.submitRevealBtn}
-                      onConfirmClose={(counted) => submitClose({ counted, confirmVariance: !gateActive, ...(observations.trim() ? { observations: observations.trim() } : {}), recountAttempts })}
+                      onConfirmClose={(counted) => submitClose({ counted, confirmVariance: !gateActive, ...(mergedObs ? { observations: mergedObs } : {}), recountAttempts })}
                     />
                     {closeError ? <div role="alert" className="rounded-lg border border-status-error-border bg-status-error-bg px-3 py-2 text-xs font-semibold text-status-error-text">{closeError}</div> : null}
                   </>
@@ -254,7 +268,6 @@ export function PosCashClosingModal({
                     </div>
                   ) : null}
                 </div>
-
                 <div className="space-y-3">
                   <div className="rounded-xl border border-border bg-muted/30 p-3">
                     <span className="block text-[11px] font-semibold tracking-wide text-muted-foreground">{(policy.blindMode ? c.screen4a.declaredTotalLabel : (locale === 'en' ? 'Declared Total' : 'Total Declarado')).toUpperCase()}:</span>
@@ -267,7 +280,7 @@ export function PosCashClosingModal({
                       challenge={varianceChallenge} reason={observations} onChangeReason={setObservations}
                       supervisorPin={supervisorPin} onChangeSupervisorPin={setSupervisorPin}
                       onRecount={() => { setSupervisorPin(''); onRecount?.(); }}
-                      onConfirm={() => submitClose(buildBlindClosePayload({ countsByCurrency: denomCounts, currencies: activeCurrencies, observations, supervisorPin, policy, recountAttempts, confirmVarianceOverride: true }))}
+                      onConfirm={() => submitClose(buildBlindClosePayload({ countsByCurrency: denomCounts, currencies: activeCurrencies, observations: mergedObs ?? '', supervisorPin, policy, recountAttempts, confirmVarianceOverride: true }))}
                       submitting={submitting} error={closeError} strings={c.screen4b} locale={locale}
                     />
                   ) : (
@@ -284,7 +297,7 @@ export function PosCashClosingModal({
                       />
                       <input type="text" value={observations} onChange={(e) => setObservations(e.target.value)} placeholder={c.screen4a.observationsPlaceholder} className={`${INPUT_CLS} h-10 w-full text-xs`} />
                       {closeError ? <div role="alert" className="rounded-lg border border-status-error-border bg-status-error-bg px-3 py-2 text-xs font-semibold text-status-error-text">{closeError}</div> : null}
-                      <button type="button" disabled={submitting} onClick={() => submitClose(buildBlindClosePayload({ countsByCurrency: denomCounts, currencies: activeCurrencies, observations, policy, recountAttempts }))} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-checkout px-4 text-xs font-bold text-checkout-foreground shadow-xs hover:opacity-95 disabled:opacity-45">
+                      <button type="button" disabled={submitting} onClick={() => submitClose(buildBlindClosePayload({ countsByCurrency: denomCounts, currencies: activeCurrencies, observations: mergedObs ?? '', policy, recountAttempts }))} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-checkout px-4 text-xs font-bold text-checkout-foreground shadow-xs hover:opacity-95 disabled:opacity-45">
                         <Lock className="size-4" /><span>{submitting ? c.screen4a.submittingBtn : (policy.blindMode ? c.screen4a.submitBlindBtn : c.screen4a.submitRevealBtn)}</span>
                       </button>
                       <button type="button" disabled={submitting} onClick={onClose} className="inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-border bg-background text-xs font-medium hover:bg-muted disabled:opacity-45">{c.screen4a.cancelBtn}</button>

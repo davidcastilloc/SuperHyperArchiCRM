@@ -9,6 +9,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { HonoEnv, WorkerEnv } from './command-registry.js';
+import { CreateAsnSchema, insertAsn, listAsns, PatchAsnSchema, updateAsn } from './wms-asn-helpers.js';
 
 const WmsLocationSchema = z.object({
   locationCode: z.string().min(1).max(48),
@@ -65,9 +66,7 @@ function parseCustomFields(raw: string | null | undefined): Record<string, unkno
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
   } catch {
     return {};
   }
@@ -90,61 +89,31 @@ function formatLocationRow(l: WmsLocationRow) {
 }
 
 export async function authenticateAnyModule(
-  env: WorkerEnv,
-  rawHeaders: Headers,
-  profileLoader: ProfileLoader,
-  allowedModules: readonly string[],
-  requiredPermission: string,
+  env: WorkerEnv, rawHeaders: Headers, profileLoader: ProfileLoader, allowedModules: readonly string[], requiredPermission: string,
 ): Promise<{ profile: TenantMarketProfile; actor: AuthenticatedActor }> {
   const profile = await profileLoader.load(env.CONFIG_KV);
   if (!allowedModules.some((m) => profile.activeModules.includes(m))) {
-    throw new AppError(
-      'MODULE_NOT_ENABLED',
-      403,
-      `None of modules [${allowedModules.join(', ')}] enabled in active market profile`,
-    );
+    throw new AppError('MODULE_NOT_ENABLED', 403, `None of modules [${allowedModules.join(', ')}] enabled in active market profile`);
   }
-  const jwk = env.JWT_PUBLIC_KEY_JWK
-    ? (JSON.parse(env.JWT_PUBLIC_KEY_JWK) as JsonWebKey)
-    : { kty: 'OKP' };
+  const jwk = env.JWT_PUBLIC_KEY_JWK ? (JSON.parse(env.JWT_PUBLIC_KEY_JWK) as JsonWebKey) : { kty: 'OKP' };
   const actor = await authenticateRequest(rawHeaders, env.SESSION_KV, jwk);
   const perms = actor.perms;
   const parts = requiredPermission.split('.');
-  const allowed =
-    perms.includes('*') ||
-    perms.includes(requiredPermission) ||
-    parts.some((_, idx) => idx > 0 && perms.includes(`${parts.slice(0, idx).join('.')}.*`));
-  if (!allowed) {
-    throw new AppError('FORBIDDEN', 403, `Missing required permission: ${requiredPermission}`);
-  }
+  const allowed = perms.includes('*') || perms.includes(requiredPermission)
+    || parts.some((_, idx) => idx > 0 && perms.includes(`${parts.slice(0, idx).join('.')}.*`));
+  if (!allowed) throw new AppError('FORBIDDEN', 403, `Missing required permission: ${requiredPermission}`);
   return { profile, actor };
 }
 
-export function createD1ContextFromAuth(
-  env: WorkerEnv,
-  profile: TenantMarketProfile,
-  actor: AuthenticatedActor,
-  requestId: string,
-) {
-  return {
-    db: createD1Client(env.DB),
-    tenantId: actor.tenantId,
-    orgId: actor.orgId,
-    orgPath: actor.orgPath,
-    actor,
-    profile,
-    requestId,
-    now: new Date(),
-  };
+export function createD1ContextFromAuth(env: WorkerEnv, profile: TenantMarketProfile, actor: AuthenticatedActor, requestId: string) {
+  return { db: createD1Client(env.DB), tenantId: actor.tenantId, orgId: actor.orgId, orgPath: actor.orgPath, actor, profile, requestId, now: new Date() };
 }
 
-/** Mounts real wms_locations and wms_fleet_and_deliveries (vehicles) endpoints. */
+/** Mounts wms_locations, ASNs, and wms_fleet_and_deliveries (vehicles) endpoints. */
 export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
   return new Hono<HonoEnv>()
     .get('/wms/locations', async (c) => {
-      const auth = await authenticateAnyModule(
-        c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog', 'pos'], 'wms.pickings.read',
-      );
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog', 'pos'], 'wms.pickings.read');
       const res = await c.env.DB.prepare(
         `SELECT id, warehouse_id, barcode, complete_name, location_kind, is_active, custom_fields, created_at
          FROM wms_locations WHERE tenant_id = ?1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100`,
@@ -152,13 +121,9 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
       return c.json({ items: (res.results ?? []).map(formatLocationRow) });
     })
     .post('/wms/locations', async (c) => {
-      const auth = await authenticateAnyModule(
-        c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.write',
-      );
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.write');
       const parsed = WmsLocationSchema.safeParse(await c.req.json().catch(() => null));
-      if (!parsed.success) {
-        throw new AppError('VALIDATION_ERROR', 400, 'Invalid WMS location', parsed.error.flatten());
-      }
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid WMS location', parsed.error.flatten());
       const d = parsed.data;
       const nowSec = Math.floor(Date.now() / 1000);
       const whRow = await c.env.DB.prepare(
@@ -182,27 +147,19 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
         `INSERT INTO wms_locations
           (id, tenant_id, org_id, warehouse_id, complete_name, barcode, location_kind, is_active, custom_fields, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?9)`,
-      ).bind(
-        id, auth.actor.tenantId, auth.actor.orgId, warehouseId, d.name.trim(), d.locationCode.trim(), d.locationKind, customFields, nowSec,
-      ).run();
+      ).bind(id, auth.actor.tenantId, auth.actor.orgId, warehouseId, d.name.trim(), d.locationCode.trim(), d.locationKind, customFields, nowSec).run();
       return c.json({ id, warehouseId, ...d, targetTempC: d.targetTempC ?? null, capacityUnits: d.capacityUnits ?? null, isActive: true }, 201);
     })
     .patch('/wms/locations/:id', async (c) => {
-      const auth = await authenticateAnyModule(
-        c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.write',
-      );
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.write');
       const parsed = PatchWmsLocationSchema.safeParse(await c.req.json().catch(() => null));
-      if (!parsed.success) {
-        throw new AppError('VALIDATION_ERROR', 400, 'Invalid WMS location update', parsed.error.flatten());
-      }
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid WMS location update', parsed.error.flatten());
       const id = c.req.param('id');
       const existing = await c.env.DB.prepare(
         `SELECT id, warehouse_id, barcode, complete_name, location_kind, is_active, custom_fields, created_at
          FROM wms_locations WHERE id = ?1 AND tenant_id = ?2 AND deleted_at IS NULL LIMIT 1`,
       ).bind(id, auth.actor.tenantId).first<WmsLocationRow>();
-      if (!existing) {
-        throw new AppError('LOCATION_NOT_FOUND', 404, `WMS location ${id} not found`);
-      }
+      if (!existing) throw new AppError('LOCATION_NOT_FOUND', 404, `WMS location ${id} not found`);
       const d = parsed.data;
       const merged = parseCustomFields(existing.custom_fields);
       if (d.isColdChain !== undefined) merged.isColdChain = d.isColdChain;
@@ -213,16 +170,29 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
       const customFields = JSON.stringify(merged);
       const nowSec = Math.floor(Date.now() / 1000);
       await c.env.DB.prepare(
-        `UPDATE wms_locations
-         SET complete_name = ?1, is_active = ?2, custom_fields = ?3, version = version + 1, updated_at = ?4
+        `UPDATE wms_locations SET complete_name = ?1, is_active = ?2, custom_fields = ?3, version = version + 1, updated_at = ?4
          WHERE id = ?5 AND tenant_id = ?6 AND deleted_at IS NULL`,
       ).bind(nextName, nextIsActive, customFields, nowSec, id, auth.actor.tenantId).run();
       return c.json(formatLocationRow({ ...existing, complete_name: nextName, is_active: nextIsActive, custom_fields: customFields }));
     })
+    .get('/wms/asns', async (c) => {
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.read');
+      return c.json({ items: await listAsns(c.env.DB, auth.actor.tenantId) });
+    })
+    .post('/wms/asns', async (c) => {
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms'], 'wms.pickings.write');
+      const parsed = CreateAsnSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid ASN payload', parsed.error.flatten());
+      return c.json(await insertAsn(c.env.DB, auth.actor.tenantId, auth.actor.orgId, parsed.data), 201);
+    })
+    .patch('/wms/asns/:id', async (c) => {
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms'], 'wms.pickings.write');
+      const parsed = PatchAsnSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid ASN update', parsed.error.flatten());
+      return c.json(await updateAsn(c.env.DB, auth.actor.tenantId, c.req.param('id'), parsed.data));
+    })
     .get('/wms/vehicles', async (c) => {
-      const auth = await authenticateAnyModule(
-        c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.read',
-      );
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms', 'catalog'], 'wms.pickings.read');
       const res = await c.env.DB.prepare(
         `SELECT id, vehicle_code, license_plate, is_refrigerated, max_weight_grams, max_pallets, epod_recipient_name, status, created_at
          FROM wms_fleet_and_deliveries WHERE tenant_id = ?1 AND record_kind = 'vehicle' AND deleted_at IS NULL
@@ -230,26 +200,17 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
       ).bind(auth.actor.tenantId).all<WmsVehicleRow>();
       return c.json({
         items: (res.results ?? []).map((v) => ({
-          id: v.id,
-          vehicleCode: v.vehicle_code ?? v.id,
-          plateNumber: v.license_plate ?? '',
-          driverName: v.epod_recipient_name ?? '',
-          isColdChain: Boolean(v.is_refrigerated),
-          maxWeightGrams: v.max_weight_grams ?? 1_200_000,
-          maxPallets: v.max_pallets ?? 4,
-          status: v.status,
-          createdAt: v.created_at,
+          id: v.id, vehicleCode: v.vehicle_code ?? v.id, plateNumber: v.license_plate ?? '',
+          driverName: v.epod_recipient_name ?? '', isColdChain: Boolean(v.is_refrigerated),
+          maxWeightGrams: v.max_weight_grams ?? 1_200_000, maxPallets: v.max_pallets ?? 4,
+          status: v.status, createdAt: v.created_at,
         })),
       });
     })
     .post('/wms/vehicles', async (c) => {
-      const auth = await authenticateAnyModule(
-        c.env, c.req.raw.headers, profileLoader, ['wms'], 'wms.pickings.write',
-      );
+      const auth = await authenticateAnyModule(c.env, c.req.raw.headers, profileLoader, ['wms'], 'wms.pickings.write');
       const parsed = WmsVehicleSchema.safeParse(await c.req.json().catch(() => null));
-      if (!parsed.success) {
-        throw new AppError('VALIDATION_ERROR', 400, 'Invalid vehicle payload', parsed.error.flatten());
-      }
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid vehicle payload', parsed.error.flatten());
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
@@ -260,19 +221,7 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
         `INSERT INTO wms_fleet_and_deliveries
           (id, tenant_id, org_id, record_kind, vehicle_code, license_plate, is_refrigerated, max_weight_grams, max_pallets, epod_recipient_name, status, created_at, updated_at)
          VALUES (?1, ?2, ?3, 'vehicle', ?4, ?5, ?6, ?7, ?8, ?9, 'available', ?10, ?10)`,
-      ).bind(
-        id, auth.actor.tenantId, auth.actor.orgId, vehicleCode, plateNumber,
-        d.isColdChain ? 1 : 0, d.maxWeightGrams, d.maxPallets, driverName || null, nowSec,
-      ).run();
-      return c.json({
-        id,
-        vehicleCode,
-        plateNumber,
-        driverName,
-        isColdChain: d.isColdChain,
-        maxWeightGrams: d.maxWeightGrams,
-        maxPallets: d.maxPallets,
-        status: 'available',
-      }, 201);
+      ).bind(id, auth.actor.tenantId, auth.actor.orgId, vehicleCode, plateNumber, d.isColdChain ? 1 : 0, d.maxWeightGrams, d.maxPallets, driverName || null, nowSec).run();
+      return c.json({ id, vehicleCode, plateNumber, driverName, isColdChain: d.isColdChain, maxWeightGrams: d.maxWeightGrams, maxPallets: d.maxPallets, status: 'available' }, 201);
     });
 }
