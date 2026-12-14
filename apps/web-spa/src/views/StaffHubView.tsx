@@ -2,15 +2,18 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarOff, Clock, Plus, UserCheck } from 'lucide-react';
 import { DataTable, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
+import { useMarketProfile } from '../lib/marketProfile';
 import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, parseNonNegInt, readApiError, type Phase2ViewProps } from './phase2-format';
 
-/** Open Mercato DS v3 Staff Profiles, Teams, Leave Requests, and Time-Tracking view. */
+/** Staff Profiles, Leave Requests, and Time-Tracking against PSA Projects & Legal Matters. */
 export function StaffHubView({ rpc }: Phase2ViewProps) {
+  const profile = useMarketProfile();
+  const showMatters = profile.editionPreset === 'legal-psa' || profile.activeModules.includes('cases');
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'profiles' | 'timesheets'>('profiles');
   const [userId, setUserId] = useState('usr_admin');
   const [dept, setDept] = useState('Operaciones');
-  const [jobTitle, setJobTitle] = useState('Gerente de Sucursal');
+  const [jobTitle, setJobTitle] = useState('Consultor / Abogado');
   const [recordType, setRecordType] = useState<'timesheet' | 'leave_request'>('timesheet');
   const [selectedStaffId, setSelectedStaffId] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
@@ -20,47 +23,34 @@ export function StaffHubView({ rpc }: Phase2ViewProps) {
 
   const profilesQuery = useQuery({
     queryKey: ['staff', 'profiles'],
-    queryFn: async () => {
-      const res = await rpc.api.staff.profiles.$get();
-      if (!res.ok) throw await readApiError(res);
-      return res.json();
-    },
+    queryFn: async () => { const res = await rpc.api.staff.profiles.$get(); if (!res.ok) throw await readApiError(res); return res.json(); },
   });
-
   const projectsQuery = useQuery({
     queryKey: ['staff', 'projects', 'staff-select'],
-    queryFn: async () => {
-      const res = await rpc.api.staff.projects.$get();
-      if (!res.ok) return { items: [] as Array<{ id: string; code: string; name: string }> };
-      return res.json();
-    },
+    queryFn: async () => { const res = await rpc.api.staff.projects.$get(); return res.ok ? res.json() : { items: [] as Array<{ id: string; code: string; name: string }> }; },
   });
-
+  const legalMattersQuery = useQuery({
+    queryKey: ['legal', 'overview', 'staff-select'],
+    enabled: showMatters,
+    queryFn: async () => { const res = await rpc.api.legal.overview.$get(); return res.ok ? res.json() : { matters: [] }; },
+  });
   const timesheetsQuery = useQuery({
     queryKey: ['staff', 'timesheets'],
-    queryFn: async () => {
-      const res = await rpc.api.staff.timesheets.$get();
-      if (!res.ok) throw await readApiError(res);
-      return res.json();
-    },
+    queryFn: async () => { const res = await rpc.api.staff.timesheets.$get(); if (!res.ok) throw await readApiError(res); return res.json(); },
   });
 
   const profiles = profilesQuery.data?.items ?? [];
   const projects = projectsQuery.data?.items ?? [];
+  const matters = ((legalMattersQuery.data as { matters?: Array<{ id: string; reference_number: string; title: string }> } | undefined)?.matters ?? []);
   const timesheets = timesheetsQuery.data?.items ?? [];
 
   const addProfileMutation = useMutation({
     mutationFn: async () => {
-      const res = await rpc.api.staff.profiles.$post({
-        json: { userId: userId.trim(), departmentName: dept.trim(), jobTitle: jobTitle.trim(), hourlyRateMinor: parseMajorToMinor(rateMajor) },
-      });
+      const res = await rpc.api.staff.profiles.$post({ json: { userId: userId.trim(), departmentName: dept.trim(), jobTitle: jobTitle.trim(), hourlyRateMinor: parseMajorToMinor(rateMajor) } });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
-    onSuccess: () => {
-      setErrorMsg(null);
-      void queryClient.invalidateQueries({ queryKey: ['staff', 'profiles'] });
-    },
+    onSuccess: () => { setErrorMsg(null); void queryClient.invalidateQueries({ queryKey: ['staff', 'profiles'] }); },
     onError: (err: Error) => setErrorMsg(err.message),
   });
 
@@ -70,21 +60,20 @@ export function StaffHubView({ rpc }: Phase2ViewProps) {
       if (!staffTarget) throw new Error('Crea primero un perfil de colaborador en la pestaña Perfiles.');
       const res = await rpc.api.staff.timesheets.$post({
         json: {
-          recordType,
-          staffId: staffTarget,
-          projectOrCaseId: selectedProjectId || undefined,
-          durationMinutes: parseNonNegInt(minutes, 60),
-          hourlyRateMinor: parseMajorToMinor(rateMajor),
-          status: 'submitted',
+          recordType, staffId: staffTarget, projectOrCaseId: selectedProjectId || undefined,
+          durationMinutes: parseNonNegInt(minutes, 60), hourlyRateMinor: parseMajorToMinor(rateMajor), status: 'submitted',
         },
       });
       if (!res.ok) throw await readApiError(res);
+      if (selectedProjectId.startsWith('EXP:') && recordType === 'timesheet') {
+        const ref = selectedProjectId.slice(4);
+        await rpc.api.legal['time-entries'].$post({
+          json: { matterId: ref, durationMinutes: parseNonNegInt(minutes, 60), hourlyRateMinor: parseMajorToMinor(rateMajor), description: `Timesheet Staff (${staffTarget})`, isBillable: true } as never,
+        });
+      }
       return res.json();
     },
-    onSuccess: () => {
-      setErrorMsg(null);
-      void queryClient.invalidateQueries({ queryKey: ['staff', 'timesheets'] });
-    },
+    onSuccess: () => { setErrorMsg(null); void queryClient.invalidateQueries({ queryKey: ['staff', 'timesheets'] }); void queryClient.invalidateQueries({ queryKey: ['legal', 'overview'] }); },
     onError: (err: Error) => setErrorMsg(err.message),
   });
 
@@ -114,21 +103,12 @@ export function StaffHubView({ rpc }: Phase2ViewProps) {
 
   return (
     <section className="space-y-5" data-slot="staff-hub-view">
-      <PageHeader
-        title="Staff, Ausencias & Time-Tracking"
-        description="Perfiles de equipo, tarifas por hora, solicitudes de permisos y partes de trabajo."
-        onRefresh={() => { void profilesQuery.refetch(); void timesheetsQuery.refetch(); }}
-      />
-
+      <PageHeader title="Staff, Ausencias & Time-Tracking" description="Perfiles de equipo, tarifas por hora, solicitudes y partes imputados a Proyectos o Expedientes Legales." onRefresh={() => { void profilesQuery.refetch(); void timesheetsQuery.refetch(); }} />
       {errorMsg ? <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{errorMsg}</div> : null}
 
       <div className="flex gap-4 border-b border-border">
-        <button type="button" onClick={() => setTab('profiles')} className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-medium ${tab === 'profiles' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}>
-          <UserCheck className="size-3.5" /><span>Perfiles ({profiles.length})</span>
-        </button>
-        <button type="button" onClick={() => setTab('timesheets')} className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-medium ${tab === 'timesheets' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}>
-          <Clock className="size-3.5" /><span>Timesheets & Permisos ({timesheets.length})</span>
-        </button>
+        <button type="button" onClick={() => setTab('profiles')} className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-medium ${tab === 'profiles' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}><UserCheck className="size-3.5" /><span>Perfiles ({profiles.length})</span></button>
+        <button type="button" onClick={() => setTab('timesheets')} className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-medium ${tab === 'timesheets' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}><Clock className="size-3.5" /><span>Timesheets &amp; Permisos ({timesheets.length})</span></button>
       </div>
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-5">
@@ -143,19 +123,15 @@ export function StaffHubView({ rpc }: Phase2ViewProps) {
         ) : (
           <>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Colaborador</span>
-              <select value={selectedStaffId || profiles[0]?.id || ''} onChange={(e) => setSelectedStaffId(e.target.value)} className={`${INPUT_CLS} w-full`}>
-                {profiles.length === 0 ? <option value="">Sin perfiles</option> : null}
-                {profiles.map((p) => <option key={p.id} value={p.id}>{p.jobTitle ?? 'Staff'} ({p.userId})</option>)}
-              </select>
+              <select value={selectedStaffId || profiles[0]?.id || ''} onChange={(e) => setSelectedStaffId(e.target.value)} className={`${INPUT_CLS} w-full`}>{profiles.length === 0 ? <option value="">Sin perfiles</option> : null}{profiles.map((p) => <option key={p.id} value={p.id}>{p.jobTitle ?? 'Staff'} ({p.userId})</option>)}</select>
             </label>
-            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Tipo / Proyecto</span>
+            <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Tipo / Proyecto o Expediente</span>
               <div className="flex gap-1">
-                <select value={recordType} onChange={(e) => setRecordType(e.target.value as 'timesheet' | 'leave_request')} className={`${INPUT_CLS} w-1/2`}>
-                  <option value="timesheet">Horas</option><option value="leave_request">Permiso</option>
-                </select>
+                <select value={recordType} onChange={(e) => setRecordType(e.target.value as 'timesheet' | 'leave_request')} className={`${INPUT_CLS} w-1/2`}><option value="timesheet">Horas</option><option value="leave_request">Permiso</option></select>
                 <select value={selectedProjectId} onChange={(e) => setSelectedProjectId(e.target.value)} className={`${INPUT_CLS} w-1/2`}>
                   <option value="">General</option>
-                  {projects.map((pr) => <option key={pr.id} value={pr.id}>{pr.code}</option>)}
+                  {projects.map((pr) => <option key={pr.id} value={pr.id}>PRJ: {pr.code}</option>)}
+                  {matters.map((m) => <option key={m.id} value={`EXP:${m.reference_number}`}>EXP: {m.reference_number}</option>)}
                 </select>
               </div>
             </label>

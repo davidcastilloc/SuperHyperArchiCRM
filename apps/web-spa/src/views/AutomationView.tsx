@@ -142,6 +142,13 @@ export function AutomationView({ rpc }: Phase2ViewProps) {
               <option value="on_create">on_create</option>
               <option value="on_status_change">on_status_change</option>
               <option value="on_overdue">on_overdue</option>
+              {profile.editionPreset === 'industrial-gate' || profile.activeModules.includes('physical') ? (
+                <>
+                  <option value="on_lpr_denied">on_lpr_denied</option>
+                  <option value="on_tamper">on_tamper</option>
+                  <option value="on_pass_expired">on_pass_expired</option>
+                </>
+              ) : null}
             </select>
           </label>
           <button type="submit" disabled={evaluateMutation.isPending} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs">

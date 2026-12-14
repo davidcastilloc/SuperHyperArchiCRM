@@ -8,11 +8,14 @@ const EdiscoveryHoldSchema = z.object({
   title: z.string().min(1).max(180),
   custodian: z.string().min(1).max(120),
   privilegeTag: z.enum(['PRIVILEGED', 'RESPONSIVE', 'HOT_DOC', 'REDACTED']).default('RESPONSIVE'),
+  fileName: z.string().max(180).optional(),
+  batesRange: z.string().max(80).optional(),
   snippetText: z.string().min(1).max(4000),
 });
 
 const AiBriefSchema = z.object({
   matterId: z.string().min(1),
+  briefKind: z.enum(['Demanda', 'Contestación', 'Apelación', 'Medida Cautelar', 'Contrato', 'Escrito']).default('Escrito'),
   title: z.string().min(1).max(180),
   courtName: z.string().min(1).max(160),
   keyArguments: z.string().min(1).max(4000),
@@ -22,13 +25,14 @@ const CitationOrEthicsSchema = z.object({
   recordKind: z.enum(['legal_citation', 'ethics_license']),
   title: z.string().min(1).max(180),
   jurisdiction: z.string().min(1).max(120),
+  attorneyName: z.string().max(120).optional(),
   statusTag: z.string().min(1).max(40).default('COMPLIANT'),
   cleCompletedHours: z.number().int().nonnegative().default(0),
   cleRequiredHours: z.number().int().nonnegative().default(20),
   expiresAtIso: z.string().max(40).optional(),
 });
 
-/** Mounts Legal e-Discovery (Bates), AI Briefs Generator, Citations & Bar/CLE Ethics routes. */
+/** Mounts Legal e-Discovery (Bates + ranges + file meta), AI Briefs Generator, Citations & Bar/CLE Ethics routes. */
 export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
   return new Hono<HonoEnv>()
     .get('/legal/ediscovery-ethics', async (c) => {
@@ -39,12 +43,7 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
          WHERE tenant_id = ?1 AND folder_id IN ('ediscovery_hold', 'legal_brief', 'legal_citation', 'ethics_license') AND deleted_at IS NULL
          ORDER BY created_at DESC LIMIT 100`,
       ).bind(auth.actor.tenantId).all<{
-        id: string;
-        folder_id: string;
-        title: string;
-        content_html: string | null;
-        custom_fields: string;
-        created_at: number;
+        id: string; folder_id: string; title: string; content_html: string | null; custom_fields: string; created_at: number;
       }>();
 
       const rows = (res.results ?? []).map((r) => ({
@@ -69,14 +68,11 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
-      const batesNumber = `BATES-2026-${String(nowSec).slice(-4)}${id.slice(0, 2).toUpperCase()}`;
+      const batesNumber = d.batesRange?.trim() || `BATES-2026-${String(nowSec).slice(-4)}${id.slice(0, 2).toUpperCase()}`;
       const sha256Hash = await sha256Hex(`${batesNumber}|${d.matterId}|${d.snippetText}`);
       const meta = JSON.stringify({
-        matterId: d.matterId,
-        custodian: d.custodian,
-        privilegeTag: d.privilegeTag,
-        batesNumber,
-        sha256Hash,
+        matterId: d.matterId, custodian: d.custodian, privilegeTag: d.privilegeTag,
+        batesNumber, fileName: d.fileName ?? '', sha256Hash,
       });
       await c.env.DB.prepare(
         `INSERT INTO doc_collaborative_pages
@@ -94,9 +90,10 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
       const nowSec = Math.floor(Date.now() / 1000);
 
       let draftedBrief = [
+        `TIPO: ${d.briefKind.toUpperCase()}`,
         `AL ${d.courtName.toUpperCase()}`,
         `ASUNTO: ${d.title} (Expediente ${d.matterId})`,
-        `I. OBJETO Y HECHOS: Se presenta solicitud formal fundamentada en los hechos del expediente.`,
+        `I. OBJETO Y HECHOS: Se presenta ${d.briefKind.toLowerCase()} formal fundamentada en los hechos del expediente.`,
         `II. FUNDAMENTOS DE DERECHO: ${d.keyArguments}`,
         `III. PETITORIO: Se solicita admitir y decretar las medidas requeridas conforme a derecho.`,
       ].join('\n\n');
@@ -105,24 +102,21 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
         try {
           const aiOut = (await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
             messages: [
-              { role: 'system', content: 'Redacta un borrador formal de escrito judicial en español con secciones I. Hechos, II. Derecho y III. Petitorio.' },
-              { role: 'user', content: `Tribunal: ${d.courtName}. Título: ${d.title}. Argumentos: ${d.keyArguments}` },
+              { role: 'system', content: 'Redacta un borrador formal de escrito judicial con secciones I. Hechos, II. Derecho y III. Petitorio.' },
+              { role: 'user', content: `Tipo: ${d.briefKind}. Tribunal: ${d.courtName}. Título: ${d.title}. Argumentos: ${d.keyArguments}` },
             ],
           })) as { response?: string } | undefined;
           if (aiOut?.response?.trim()) draftedBrief = aiOut.response.trim();
-        } catch {
-          // Graceful deterministic fallback
-        }
+        } catch { /* fallback */ }
       }
 
-      const meta = JSON.stringify({ matterId: d.matterId, courtName: d.courtName });
+      const meta = JSON.stringify({ matterId: d.matterId, courtName: d.courtName, briefKind: d.briefKind });
       await c.env.DB.prepare(
         `INSERT INTO doc_collaborative_pages
           (id, tenant_id, org_id, folder_id, title, content_html, custom_fields, created_at, updated_at)
          VALUES (?1, ?2, ?3, 'legal_brief', ?4, ?5, ?6, ?7, ?7)`,
       ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.title.trim(), draftedBrief, meta, nowSec).run();
-
-      return c.json({ ok: true, id, draftedBrief }, 201);
+      return c.json({ ok: true, id, draftedBrief, briefKind: d.briefKind }, 201);
     })
     .post('/legal/citations-and-ethics', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'cases', 'cases.records.write');
@@ -133,6 +127,7 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
       const nowSec = Math.floor(Date.now() / 1000);
       const meta = JSON.stringify({
         jurisdiction: d.jurisdiction,
+        attorneyName: d.attorneyName ?? '',
         statusTag: d.statusTag,
         cleCompletedHours: d.cleCompletedHours,
         cleRequiredHours: d.cleRequiredHours,

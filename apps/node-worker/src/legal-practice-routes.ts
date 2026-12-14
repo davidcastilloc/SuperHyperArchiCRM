@@ -9,6 +9,9 @@ const TimeEntrySchema = z.object({
   hourlyRateMinor: z.number().int().nonnegative(),
   description: z.string().min(1).max(300),
   isBillable: z.boolean().default(true),
+  utbmsCode: z.string().max(24).optional(),
+  currency: z.string().length(3).default('USD'),
+  entryDateIso: z.string().max(40).optional(),
 });
 
 const ContractReviewSchema = z.object({
@@ -21,6 +24,11 @@ const MatterSchema = z.object({
   clientPartyId: z.string().min(1),
   practiceArea: z.string().min(1).max(80),
   title: z.string().min(1).max(160),
+  leadAttorney: z.string().max(120).optional(),
+  opposingParty: z.string().max(160).optional(),
+  courtJurisdiction: z.string().max(160).optional(),
+  openedDateIso: z.string().max(40).optional(),
+  feeArrangement: z.enum(['hourly', 'flat_fee', 'contingency', 'retainer']).default('hourly'),
 });
 
 const DocketSchema = z.object({
@@ -28,6 +36,7 @@ const DocketSchema = z.object({
   courtName: z.string().min(1).max(160),
   docketNumber: z.string().min(1).max(64),
   fatalDueAt: z.number().int().optional(),
+  reminderEnabled: z.boolean().default(true),
   summary: z.string().min(1).max(300),
 });
 
@@ -45,15 +54,15 @@ export function createLegalPracticeRoutes(profileLoader: ProfileLoader) {
       const oid = auth.actor.orgId;
       const [mattersRes, docketsRes, timeRes, trustRes] = await c.env.DB.batch([
         c.env.DB.prepare(
-          `SELECT id, reference_number, client_party_id, practice_area, title, status, opened_at
+          `SELECT id, reference_number, client_party_id, lead_lawyer_staff_id, practice_area, title, billing_mode, status, opened_at, custom_fields
            FROM leg_matters WHERE tenant_id = ?1 AND ${ORG_SUBTREE_FILTER} AND deleted_at IS NULL ORDER BY opened_at DESC LIMIT 40`,
         ).bind(tid, op, opLike, oid),
         c.env.DB.prepare(
-          `SELECT id, matter_id, case_number, case_title, court_name, filing_status, created_at
+          `SELECT id, matter_id, case_number, case_title, court_name, filing_status, entries_and_deadlines_json, created_at
            FROM leg_dockets_and_events WHERE tenant_id = ?1 AND ${ORG_SUBTREE_FILTER} AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 40`,
         ).bind(tid, op, opLike, oid),
         c.env.DB.prepare(
-          `SELECT id, matter_id, staff_id, duration_minutes, hourly_rate_minor, amount_minor, description, status, entry_date
+          `SELECT id, matter_id, staff_id, duration_minutes, hourly_rate_minor, amount_minor, is_billable, description, custom_fields, status, entry_date
            FROM leg_time_entries WHERE tenant_id = ?1 AND ${ORG_SUBTREE_FILTER} AND deleted_at IS NULL ORDER BY entry_date DESC LIMIT 50`,
         ).bind(tid, op, opLike, oid),
         c.env.DB.prepare(
@@ -75,11 +84,19 @@ export function createLegalPracticeRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
+      const openedAt = d.openedDateIso ? Math.floor((Date.parse(d.openedDateIso) || Date.now()) / 1000) : nowSec;
+      const meta = JSON.stringify({
+        leadAttorney: d.leadAttorney?.trim() || auth.actor.id || 'usr_attorney',
+        opposingParty: d.opposingParty?.trim() || '',
+        courtJurisdiction: d.courtJurisdiction?.trim() || '',
+        openedDateIso: d.openedDateIso ?? '',
+        feeArrangement: d.feeArrangement,
+      });
       await c.env.DB.prepare(
         `INSERT INTO leg_matters
-          (id, tenant_id, org_id, reference_number, client_party_id, lead_lawyer_staff_id, practice_area, title, opened_at, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'OPEN', ?9, ?9)`,
-      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.referenceNumber.trim(), d.clientPartyId, auth.actor.id || 'usr_attorney', d.practiceArea, d.title.trim(), nowSec).run();
+          (id, tenant_id, org_id, reference_number, client_party_id, lead_lawyer_staff_id, practice_area, title, billing_mode, opened_at, status, custom_fields, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'OPEN', ?11, ?12, ?12)`,
+      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.referenceNumber.trim(), d.clientPartyId, d.leadAttorney?.trim() || auth.actor.id || 'usr_attorney', d.practiceArea, d.title.trim(), d.feeArrangement, openedAt, meta, nowSec).run();
       return c.json({ ok: true, id, ...d }, 201);
     })
     .post('/legal/dockets', async (c) => {
@@ -89,7 +106,7 @@ export function createLegalPracticeRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
-      const entries = d.fatalDueAt ? JSON.stringify([{ dueAt: d.fatalDueAt, summary: d.summary.trim() }]) : '[]';
+      const entries = JSON.stringify([{ ...(d.fatalDueAt ? { dueAt: d.fatalDueAt } : {}), summary: d.summary.trim(), reminderEnabled: d.reminderEnabled }]);
       await c.env.DB.prepare(
         `INSERT INTO leg_dockets_and_events
           (id, tenant_id, org_id, matter_id, case_number, case_title, court_name, filing_status, entries_and_deadlines_json, created_at, updated_at)
@@ -104,13 +121,15 @@ export function createLegalPracticeRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
-      const amountMinor = Math.round((d.durationMinutes * d.hourlyRateMinor) / 60);
+      const entryDate = d.entryDateIso ? Math.floor((Date.parse(d.entryDateIso) || Date.now()) / 1000) : nowSec;
+      const amountMinor = d.isBillable ? Math.round((d.durationMinutes * d.hourlyRateMinor) / 60) : 0;
+      const meta = JSON.stringify({ utbmsCode: d.utbmsCode ?? '', currency: d.currency, entryDateIso: d.entryDateIso ?? '' });
       await c.env.DB.prepare(
         `INSERT INTO leg_time_entries
-          (id, tenant_id, org_id, matter_id, staff_id, entry_date, duration_minutes, hourly_rate_minor, amount_minor, is_billable, description, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'APPROVED', ?6, ?6)`,
-      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.matterId, auth.actor.id || 'usr_attorney', nowSec, d.durationMinutes, d.hourlyRateMinor, amountMinor, d.isBillable ? 1 : 0, d.description.trim()).run();
-      return c.json({ ok: true, id, amountMinor }, 201);
+          (id, tenant_id, org_id, matter_id, staff_id, entry_date, duration_minutes, hourly_rate_minor, amount_minor, is_billable, description, custom_fields, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'APPROVED', ?13, ?13)`,
+      ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.matterId, auth.actor.id || 'usr_attorney', entryDate, d.durationMinutes, d.hourlyRateMinor, amountMinor, d.isBillable ? 1 : 0, d.description.trim(), meta, nowSec).run();
+      return c.json({ ok: true, id, amountMinor, currency: d.currency }, 201);
     })
     .post('/legal/ai-contract-review', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'cases', 'cases.records.read');
@@ -129,7 +148,7 @@ export function createLegalPracticeRoutes(profileLoader: ProfileLoader) {
           ).bind(auth.actor.tenantId, likeTerm),
           c.env.DB.prepare(
             `SELECT id, reference_number, title FROM leg_matters
-             WHERE tenant_id = ?1 AND LOWER(title) LIKE ?2 AND deleted_at IS NULL LIMIT 10`,
+             WHERE tenant_id = ?1 AND (LOWER(title) LIKE ?2 OR LOWER(COALESCE(custom_fields, '')) LIKE ?2) AND deleted_at IS NULL LIMIT 10`,
           ).bind(auth.actor.tenantId, likeTerm),
         ]);
         conflicts.push(...(partyConflicts?.results ?? []), ...(matterConflicts?.results ?? []));

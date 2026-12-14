@@ -58,6 +58,8 @@ export function PartyUpsertForm({
   const en = locale === 'en';
   const isHospitality = profile.editionPreset === 'hospitality-pms';
   const isCondo = profile.editionPreset === 'property-condo';
+  const isClinic = profile.editionPreset === 'clinic-practice';
+  const isIndustrial = profile.editionPreset === 'industrial-gate';
   const setCustomVal = (k: string, val: string) => setCustomFields((prev) => ({ ...prev, [k]: val }));
   const roleChoices = allowedRoles.length > 0 ? allowedRoles : PARTY_ROLE_OPTIONS;
   const [displayName, setDisplayName] = useState(initialValues.displayName);
@@ -168,6 +170,56 @@ export function PartyUpsertForm({
           <label className="space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">Teléfono / Placa</span>
             <input value={String(customFields.phone ?? '')} onChange={(e) => setCustomVal('phone', e.target.value)} placeholder="+58 412 / ABC-123" className={`${INPUT_CLS} w-full`} />
+          </label>
+        </div>
+      ) : null}
+      {isClinic ? (
+        <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3 md:col-span-6 sm:grid-cols-6">
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Fecha Nacimiento</span>
+            <input type="date" value={String(customFields.birthDate ?? '')} onChange={(e) => setCustomVal('birthDate', e.target.value)} className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Sexo</span>
+            <select value={String(customFields.sex ?? '')} onChange={(e) => setCustomVal('sex', e.target.value)} className={`${INPUT_CLS} w-full`}>
+              <option value="">Seleccionar</option><option value="F">Femenino</option><option value="M">Masculino</option><option value="O">Otro</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Teléfono</span>
+            <input value={String(customFields.phone ?? '')} onChange={(e) => setCustomVal('phone', e.target.value)} placeholder="+1 555-0140" className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Alergias</span>
+            <input value={String(customFields.allergies ?? '')} onChange={(e) => setCustomVal('allergies', e.target.value)} placeholder="Penicilina / Ninguna" className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Aseguradora</span>
+            <input value={String(customFields.insurer ?? '')} onChange={(e) => setCustomVal('insurer', e.target.value)} placeholder="Seguro / Póliza" className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Contacto Emergencia</span>
+            <input value={String(customFields.emergencyContact ?? '')} onChange={(e) => setCustomVal('emergencyContact', e.target.value)} placeholder="Nombre y teléfono" className={`${INPUT_CLS} w-full`} />
+          </label>
+        </div>
+      ) : null}
+      {isIndustrial ? (
+        <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3 md:col-span-6 sm:grid-cols-4">
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Licencia de Conducir</span>
+            <input value={String(customFields.driverLicense ?? '')} onChange={(e) => setCustomVal('driverLicense', e.target.value)} placeholder="LIC-99482" className={`${INPUT_CLS} w-full font-mono`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Placas Autorizadas</span>
+            <input value={String(customFields.authorizedPlates ?? '')} onChange={(e) => setCustomVal('authorizedPlates', e.target.value)} placeholder="ABC123, XYZ789" className={`${INPUT_CLS} w-full font-mono uppercase`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Empresa Transportista</span>
+            <input value={String(customFields.carrierCompany ?? '')} onChange={(e) => setCustomVal('carrierCompany', e.target.value)} placeholder="Logística / Contratista" className={`${INPUT_CLS} w-full`} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-medium text-muted-foreground">Vigencia de Acceso</span>
+            <input type="date" value={String(customFields.accessExpiry ?? '')} onChange={(e) => setCustomVal('accessExpiry', e.target.value)} className={`${INPUT_CLS} w-full font-mono`} />
           </label>
         </div>
       ) : null}

@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, BookOpenCheck, Landmark, MoonStar, Receipt, Scale, ShieldCheck, Table2, Wallet } from 'lucide-react';
+import { Building2, BookOpenCheck, FileCheck2, Landmark, MoonStar, Receipt, Scale, ShieldCheck, Stethoscope, Table2, Wallet } from 'lucide-react';
 import { AiCopilotBanner, DataTable, KpiCard, PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
 import { useMarketProfile } from '../lib/marketProfile';
 import { getDefaultFinanceTab, shouldShowTrustEscrowTab } from '../lib/verticalProfiles';
+import { ClinicRcmFinancePanel } from './ClinicRcmFinancePanel';
 import { CondoHoaFinancePanel } from './CondoHoaFinancePanel';
 import { FinanceApAndReconPanel } from './FinanceApAndReconPanel';
 import { FinanceArPanel, type AgingSummary, type ArInvoiceItem } from './FinanceArPanel';
 import { HospitalityNightAuditPanel } from './HospitalityNightAuditPanel';
+import { LegalBillingFinancePanel } from './LegalBillingFinancePanel';
 import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, readApiError, type Phase2ViewProps } from './phase2-format';
 
-type FinanceTab = 'ar' | 'trust' | 'coa' | 'gl' | 'ap' | 'recon' | 'night_audit' | 'hoa';
+type FinanceTab = 'ar' | 'trust' | 'coa' | 'gl' | 'ap' | 'recon' | 'night_audit' | 'hoa' | 'clinic_rcm' | 'legal_billing';
 
 /** Full GAAP Accounting Suite: AR Aging, AP Vendors, COA/Trial Balance, GL & Legal-only Trust/IOLTA. */
 export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
@@ -20,6 +22,7 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
   const isLegal = profile.editionPreset === 'legal-psa';
   const isHospitality = profile.editionPreset === 'hospitality-pms';
   const isCondo = profile.editionPreset === 'property-condo';
+  const isClinic = profile.editionPreset === 'clinic-practice';
   const [tab, setTab] = useState<FinanceTab>(() => getDefaultFinanceTab(profile.editionPreset));
   const [ledgerId, setLedgerId] = useState('');
   const [partyId, setPartyId] = useState('');
@@ -34,7 +37,11 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
 
   const trustLabel = isLegal ? 'Trust IOLTA' : 'Custodia & Escrow';
   const resolvedTab: FinanceTab =
-    (tab === 'trust' && !showTrust) || (tab === 'night_audit' && !isHospitality) || (tab === 'hoa' && !isCondo) ? 'ar' : tab;
+    (tab === 'trust' && !showTrust)
+    || (tab === 'night_audit' && !isHospitality)
+    || (tab === 'hoa' && !isCondo)
+    || (tab === 'clinic_rcm' && !isClinic)
+    || (tab === 'legal_billing' && !isLegal) ? 'ar' : tab;
 
   const overviewQuery = useQuery({
     queryKey: ['finance', 'overview'],
@@ -170,10 +177,16 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
           { id: 'recon', label: 'Conciliación Bancaria', count: reconciliations.length, icon: <Scale className="size-3.5" /> },
           ...(isHospitality ? [{ id: 'night_audit', label: 'Auditoría Nocturna', icon: <MoonStar className="size-3.5" /> }] : []),
           ...(isCondo ? [{ id: 'hoa', label: 'Cuotas HOA & Morosidad', icon: <Building2 className="size-3.5" /> }] : []),
+          ...(isClinic ? [{ id: 'clinic_rcm', label: 'Copagos & Superbill', icon: <Stethoscope className="size-3.5" /> }] : []),
+          ...(isLegal ? [{ id: 'legal_billing', label: 'Minutas AR / LEDES', icon: <FileCheck2 className="size-3.5" /> }] : []),
         ]}
       />
 
-      {resolvedTab === 'night_audit' && isHospitality ? (
+      {resolvedTab === 'clinic_rcm' && isClinic ? (
+        <ClinicRcmFinancePanel rpc={rpc} onFeedback={(m) => { setErrorMsg(null); setFeedback(m); }} onError={(m) => setErrorMsg(m)} />
+      ) : resolvedTab === 'legal_billing' && isLegal ? (
+        <LegalBillingFinancePanel rpc={rpc} parties={parties} trustLedgers={trustLedgers} onFeedback={(m) => { setErrorMsg(null); setFeedback(m); }} onError={(m) => setErrorMsg(m)} />
+      ) : resolvedTab === 'night_audit' && isHospitality ? (
         <HospitalityNightAuditPanel rpc={rpc} onFeedback={(m) => { setErrorMsg(null); setFeedback(m); }} onError={(m) => setErrorMsg(m)} />
       ) : resolvedTab === 'hoa' && isCondo ? (
         <CondoHoaFinancePanel rpc={rpc} arInvoices={arInvoices} onFeedback={(m) => { setErrorMsg(null); setFeedback(m); }} onError={(m) => setErrorMsg(m)} />
