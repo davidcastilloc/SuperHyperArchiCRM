@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Ban, Check, Info, Pencil, XCircle } from 'lucide-react';
+import type { EditionPresetId } from '@shac/kernel';
 import { StatusBadge } from '@shac/ui';
 import { formatClaimStatus } from '../lib/humanLabels';
 import type { UiLocale } from '../lib/posLocale';
@@ -25,16 +26,16 @@ export interface ClaimDetailRecord {
 
 const CLAIM_STEPS = {
   es: [
-    { step: 1, title: 'Reclamo recibido', desc: 'Confirmamos la solicitud y notificamos a sucursal.' },
-    { step: 2, title: 'En revisión técnica', desc: 'El equipo valida cobertura de garantía y serial.' },
-    { step: 3, title: 'Unidad recibida / Diagnóstico', desc: 'Recepción física o reemplazo anticipado.' },
-    { step: 4, title: 'Resuelto / Completado', desc: 'Reemplazo despachado, reparación o nota de crédito.' },
+    { step: 1, title: 'Solicitud recibida', desc: 'Confirmamos la solicitud y notificamos al equipo.' },
+    { step: 2, title: 'En evaluación / revisión', desc: 'Validación técnica o operativa en curso.' },
+    { step: 3, title: 'Recepción / Ejecución', desc: 'Recepción física o ejecución de trabajo.' },
+    { step: 4, title: 'Resuelto / Completado', desc: 'Caso cerrado, reemplazo o nota de crédito.' },
   ],
   en: [
-    { step: 1, title: 'Claim received', desc: 'Request confirmed and branch notified.' },
-    { step: 2, title: 'Technical review', desc: 'Team validates warranty coverage and serial.' },
-    { step: 3, title: 'Unit received / Diagnosis', desc: 'Physical receipt or advance replacement.' },
-    { step: 4, title: 'Resolved / Completed', desc: 'Replacement shipped, repaired or credited.' },
+    { step: 1, title: 'Request received', desc: 'Request confirmed and team notified.' },
+    { step: 2, title: 'Under review', desc: 'Technical or operational validation in progress.' },
+    { step: 3, title: 'Received / Execution', desc: 'Physical receipt or work execution.' },
+    { step: 4, title: 'Resolved / Completed', desc: 'Case closed, replaced, or credited.' },
   ],
 } as const;
 
@@ -62,6 +63,7 @@ export function parseClaimLinesMeta(linesJson?: string | null): ClaimLineMeta {
 
 export function ClaimsDetailPanel({
   locale,
+  preset = 'tech-service',
   selectedClaim,
   activeStep,
   transitionPending,
@@ -70,6 +72,7 @@ export function ClaimsDetailPanel({
   onSaveNotes,
 }: {
   locale: UiLocale;
+  preset?: EditionPresetId;
   selectedClaim: ClaimDetailRecord | null;
   activeStep: number;
   transitionPending: boolean;
@@ -78,6 +81,9 @@ export function ClaimsDetailPanel({
   onSaveNotes: (id: string, notes: string, serialNumber?: string) => Promise<void> | void;
 }) {
   const en = locale === 'en';
+  const isCondo = preset === 'property-condo';
+  const isRetailDistro = preset === 'retail-pos' || preset === 'distro-wms';
+  const badgePrefix = isCondo ? (en ? 'Ticket' : 'Ticket') : isRetailDistro ? (en ? 'Return' : 'Devolución') : (en ? 'Warranty' : 'Garantía');
   const [editingNotes, setEditingNotes] = useState(false);
   const [draftNotes, setDraftNotes] = useState('');
   const [draftSerial, setDraftSerial] = useState('');
@@ -93,25 +99,25 @@ export function ClaimsDetailPanel({
 
   async function saveNotes() {
     if (!selectedClaim) return;
-    await onSaveNotes(selectedClaim.id, draftNotes.trim(), draftSerial.trim() || undefined);
+    await onSaveNotes(selectedClaim.id, draftNotes.trim(), isCondo ? undefined : draftSerial.trim() || undefined);
     setEditingNotes(false);
   }
 
   return (
     <div className="space-y-4 rounded-xl border border-border bg-card p-5 shadow-xs lg:col-span-2">
       <div className="space-y-1">
-        <StatusBadge label={selectedClaim ? `${en ? 'Warranty' : 'Garantía'} ${selectedClaim.claimNumber}` : en ? 'Warranty' : 'Garantía'} tone="neutral" />
+        <StatusBadge label={selectedClaim ? `${badgePrefix} ${selectedClaim.claimNumber}` : badgePrefix} tone="neutral" />
         <h2 className="pt-1 text-base font-semibold tracking-tight">
           {selectedClaim
             ? `${selectedClaim.partyName ?? selectedClaim.partyId} · ${formatClaimStatus(selectedClaim.status, locale)}`
-            : en ? 'Warranty Tracking' : 'Seguimiento de Garantía'}
+            : isCondo ? 'Seguimiento Predial' : isRetailDistro ? 'Seguimiento de Devolución' : en ? 'Warranty Tracking' : 'Seguimiento de Garantía'}
         </h2>
       </div>
 
       {selectedClaim && (meta?.sku || serial || meta?.reason || meta?.notes) ? (
         <div className="space-y-1 rounded-lg border border-border bg-muted/30 p-3 text-xs">
-          {meta?.sku ? <p><span className="font-medium text-muted-foreground">{en ? 'Product / SKU:' : 'Producto / SKU:'}</span> <span className="font-mono">{meta.sku}</span></p> : null}
-          {serial ? <p><span className="font-medium text-muted-foreground">{en ? 'Serial / IMEI:' : 'Serial / IMEI:'}</span> <span className="font-mono">{serial}</span></p> : null}
+          {meta?.sku ? <p><span className="font-medium text-muted-foreground">{isCondo ? 'Área / Elemento:' : en ? 'Product / SKU:' : 'Producto / SKU:'}</span> <span className="font-mono">{meta.sku}</span></p> : null}
+          {!isCondo && serial ? <p><span className="font-medium text-muted-foreground">Serial / IMEI:</span> <span className="font-mono">{serial}</span></p> : null}
           {meta?.reason ? <p><span className="font-medium text-muted-foreground">{en ? 'Reason:' : 'Motivo:'}</span> {meta.reason}</p> : null}
           {meta?.notes ? <p><span className="font-medium text-muted-foreground">{en ? 'Notes / Diagnosis:' : 'Notas / Diagnóstico:'}</span> {meta.notes}</p> : null}
         </div>
@@ -119,7 +125,7 @@ export function ClaimsDetailPanel({
 
       <div className="flex items-start gap-2 rounded-lg border border-status-info-border bg-status-info-bg px-3 py-2 text-xs text-status-info-text">
         <Info className="mt-0.5 size-3.5 shrink-0 text-status-info-icon" />
-        <span>{en ? 'Update the RMA status as technical review progresses.' : 'Actualiza el estado del RMA conforme avanza la revisión técnica.'}</span>
+        <span>{en ? 'Update the case status as review progresses.' : 'Actualiza el estado conforme avanza la atención del caso.'}</span>
       </div>
 
       <ol className="space-y-3 pt-1">
@@ -146,12 +152,14 @@ export function ClaimsDetailPanel({
         <div className="space-y-3 border-t border-border pt-3">
           {editingNotes ? (
             <div className="space-y-2 rounded-lg border border-border bg-muted/25 p-3">
+              {!isCondo ? (
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">Serial / IMEI</span>
+                  <input value={draftSerial} onChange={(e) => setDraftSerial(e.target.value)} placeholder="SN-00123" className={`${INPUT_CLS} h-8 w-full font-mono text-xs`} />
+                </label>
+              ) : null}
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">{en ? 'Serial / IMEI' : 'Serial / IMEI'}</span>
-                <input value={draftSerial} onChange={(e) => setDraftSerial(e.target.value)} placeholder="SN-00123" className={`${INPUT_CLS} h-8 w-full font-mono text-xs`} />
-              </label>
-              <label className="block space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">{en ? 'Notes / Technical diagnosis' : 'Notas / Diagnóstico técnico'}</span>
+                <span className="font-medium text-muted-foreground">{isCondo ? 'Notas de mantenimiento' : en ? 'Notes / Technical diagnosis' : 'Notas / Diagnóstico'}</span>
                 <textarea rows={3} value={draftNotes} onChange={(e) => setDraftNotes(e.target.value)} className={`${INPUT_CLS} h-auto w-full py-1.5 text-xs`} />
               </label>
               <div className="flex gap-2">
@@ -169,10 +177,10 @@ export function ClaimsDetailPanel({
               <XCircle className="size-3.5" /><span>{en ? 'Reject' : 'Rechazar'}</span>
             </button>
             <button type="button" disabled={transitionPending} onClick={() => onTransition(selectedClaim.id, 'CANCELLED')} className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted">
-              <Ban className="size-3.5" /><span>{en ? 'Cancel Claim' : 'Cancelar'}</span>
+              <Ban className="size-3.5" /><span>{en ? 'Cancel' : 'Cancelar'}</span>
             </button>
             <button type="button" onClick={openNotesEditor} className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-muted">
-              <Pencil className="size-3" /><span>{en ? 'Edit Notes / Diagnosis' : 'Editar notas / diagnóstico'}</span>
+              <Pencil className="size-3" /><span>{en ? 'Edit Notes' : isCondo ? 'Editar notas' : 'Editar notas / diagnóstico'}</span>
             </button>
           </div>
         </div>

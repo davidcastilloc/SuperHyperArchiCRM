@@ -38,6 +38,12 @@ export const DEFAULT_BRANCHES: BranchOption[] = [
 
 type NavProfileInput = Pick<TenantMarketProfile, 'editionPreset' | 'activeModules' | 'vocabulary'>;
 
+function resolveClaimsLabel(preset: EditionPresetId, defaultLabel: string, en: boolean): string {
+  if (preset === 'property-condo') return en ? 'Maintenance Tickets' : 'Tickets Mantenimiento';
+  if (preset === 'retail-pos') return en ? 'Returns & Credit Notes' : 'Devoluciones & NC';
+  return defaultLabel;
+}
+
 /** Builds 5 collapsible role workstations filtered strictly by activeModules and allowedPresets (6–13 items/vertical). */
 export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es'): ShacNavItem[] {
   const voc = localizeVocabulary(profile.vocabulary, locale);
@@ -67,6 +73,10 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
       allowedPresets: ['hospitality-pms', 'omni-enterprise'], icon: navIcon(BedDouble),
     },
     {
+      id: 'housekeeping', label: 'Housekeeping', href: '/spaces?tab=housekeeping', group: G_OPS, moduleId: 'spaces',
+      allowedPresets: ['hospitality-pms'], icon: navIcon(ClipboardCheck),
+    },
+    {
       id: 'leases', label: en ? 'HOA & Leases' : 'Condominio & Leases', href: '/leases', group: G_OPS, moduleId: 'leases',
       allowedPresets: ['property-condo', 'omni-enterprise'], icon: navIcon(FileSignature),
     },
@@ -83,8 +93,8 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
       allowedPresets: ['industrial-gate', 'hospitality-pms', 'property-condo', 'omni-enterprise'], icon: navIcon(QrCode),
     },
     {
-      id: 'claims', label: voc.caseSingular, href: '/claims', group: G_OPS, moduleId: 'services',
-      allowedPresets: ['retail-pos', 'distro-wms', 'tech-service', 'hospitality-pms', 'property-condo', 'clinic-practice', 'legal-psa', 'omni-enterprise'],
+      id: 'claims', label: resolveClaimsLabel(profile.editionPreset, voc.caseSingular, en), href: '/claims', group: G_OPS, moduleId: 'services',
+      allowedPresets: ['retail-pos', 'distro-wms', 'tech-service', 'property-condo', 'legal-psa', 'omni-enterprise'],
       icon: navIcon(Wrench),
     },
 
@@ -102,7 +112,7 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
       allowedPresets: ['distro-wms', 'tech-service', 'omni-enterprise'], icon: navIcon(FileText),
     },
     {
-      id: 'portal', label: en ? `${voc.partySingular} Portal` : `${voc.partySingular} Portal`, href: '/portal', group: G_CRM, moduleId: 'portal',
+      id: 'portal', label: `${voc.partySingular} Portal`, href: '/portal', group: G_CRM, moduleId: 'portal',
       allowedPresets: ['tech-service', 'property-condo', 'clinic-practice', 'legal-psa', 'omni-enterprise'], icon: navIcon(ShieldCheck),
     },
     {

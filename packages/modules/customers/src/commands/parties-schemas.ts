@@ -126,6 +126,7 @@ export const upsertPartyInputSchema = z.object({
   paymentTermsCode: z.string().max(64).nullable().optional(),
   is1099Vendor: z.boolean().default(false),
   isActive: z.boolean().default(true),
+  rejectOnDuplicate: z.boolean().optional(),
   customFields: z.record(z.unknown()).default({}),
   profile: partyProfileInputSchema.optional(),
 });

@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, FileText, Info, MessageSquare, Send, ShieldCheck } from 'lucide-react';
+import { Download, FileText, MessageSquare, Send, ShieldCheck } from 'lucide-react';
 import { PageHeader, StatusBadge } from '@shac/ui';
+import { useMarketProfile } from '../lib/marketProfile';
 import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
+import { PortalVerticalSummary } from './PortalVerticalSummary';
 
-/** Open Mercato DS v3 Client Portal view enforcing SQL is_confidential = 0 filtering. */
+/** External Client Portal self-service view with non-confidential record filtering. */
 export function PortalView({ vocabulary, rpc }: Phase2ViewProps) {
+  const profile = useMarketProfile();
   const queryClient = useQueryClient();
   const [partyFilter, setPartyFilter] = useState('');
   const [subject, setSubject] = useState('');
@@ -71,7 +74,7 @@ export function PortalView({ vocabulary, rpc }: Phase2ViewProps) {
     <section className="mx-auto max-w-4xl space-y-5" data-slot="portal-view">
       <PageHeader
         title={`Portal ${vocabulary.partySingular}`}
-        description="Seguimiento externo con aislamiento SQL estricto sobre notas y adjuntos."
+        description="Portal de autoservicio seguro para consulta de estado, documentos compartidos y mensajería directa."
         onRefresh={() => void portalQuery.refetch()}
         refreshing={portalQuery.isFetching}
         actions={
@@ -92,27 +95,23 @@ export function PortalView({ vocabulary, rpc }: Phase2ViewProps) {
       {errorMsg ? <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{errorMsg}</div> : null}
 
       <div className="divide-y divide-border rounded-xl border border-border bg-card shadow-xs">
-        <div className="space-y-3 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <StatusBadge label="Portal Externo · Zero-Trust" tone="neutral" icon={<ShieldCheck className="size-3.5" />} />
-            <StatusBadge label={`${attachments.length} adjuntos · ${messages.length} mensajes`} tone="success" appearance="dot" />
-          </div>
-          <div className="flex items-start gap-2.5 rounded-lg border border-status-info-border bg-status-info-bg px-3.5 py-2.5 text-xs text-status-info-text">
-            <Info className="mt-0.5 size-4 shrink-0 text-status-info-icon" />
-            <span>Filtro SQL obligatorio <code>is_confidential = 0</code>: ningún registro interno o confidencial sale del borde.</span>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 p-5">
+          <StatusBadge label="Portal Externo · Acceso Seguro" tone="neutral" icon={<ShieldCheck className="size-3.5" />} />
+          <StatusBadge label={`${attachments.length} adjuntos · ${messages.length} mensajes`} tone="success" appearance="dot" />
         </div>
+
+        <PortalVerticalSummary preset={profile.editionPreset} rpc={rpc} partyFilter={partyFilter} />
 
         <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-2 md:divide-x md:divide-y-0">
           <div className="space-y-3 p-5">
             <div className="flex items-center justify-between">
               <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold">
-                <FileText className="size-4 text-muted-foreground" /><span>Adjuntos Públicos</span>
+                <FileText className="size-4 text-muted-foreground" /><span>Documentos Compartidos</span>
               </h2>
               <span className="font-mono text-xs text-muted-foreground tabular-nums">{attachments.length}</span>
             </div>
             {attachments.length === 0 ? (
-              <p className="text-xs text-muted-foreground">Sin adjuntos no confidenciales.</p>
+              <p className="text-xs text-muted-foreground">Sin documentos compartidos en portal.</p>
             ) : (
               <ul className="divide-y divide-border/70 rounded-lg border border-border">
                 {attachments.map((att) => (
@@ -140,7 +139,7 @@ export function PortalView({ vocabulary, rpc }: Phase2ViewProps) {
               <span className="font-mono text-xs text-muted-foreground tabular-nums">{messages.length}</span>
             </div>
             {messages.length === 0 ? (
-              <p className="text-xs text-muted-foreground">Sin mensajes no confidenciales.</p>
+              <p className="text-xs text-muted-foreground">Sin mensajes publicados.</p>
             ) : (
               <ul className="divide-y divide-border/70 rounded-lg border border-border">
                 {messages.map((msg) => (

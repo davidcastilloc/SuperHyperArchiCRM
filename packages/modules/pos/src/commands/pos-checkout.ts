@@ -217,7 +217,7 @@ export const posSalesCheckoutCommand = defineCommand<
       nextTicketSeq: doResult.nextTicketSeq,
       orderCurrency: input.orderCurrency,
       grandTotalMinor,
-      paidTotalMinor: tender.paidInOrderCurrencyMinor,
+      paidTotalMinor: Math.max(0, tender.paidInOrderCurrencyMinor - tender.changeDueMinor),
       changeGivenMinor: tender.changeDueMinor,
       taxTotalMinor: priced.taxGeneralMinor + priced.taxReducedMinor,
       tipMinor: input.tipMinor,

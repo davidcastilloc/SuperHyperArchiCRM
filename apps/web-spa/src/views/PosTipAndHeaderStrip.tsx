@@ -1,5 +1,5 @@
 import { Clock, KeyRound, Lock, PackagePlus, Play, RefreshCw, RotateCcw, Unlock } from 'lucide-react';
-import type { CommerceTippingConfig } from '@shac/kernel';
+import type { CommerceTaxRateConfig, CommerceTippingConfig } from '@shac/kernel';
 import { StatusBadge } from '@shac/ui';
 import { useLocale } from '../lib/marketProfile';
 import { getPosStrings, type PosStrings } from '../lib/posLocale';
@@ -7,33 +7,41 @@ import { computePreTaxTipMinor } from '../lib/posTaxAndTender';
 import { formatBpsLabel, formatCompactMoney, formatMinorUnits, INPUT_CLS, usdToVesMinor } from './phase2-format';
 
 export interface PosToolbarProps {
-  orderLabel: string;
-  shiftId: string;
-  registerId: string;
-  onChangeRegisterId: (val: string) => void;
-  openingUsdInput: string;
-  onChangeOpeningUsd: (val: string) => void;
-  openingVesInput: string;
-  onChangeOpeningVes: (val: string) => void;
-  onOpenShift: () => void;
-  openShiftPending: boolean;
-  onOpenClosing: () => void;
-  closeShiftPending: boolean;
-  baseCurrency: string;
-  secondaryCurrency: string | null;
-  isDualCurrency: boolean;
-  rateSource?: string;
-  rateInput: string;
-  onChangeRateInput: (val: string) => void;
-  rateUnlocked: boolean;
-  onToggleRateLock: () => void;
-  heldCount: number;
-  onOpenHeld: () => void;
-  onOpenPin: () => void;
-  onOpenReturn: () => void;
-  queueCount: number;
-  onSyncQueue: () => void;
-  syncPending: boolean;
+  orderLabel: string; shiftId: string; registerId: string; onChangeRegisterId: (val: string) => void;
+  openingUsdInput: string; onChangeOpeningUsd: (val: string) => void; openingVesInput: string; onChangeOpeningVes: (val: string) => void;
+  onOpenShift: () => void; openShiftPending: boolean; onOpenClosing: () => void; closeShiftPending: boolean;
+  baseCurrency: string; secondaryCurrency: string | null; isDualCurrency: boolean; rateSource?: string;
+  rateInput: string; onChangeRateInput: (val: string) => void; rateUnlocked: boolean; onToggleRateLock: () => void;
+  heldCount: number; onOpenHeld: () => void; onOpenPin: () => void; onOpenReturn: () => void;
+  queueCount: number; onSyncQueue: () => void; syncPending: boolean;
+}
+
+/** Merges configured tax rates with distinct product taxRateBps so POS tax filter chips reflect real SKUs. */
+export function buildPosTaxChips(
+  configuredRates: readonly CommerceTaxRateConfig[],
+  products: ReadonlyArray<{ taxRateBps?: number }>,
+  isSeniat: boolean,
+): Array<{ code: string; rateBps: number; label: string }> {
+  const byBps = new Map<number, { code: string; rateBps: number; label: string }>();
+  for (const r of configuredRates) {
+    if (!r.enabled) continue;
+    byBps.set(r.rateBps, {
+      code: r.code,
+      rateBps: r.rateBps,
+      label: r.rateBps === 0 ? (isSeniat ? 'Exento (0%)' : 'Exento 0%') : `${isSeniat ? 'IVA' : 'Tax'} ${formatBpsLabel(r.rateBps)}%`,
+    });
+  }
+  for (const p of products) {
+    const bps = p.taxRateBps ?? 0;
+    if (!byBps.has(bps)) {
+      byBps.set(bps, {
+        code: `TAX_${bps}`,
+        rateBps: bps,
+        label: bps === 0 ? (isSeniat ? 'Exento (0%)' : 'Exento 0%') : `${isSeniat ? 'IVA' : 'Tax'} ${formatBpsLabel(bps)}%`,
+      });
+    }
+  }
+  return Array.from(byBps.values()).sort((a, b) => a.rateBps - b.rateBps);
 }
 
 /** Adaptive single-/dual-currency top POS shift, FX & utility toolbar matching Stitch 3E. */
@@ -56,10 +64,16 @@ export function PosToolbar({
         <StatusBadge tone={shiftId ? 'success' : 'warning'} label={shiftId ? `${t.shiftOpenBadge} · ${registerId}` : t.shiftClosedBadge} />
         <input aria-label={t.registerLabel} value={registerId} onChange={(e) => onChangeRegisterId(e.target.value)} className={`${INPUT_CLS} h-8 w-28 font-mono text-xs font-semibold`} />
         {!shiftId ? (
-          <div className="flex items-center gap-1">
-            <input aria-label={`${t.openingBaseLabel} ${baseCurrency}`} value={openingUsdInput} onChange={(e) => onChangeOpeningUsd(e.target.value)} placeholder={`${baseCurrency} 0.00`} title={`${t.openingBaseLabel} (${baseCurrency})`} className={`${INPUT_CLS} h-8 w-20 font-mono text-xs tabular-nums`} />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+              <span>{locale === 'en' ? 'Float' : 'Fondo'} {baseCurrency}</span>
+              <input aria-label={`${t.openingBaseLabel} ${baseCurrency}`} value={openingUsdInput} onChange={(e) => onChangeOpeningUsd(e.target.value)} placeholder={`${baseCurrency} 0.00`} title={`${t.openingBaseLabel} (${baseCurrency})`} className={`${INPUT_CLS} h-8 w-20 font-mono text-xs tabular-nums`} />
+            </label>
             {showDual ? (
-              <input aria-label={`${t.openingBaseLabel} ${secondaryCurrency}`} value={openingVesInput} onChange={(e) => onChangeOpeningVes(e.target.value)} placeholder={`${secondaryCurrency} 0.00`} title={`${t.openingBaseLabel} (${secondaryCurrency})`} className={`${INPUT_CLS} h-8 w-24 font-mono text-xs tabular-nums`} />
+              <label className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <span>{locale === 'en' ? 'Float' : 'Fondo'} {secondaryCurrency}</span>
+                <input aria-label={`${t.openingBaseLabel} ${secondaryCurrency}`} value={openingVesInput} onChange={(e) => onChangeOpeningVes(e.target.value)} placeholder={`${secondaryCurrency} 0.00`} title={`${t.openingBaseLabel} (${secondaryCurrency})`} className={`${INPUT_CLS} h-8 w-24 font-mono text-xs tabular-nums`} />
+              </label>
             ) : null}
             <button type="button" disabled={openShiftPending} onClick={onOpenShift} className="inline-flex h-8 items-center gap-1 rounded-md bg-checkout px-2.5 text-xs font-bold text-checkout-foreground hover:opacity-90 disabled:opacity-50">
               <Play className="size-3.5" /><span>{t.openShiftBtn}</span>
@@ -102,20 +116,15 @@ export function PosToolbar({
 }
 
 export interface PosTipSelectorStripProps {
-  tipping: CommerceTippingConfig;
-  subtotalExclTaxMinor: number;
-  baseCurrency: string;
-  selectedTipBps: number;
-  customTipInput: string;
-  onSelectTipBps: (bps: number) => void;
-  onChangeCustomTip: (val: string) => void;
-  strings: PosStrings['tender'];
+  tipping: CommerceTippingConfig; baseCurrency: string; subtotalExclTaxMinor: number;
+  selectedTipBps: number; customTipInput: string; onSelectTipBps: (bps: number) => void;
+  onChangeCustomTip: (val: string) => void; strings: PosStrings['tender'];
 }
 
-/** Tactile pre-tax tip selector bar (Stitch 3F) computing tips strictly on subtotal without taxing tips. */
+/** Optional pre-tax hospitality/salon tip strip (strictly hidden when tipping.enabled = false). */
 export function PosTipSelectorStrip({
-  tipping, subtotalExclTaxMinor, baseCurrency, selectedTipBps,
-  customTipInput, onSelectTipBps, onChangeCustomTip, strings,
+  tipping, baseCurrency, subtotalExclTaxMinor, selectedTipBps, customTipInput,
+  onSelectTipBps, onChangeCustomTip, strings,
 }: PosTipSelectorStripProps) {
   if (!tipping.enabled) return null;
   const hasCustom = customTipInput.trim().length > 0;
@@ -127,23 +136,14 @@ export function PosTipSelectorStrip({
         <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{formatCompactMoney(subtotalExclTaxMinor, baseCurrency)}</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => { onSelectTipBps(0); onChangeCustomTip(''); }}
-          className={`min-h-9 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${selectedTipBps === 0 && !hasCustom ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted'}`}
-        >
+        <button type="button" onClick={() => { onSelectTipBps(0); onChangeCustomTip(''); }} className={`min-h-9 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${selectedTipBps === 0 && !hasCustom ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted'}`}>
           {strings.tipNone}
         </button>
         {tipping.presetsBps.map((bps) => {
           const tipMinor = computePreTaxTipMinor(subtotalExclTaxMinor, bps);
           const active = selectedTipBps === bps && !hasCustom;
           return (
-            <button
-              key={bps}
-              type="button"
-              onClick={() => { onSelectTipBps(bps); onChangeCustomTip(''); }}
-              className={`min-h-9 rounded-lg border px-2.5 font-mono text-xs font-semibold tabular-nums transition-colors ${active ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted'}`}
-            >
+            <button key={bps} type="button" onClick={() => { onSelectTipBps(bps); onChangeCustomTip(''); }} className={`min-h-9 rounded-lg border px-2.5 font-mono text-xs font-semibold tabular-nums transition-colors ${active ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted'}`}>
               {formatBpsLabel(bps)}% ({formatCompactMoney(tipMinor, baseCurrency)})
             </button>
           );
@@ -157,31 +157,17 @@ export function PosTipSelectorStrip({
 }
 
 export interface PosCatalogProduct {
-  id: string;
-  sku: string;
-  name: string;
-  basePriceMinor: number;
-  taxRateBps?: number;
+  id: string; sku: string; name: string; basePriceMinor: number; taxRateBps?: number;
 }
 
 export function PosCatalogGrid({
   products, totalCount, searchQuery, stockByProduct, baseCurrency, secondaryCurrency,
   isDualCurrency, isSeniat, rateMicros, seedPending, onAddToCart, onSeedDemo, onQuickCreate, seedLabel,
 }: {
-  products: readonly PosCatalogProduct[];
-  totalCount: number;
-  searchQuery: string;
-  stockByProduct: ReadonlyMap<string, number>;
-  baseCurrency: string;
-  secondaryCurrency: string | null;
-  isDualCurrency: boolean;
-  isSeniat: boolean;
-  rateMicros: number;
-  seedPending: boolean;
-  onAddToCart: (p: PosCatalogProduct) => void;
-  onSeedDemo: () => void;
-  onQuickCreate: () => void;
-  seedLabel: string;
+  products: readonly PosCatalogProduct[]; totalCount: number; searchQuery: string;
+  stockByProduct: ReadonlyMap<string, number>; baseCurrency: string; secondaryCurrency: string | null;
+  isDualCurrency: boolean; isSeniat: boolean; rateMicros: number; seedPending: boolean;
+  onAddToCart: (p: PosCatalogProduct) => void; onSeedDemo: () => void; onQuickCreate: () => void; seedLabel: string;
 }) {
   const [locale] = useLocale();
   if (products.length === 0) {

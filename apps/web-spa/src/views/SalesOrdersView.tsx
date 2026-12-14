@@ -1,15 +1,16 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Plus, ReceiptText } from 'lucide-react';
 import {
-  DataTable, downloadCsvFile, EmptyState, FilterBar, KpiCard, PageHeader, SavedViewsBar, StatusBadge, type DataTableColumn,
+  DataTable, downloadCsvFile, FilterBar, KpiCard, PageHeader, SavedViewsBar, StatusBadge, type DataTableColumn,
 } from '@shac/ui';
 import { classifyOrderChannel, computeOrdersChannelStats, type OrderChannelBucket } from '../lib/b2bMeshHelpers';
 import { getB2bMeshStrings } from '../lib/b2bMeshLocale';
 import { formatBpsPercent } from '../lib/catalogHelpers';
-import { useLocale } from '../lib/marketProfile';
+import { useLocale, useMarketProfile } from '../lib/marketProfile';
+import { MultiLineDocumentBuilder } from './MultiLineDocumentBuilder';
 import { OrderInspectorCard, type SalesOrderRowItem } from './OrderInspectorCard';
-import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, readApiError, SELECT_CLS, type Phase2ViewProps } from './phase2-format';
+import { formatMinorUnits, readApiError, type Phase2ViewProps } from './phase2-format';
 
 interface SalesOrdersViewProps extends Phase2ViewProps {
   onNavigate: (href: string) => void;
@@ -40,19 +41,19 @@ function resolveOrderBadge(status: string, fulfillment: string): {
   return { label, tone: 'warning' };
 }
 
-/** Stitch 7C Sales & B2B Dispatch Orders Console (/orders). */
+/** Stitch 7C Sales & B2B Dispatch Orders Console (/orders) adapted per vertical. */
 export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersViewProps) {
   const [locale] = useLocale();
+  const profile = useMarketProfile();
   const s = getB2bMeshStrings(locale).orders;
   const queryClient = useQueryClient();
+  const isRetailOrTech = profile.editionPreset === 'retail-pos' || profile.editionPreset === 'tech-service';
 
   const [search, setSearch] = useState('');
   const [activeView, setActiveView] = useState('all');
   const [channelChip, setChannelChip] = useState<'all' | OrderChannelBucket>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [partyId, setPartyId] = useState('');
-  const [totalMajor, setTotalMajor] = useState('120.00');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -68,23 +69,33 @@ export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersView
 
   const partiesQuery = useQuery({
     queryKey: ['customers', 'parties', 'orders-select'],
+    enabled: showCreate,
     queryFn: async () => {
       const res = await rpc.api.customers.parties.$get({ query: { limit: '50' } });
-      if (!res.ok) return { items: [] as Array<{ id: string; displayName: string }> };
-      return res.json();
+      return res.ok ? res.json() : { items: [] };
     },
+  });
+
+  const productsQuery = useQuery({
+    queryKey: ['catalog', 'products', 'orders-select'],
     enabled: showCreate,
+    queryFn: async () => {
+      const res = await rpc.api.catalog.products.$get({ query: { limit: '50' } });
+      return res.ok ? res.json() : { items: [] };
+    },
   });
 
   const createOrderMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (doc: { partyId?: string; lines: Array<{ productId?: string; sku: string; name: string; qty: number; unitPriceMinor: number; taxRateBps: number }>; notes?: string; paymentTerms?: string }) => {
       const res = await rpc.api.pos.quotes.$post({
         json: {
-          partyId: partyId || partiesQuery.data?.items[0]?.id,
-          totalMinor: Math.max(100, parseMajorToMinor(totalMajor)),
+          partyId: doc.partyId,
+          lines: doc.lines,
+          notes: doc.notes,
+          paymentTerms: doc.paymentTerms,
           currency: 'USD',
           orderKind: 'b2b_order',
-          channelId: 'wholesale_b2b',
+          channelId: isRetailOrTech ? 'pos_backoffice' : 'wholesale_b2b',
         },
       });
       if (!res.ok) throw await readApiError(res);
@@ -93,7 +104,7 @@ export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersView
     onSuccess: (created) => {
       setErrorMsg(null);
       setSelectedId(created.id);
-      setFeedback(`Orden B2B ${created.orderNumber} creada.`);
+      setFeedback(`Orden ${created.orderNumber} creada.`);
       setShowCreate(false);
       void queryClient.invalidateQueries({ queryKey: ['pos', 'orders'] });
     },
@@ -185,16 +196,15 @@ export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersView
     );
   }
 
-  function handleCreateSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!createOrderMutation.isPending) createOrderMutation.mutate();
-  }
+  const pageTitle = isRetailOrTech ? (locale === 'en' ? 'Sales & Tickets' : 'Ventas & Tickets') : s.title;
+  const pageSubtitle = isRetailOrTech ? 'Historial de tickets POS, facturas y despachos en sucursal.' : s.subtitle;
+  const createBtnLabel = isRetailOrTech ? (locale === 'en' ? 'New Sale / Order' : 'Nueva Venta / Orden') : s.newB2b;
 
   return (
     <section className="min-w-0 space-y-4" data-slot="sales-orders-view">
       <PageHeader
-        title={s.title}
-        description={s.subtitle}
+        title={pageTitle}
+        description={pageSubtitle}
         onRefresh={() => void ordersQuery.refetch()}
         refreshing={ordersQuery.isFetching}
         actions={
@@ -211,7 +221,7 @@ export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersView
               onExport={handleExportCsv}
             />
             <button type="button" onClick={() => setShowCreate((v) => !v)} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover">
-              <Plus className="size-3.5" /><span>{showCreate ? 'Cerrar' : s.newB2b}</span>
+              <Plus className="size-3.5" /><span>{showCreate ? 'Cerrar' : createBtnLabel}</span>
             </button>
           </div>
         }
@@ -221,22 +231,16 @@ export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersView
       {feedback ? <p className="rounded-md border border-status-info-border bg-status-info-bg px-3 py-2 text-xs font-medium text-status-info-text">{feedback}</p> : null}
 
       {showCreate ? (
-        <form onSubmit={handleCreateSubmit} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-3">
-          <label className="space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">{vocabulary.partySingular}</span>
-            <select value={partyId || partiesQuery.data?.items[0]?.id || ''} onChange={(e) => setPartyId(e.target.value)} className={`${SELECT_CLS} w-full`}>
-              <option value="">General</option>
-              {(partiesQuery.data?.items ?? []).map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">Monto Total (USD)</span>
-            <input value={totalMajor} onChange={(e) => setTotalMajor(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} />
-          </label>
-          <button type="submit" disabled={createOrderMutation.isPending} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground">
-            <Plus className="size-3.5" /><span>Crear Documento</span>
-          </button>
-        </form>
+        <MultiLineDocumentBuilder
+          locale={locale}
+          parties={partiesQuery.data?.items ?? []}
+          products={productsQuery.data?.items ?? []}
+          partyLabel={vocabulary.partySingular}
+          submitLabel={isRetailOrTech ? 'Emitir Venta / Orden' : 'Crear Orden B2B'}
+          showPaymentTerms
+          pending={createOrderMutation.isPending}
+          onSubmitDocument={(doc) => createOrderMutation.mutate(doc)}
+        />
       ) : null}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -264,8 +268,8 @@ export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersView
         <DataTable
           columns={columns} data={visibleItems} getRowId={(o) => o.id} loading={ordersQuery.isLoading}
           selectedRowId={selectedOrder?.id ?? null} onRowClick={(o) => setSelectedId(o.id)}
-          emptyTitle="Sin órdenes registradas" emptyDescription="Crea una orden B2B o emite la primera venta desde POS."
-          emptyActionLabel={s.newB2b} onEmptyAction={() => setShowCreate(true)}
+          emptyTitle="Sin órdenes registradas" emptyDescription="Crea una orden o emite la primera venta desde POS."
+          emptyActionLabel={createBtnLabel} onEmptyAction={() => setShowCreate(true)}
         />
         {selectedOrder ? (
           <OrderInspectorCard
@@ -273,11 +277,14 @@ export function SalesOrdersView({ vocabulary, rpc, onNavigate }: SalesOrdersView
             statusLabel={resolveOrderBadge(selectedOrder.status, selectedOrder.fulfillmentStatus).label}
             statusTone={resolveOrderBadge(selectedOrder.status, selectedOrder.fulfillmentStatus).tone}
             onNavigate={onNavigate}
-            onUpdated={(msg) => { setErrorMsg(null); setFeedback(msg); }}
+            onUpdated={(m) => { setErrorMsg(null); setFeedback(m); }}
             onError={setErrorMsg}
           />
         ) : (
-          <EmptyState icon={<ReceiptText className="size-7" />} title="Sin órdenes seleccionadas" description="Selecciona o crea una orden B2B." />
+          <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+            <ReceiptText className="mx-auto mb-2 size-7 opacity-60" />
+            Selecciona una orden para ver detalle, líneas e imprimir ticket.
+          </div>
         )}
       </div>
     </section>

@@ -8,7 +8,7 @@ import {
   type ShacD1Database,
 } from '@shac/db-d1';
 import type { ExecutionContext } from '@shac/kernel';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, or } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
   profileSelectFields,
@@ -199,4 +199,22 @@ export function buildPartyCustomFieldProjectionStatements(
     db.insert(customFieldSearchProjections).values(chunk),
   );
   return [deleteStmt, ...insertStmts];
+}
+
+export async function findDuplicatePartyByIdentity(
+  db: ShacD1Database,
+  tenantId: string,
+  taxIdHash: string | null,
+  emailHash: string | null,
+) {
+  const conds = [];
+  if (taxIdHash) conds.push(eq(crmParties.taxIdHash, taxIdHash));
+  if (emailHash) conds.push(eq(crmParties.emailHash, emailHash));
+  if (conds.length === 0) return null;
+  const rows = await db
+    .select({ id: crmParties.id, displayName: crmParties.displayName })
+    .from(crmParties)
+    .where(and(eq(crmParties.tenantId, tenantId), isNull(crmParties.deletedAt), or(...conds)))
+    .limit(1);
+  return rows[0] ?? null;
 }

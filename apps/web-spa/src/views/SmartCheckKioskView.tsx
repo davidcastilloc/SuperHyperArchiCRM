@@ -5,7 +5,7 @@ import { PageHeader, PosVirtualKeypad, StatusBadge } from '@shac/ui';
 import { useAuthSession } from '../lib/authSession';
 import { useEffectiveCommerce, useMarketProfile } from '../lib/marketProfile';
 import { useGlobalBarcodeHid } from '../lib/usePosScanner';
-import { formatMinorUnits, readApiError, usdToVesMinor, type Phase2ViewProps } from './phase2-format';
+import { formatBpsLabel, formatMinorUnits, readApiError, usdToVesMinor, type Phase2ViewProps } from './phase2-format';
 
 function formatAvailabilityBadge(
   availability: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | undefined,
@@ -47,8 +47,8 @@ export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
   const targetSecondary = found?.secondaryCurrency ?? secondaryCurrency;
 
   const fallbackRateQuery = useQuery({
-    queryKey: ['catalog', 'rate-latest', primaryCurr, targetSecondary],
-    enabled: Boolean(found) && found?.secondaryUnitPriceInclTaxMinor == null && primaryCurr !== targetSecondary,
+    queryKey: ['catalog', 'rate-latest', 'kiosk', primaryCurr, targetSecondary],
+    enabled: Boolean(found && found.secondaryUnitPriceInclTaxMinor === null && primaryCurr !== targetSecondary),
     queryFn: async () => {
       const res = await rpc.api.catalog.rates.latest.$get({ query: { from: primaryCurr, to: targetSecondary } });
       if (!res.ok) return { rate: null };
@@ -173,10 +173,19 @@ export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
           <h2 className="text-2xl font-bold tracking-tight">{found.name}</h2>
           <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
             <div className="rounded-lg border border-border bg-muted/40 p-4">
-              <p className="text-xs font-medium text-muted-foreground">Precio Base ({found.primaryCurrency})</p>
+              <p className="text-xs font-medium text-muted-foreground">
+                {found.taxRateBps > 0
+                  ? `Precio Final (IVA incl. · ${found.primaryCurrency})`
+                  : `Precio Final (${found.primaryCurrency})`}
+              </p>
               <p className="mt-1 font-mono text-4xl font-bold tracking-tight tabular-nums">
                 {formatMinorUnits(found.unitPriceInclTaxMinor, found.primaryCurrency)}
               </p>
+              {found.taxRateBps > 0 ? (
+                <p className="mt-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+                  Base {formatMinorUnits(Math.round((found.unitPriceInclTaxMinor * 10000) / (10000 + found.taxRateBps)), found.primaryCurrency)} + IVA {formatBpsLabel(found.taxRateBps)}%
+                </p>
+              ) : null}
             </div>
             <div className="rounded-lg border border-border bg-muted/40 p-4">
               <p className="text-xs font-medium text-muted-foreground">Equivalente ({targetSecondary})</p>
@@ -212,6 +221,7 @@ export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
             </div>
             <PosVirtualKeypad
               value={exitPin}
+              hideDecimal
               onChange={(v) => setExitPin(v.replace(/\D/g, '').slice(0, 6))}
               onSubmit={() => {
                 if (exitPin.length < 4 || exitPinMutation.isPending) return;

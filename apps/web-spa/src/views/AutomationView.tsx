@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Play, Sparkles, XCircle } from 'lucide-react';
 import { PageHeader, StatusBadge } from '@shac/ui';
+import { useMarketProfile } from '../lib/marketProfile';
+import { getAllowedAutomationEntities } from '../lib/verticalProfiles';
 import { ConciergeHandoffsPanel } from './ConciergeHandoffsPanel';
 import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
@@ -15,13 +17,24 @@ interface ProposalRow {
   created_at: number;
 }
 
-/** Open Mercato DS v3 Business Rules evaluator & InboxOps Proposal Cards (1-click human approval). */
+/** Open Mercato DS v3 Business Rules evaluator & InboxOps Proposal Cards filtered by active vertical. */
 export function AutomationView({ rpc }: Phase2ViewProps) {
+  const profile = useMarketProfile();
   const qc = useQueryClient();
-  const [entityType, setEntityType] = useState('work_order');
+  const allowedEntities = useMemo(
+    () => getAllowedAutomationEntities(profile.editionPreset, profile.activeModules),
+    [profile.editionPreset, profile.activeModules],
+  );
+  const [entityType, setEntityType] = useState(allowedEntities[0]?.value ?? 'pos_order');
   const [lifecycleEvent, setLifecycleEvent] = useState('on_create');
   const [manualProposalId, setManualProposalId] = useState('');
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!allowedEntities.some((e) => e.value === entityType)) {
+      setEntityType(allowedEntities[0]?.value ?? 'pos_order');
+    }
+  }, [allowedEntities, entityType]);
 
   const proposalsQuery = useQuery({
     queryKey: ['automation', 'proposals'],
@@ -118,10 +131,9 @@ export function AutomationView({ rpc }: Phase2ViewProps) {
           <label className="block space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">Entidad objetivo</span>
             <select className={`${INPUT_CLS} w-full`} value={entityType} onChange={(e) => setEntityType(e.target.value)}>
-              <option value="work_order">work_order</option>
-              <option value="pos_order">pos_order</option>
-              <option value="lease_contract">lease_contract</option>
-              <option value="clinical_note">clinical_note</option>
+              {allowedEntities.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
             </select>
           </label>
           <label className="block space-y-1 text-xs">

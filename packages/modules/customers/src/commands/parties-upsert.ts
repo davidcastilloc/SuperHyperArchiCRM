@@ -6,7 +6,7 @@ import {
   crmPartyProfiles,
   type ShacD1Database,
 } from '@shac/db-d1';
-import { defineCommand, sha256Hex } from '@shac/kernel';
+import { AppError, defineCommand, sha256Hex } from '@shac/kernel';
 import { and, eq } from 'drizzle-orm';
 import {
   normalizeAndHashEmail,
@@ -23,6 +23,7 @@ import {
   buildMutablePartyFields,
   buildMutableProfileFields,
   buildPartyCustomFieldProjectionStatements,
+  findDuplicatePartyByIdentity,
   findExistingPartyForUpsert,
 } from './parties-upsert-helpers.js';
 
@@ -73,6 +74,22 @@ export const customersPartiesUpsertCommand = defineCommand<
       typeof input.primaryEmail === 'string'
         ? await normalizeAndHashEmail(input.primaryEmail)
         : null;
+
+    if (input.rejectOnDuplicate && !input.id) {
+      const dup = await findDuplicatePartyByIdentity(
+        ctx.db,
+        ctx.tenantId,
+        taxId?.hash ?? null,
+        email?.hash ?? null,
+      );
+      if (dup) {
+        throw new AppError(
+          'DUPLICATE_PARTY',
+          409,
+          `Ya existe un registro con el mismo documento o correo electrónico (${dup.displayName})`,
+        );
+      }
+    }
 
     const existingHit = await findExistingPartyForUpsert(
       ctx,

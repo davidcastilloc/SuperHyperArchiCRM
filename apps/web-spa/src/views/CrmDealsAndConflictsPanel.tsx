@@ -16,6 +16,7 @@ interface PartySummary {
 interface CrmDealsAndConflictsPanelProps extends Phase2ViewProps {
   selectedParty: PartySummary | null; parties: PartySummary[];
   activeTab: CrmPanelTab; onTabChange: (tab: CrmPanelTab) => void;
+  allowDeals?: boolean; allowConflicts?: boolean;
 }
 
 const LINK_TYPE_OPTIONS = [
@@ -30,7 +31,7 @@ const STAGE_OPTIONS = [
   { id: 'stage_commit', label: 'Cierre (90%)', probBps: 9000 },
 ] as const;
 
-/** Open Mercato DS v3 360° CRM detail tabs: Deals, Party links, and Conflict checks. */
+/** Open Mercato DS v3 360° CRM detail tabs filtered strictly by active vertical capabilities. */
 export function CrmDealsAndConflictsPanel({
   vocabulary,
   rpc,
@@ -38,6 +39,8 @@ export function CrmDealsAndConflictsPanel({
   parties,
   activeTab,
   onTabChange,
+  allowDeals = true,
+  allowConflicts = true,
 }: CrmDealsAndConflictsPanelProps) {
   const queryClient = useQueryClient();
   const [dealTitle, setDealTitle] = useState('');
@@ -51,6 +54,7 @@ export function CrmDealsAndConflictsPanel({
 
   const dealsQuery = useQuery({
     queryKey: ['customers', 'deals', selectedParty?.id ?? 'all'],
+    enabled: allowDeals,
     queryFn: async () => {
       const res = await rpc.api.customers.deals.$get({
         query: selectedParty ? { partyId: selectedParty.id, limit: '25' } : { limit: '25' },
@@ -138,11 +142,7 @@ export function CrmDealsAndConflictsPanel({
       cell: (d) => (
         <div className="space-y-0.5">
           <p className="font-medium text-foreground">{d.title}</p>
-          <StatusBadge
-            label={`${d.stageId.replace('stage_', '')} (${parseNonNegInt(String(d.probabilityBps)) / 100}%)`}
-            tone="info"
-            appearance="dot"
-          />
+          <StatusBadge label={`${d.stageId.replace('stage_', '')} (${parseNonNegInt(String(d.probabilityBps)) / 100}%)`} tone="info" appearance="dot" />
         </div>
       ),
     },
@@ -162,11 +162,12 @@ export function CrmDealsAndConflictsPanel({
   }
 
   const otherParties = parties.filter((p) => p.id !== selectedParty?.id);
-  const tabs = [
-    { id: 'deals' as const, label: 'Deals', Icon: Handshake, count: deals.length },
+  const tabs: Array<{ id: CrmPanelTab; label: string; Icon: typeof Link2; count?: number }> = [
+    ...(allowDeals ? [{ id: 'deals' as const, label: 'Deals', Icon: Handshake, count: deals.length }] : []),
     { id: 'links' as const, label: 'Relaciones', Icon: Link2 },
-    { id: 'conflicts' as const, label: 'Conflictos', Icon: ShieldAlert },
+    ...(allowConflicts ? [{ id: 'conflicts' as const, label: 'Conflictos', Icon: ShieldAlert }] : []),
   ];
+  const resolvedTab: CrmPanelTab = tabs.some((t) => t.id === activeTab) ? activeTab : tabs[0]!.id;
 
   return (
     <div className="space-y-4 rounded-xl border border-border bg-card p-4 shadow-xs" data-slot="crm-detail-panel">
@@ -176,10 +177,10 @@ export function CrmDealsAndConflictsPanel({
             key={id}
             type="button"
             role="tab"
-            aria-selected={activeTab === id}
+            aria-selected={resolvedTab === id}
             onClick={() => onTabChange(id)}
             className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-xs font-medium transition-colors ${
-              activeTab === id ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
+              resolvedTab === id ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             <Icon className="size-3.5" />
@@ -195,16 +196,16 @@ export function CrmDealsAndConflictsPanel({
         <p className="rounded-md border border-status-info-border bg-status-info-bg px-3 py-2 text-xs font-medium text-status-info-text">{feedback}</p>
       ) : null}
 
-      {activeTab === 'deals' ? (
+      {resolvedTab === 'deals' ? (
         <div className="space-y-3">
           <form onSubmit={handleDealSubmit} className="space-y-2.5 border-b border-border pb-3">
             <label className="block space-y-1 text-xs">
               <span className="font-medium text-muted-foreground">Nueva oportunidad comercial</span>
-              <input className={`${INPUT_CLS} w-full`} value={dealTitle} onChange={(e) => setDealTitle(e.target.value)} placeholder="Ej. Contrato Suministro 2026" />
+              <input className={`${INPUT_CLS} w-full`} value={dealTitle} onChange={(e) => setDealTitle(e.target.value)} placeholder="Ej. Contrato de suministro" />
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">Monto USD ($)</span>
+                <span className="font-medium text-muted-foreground">Valor (USD)</span>
                 <input className={`${INPUT_CLS} w-full font-mono tabular-nums`} value={dealValueMajor} onChange={(e) => setDealValueMajor(e.target.value)} />
               </label>
               <label className="space-y-1 text-xs">
@@ -231,7 +232,7 @@ export function CrmDealsAndConflictsPanel({
             emptyDescription="Selecciona una cuenta a la izquierda y registra su primera oportunidad."
           />
         </div>
-      ) : activeTab === 'links' ? (
+      ) : resolvedTab === 'links' ? (
         <div className="space-y-3">
           <label className="block space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">Vincular con registro</span>
@@ -261,7 +262,7 @@ export function CrmDealsAndConflictsPanel({
           </label>
           <label className="block space-y-1 text-xs">
             <span className="font-medium text-muted-foreground">Términos a verificar (separados por coma)</span>
-            <input className={`${INPUT_CLS} w-full`} value={searchTerms} onChange={(e) => setSearchTerms(e.target.value)} placeholder={selectedParty?.displayName ?? 'Nombre, RIF...'} />
+            <input className={`${INPUT_CLS} w-full`} value={searchTerms} onChange={(e) => setSearchTerms(e.target.value)} placeholder={selectedParty?.displayName ?? 'Nombre, ID, correo...'} />
           </label>
           <button type="button" disabled={conflictMutation.isPending} onClick={() => conflictMutation.mutate()} className="h-8 w-full rounded-md bg-primary text-xs font-medium text-primary-foreground shadow-xs disabled:opacity-50">
             Ejecutar Verificación de Conflictos
@@ -274,7 +275,7 @@ export function CrmDealsAndConflictsPanel({
               />
               {conflictMutation.data.matchedParties.map((m) => (
                 <p key={m.partyId} className="text-muted-foreground">
-                  {m.displayName} ({m.taxIdNumber ?? 'sin RIF'})
+                  {m.displayName} ({m.taxIdNumber ?? 'sin ID'})
                 </p>
               ))}
             </div>

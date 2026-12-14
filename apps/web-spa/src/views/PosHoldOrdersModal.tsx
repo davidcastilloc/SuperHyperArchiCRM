@@ -8,13 +8,15 @@ export interface HeldPosOrder {
   customerName: string;
   items: PosCartLine[];
   totalMinor: number;
+  couponCode?: string;
+  couponDiscountBps?: number;
   createdAtIso: string;
 }
 
 /** Pure helper to park the active cart onto the held (Leylan) list. */
 export function parkOrderToList(
   existing: readonly HeldPosOrder[],
-  input: { customerName: string; items: PosCartLine[]; totalMinor: number },
+  input: { customerName: string; items: PosCartLine[]; totalMinor: number; couponCode?: string; couponDiscountBps?: number },
 ): HeldPosOrder[] {
   const id = `hold_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const next: HeldPosOrder = {
@@ -23,6 +25,7 @@ export function parkOrderToList(
     customerName: input.customerName.trim() || 'Cliente en Fila',
     items: input.items.map((item) => ({ ...item })),
     totalMinor: input.totalMinor,
+    ...(input.couponCode ? { couponCode: input.couponCode, couponDiscountBps: input.couponDiscountBps ?? 0 } : {}),
     createdAtIso: new Date().toISOString(),
   };
   return [next, ...existing];
@@ -80,10 +83,7 @@ export function PosHoldOrdersModal({
             </div>
           ) : (
             heldOrders.map((order) => (
-              <div
-                key={order.id}
-                className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/50"
-              >
+              <div key={order.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/50">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-xs font-semibold text-foreground">{order.ticketLabel}</span>
@@ -94,22 +94,10 @@ export function PosHoldOrdersModal({
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onDelete(order.id)}
-                    aria-label={`Eliminar ${order.ticketLabel}`}
-                    className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:text-destructive"
-                  >
+                  <button type="button" onClick={() => onDelete(order.id)} aria-label={`Eliminar ${order.ticketLabel}`} className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:text-destructive">
                     <Trash2 className="size-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onRecall(order.id);
-                      onClose();
-                    }}
-                    className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-                  >
+                  <button type="button" onClick={() => { onRecall(order.id); onClose(); }} className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90">
                     <span>Retomar</span>
                     <ArrowRight className="size-3.5" />
                   </button>

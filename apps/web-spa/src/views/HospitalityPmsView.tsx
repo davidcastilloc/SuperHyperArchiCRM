@@ -1,11 +1,17 @@
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BedDouble, CheckCircle2, Plus, Receipt, Sparkles } from 'lucide-react';
-import { useState } from 'react';
 import { AiCopilotBanner, DataTable, EmptyState, KpiCard, PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
 import { formatMinorUnits, readApiError, type Phase2ViewProps } from './phase2-format';
 import { SpaceBookingAndFolioModal } from './SpaceBookingAndFolioModal';
 
 type HospTab = 'rack' | 'housekeeping' | 'bookings' | 'folios';
+
+function resolveInitialHospTab(): HospTab {
+  if (typeof window === 'undefined') return 'rack';
+  const param = new URLSearchParams(window.location.search).get('tab');
+  return param === 'housekeeping' || param === 'bookings' || param === 'folios' ? param : 'rack';
+}
 
 function roomTone(status: string): 'success' | 'warning' | 'error' | 'info' {
   if (status === 'AVAILABLE' || status === 'CLEAN' || status === 'INSPECTED') return 'success';
@@ -16,12 +22,21 @@ function roomTone(status: string): 'success' | 'warning' | 'error' | 'info' {
 /** Hospitality PMS: Room Rack, Occupancy/ADR/RevPAR, Housekeeping, Bookings & Folios. */
 export function HospitalityPmsView({ rpc, vocabulary }: Phase2ViewProps) {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<HospTab>('rack');
+  const [tab, setTab] = useState<HospTab>(resolveInitialHospTab);
   const [modalMode, setModalMode] = useState<'unit' | 'booking' | 'folio' | null>(null);
   const [activeFolio, setActiveFolio] = useState<{ id: string; folio_number: string; balance_minor: number; currency: string; booking_id?: string | null } | null>(null);
   const [aiReply, setAiReply] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      const next = resolveInitialHospTab();
+      if (next !== 'rack') setTab(next);
+    };
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
 
   const overviewQuery = useQuery({
     queryKey: ['hospitality', 'overview'],
@@ -152,17 +167,12 @@ export function HospitalityPmsView({ rpc, vocabulary }: Phase2ViewProps) {
 
       {tab === 'rack' ? (
         units.length === 0 ? (
-          <EmptyState
-            title="Sin habitaciones configuradas"
-            description="Crea la primera habitación para activar el Rack visual y Check-In."
-            actionLabel="Nueva Habitación"
-            onAction={() => setModalMode('unit')}
-          />
+          <EmptyState icon={<BedDouble className="size-7" />} title="Rack de Habitaciones vacío" description="Registra las primeras habitaciones o cabañas para activar check-in y housekeeping." />
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {units.map((u) => (
-              <div key={u.id} className="flex flex-col justify-between rounded-xl border border-border bg-card p-4 shadow-xs">
-                <div className="flex items-start justify-between">
+              <div key={u.id} className="flex flex-col justify-between rounded-xl border border-border bg-card p-3.5 shadow-xs">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-mono text-sm font-semibold">{u.unit_number}</p>
                     <p className="text-[11px] text-muted-foreground">{u.floor_label ?? 'Planta Principal'}</p>

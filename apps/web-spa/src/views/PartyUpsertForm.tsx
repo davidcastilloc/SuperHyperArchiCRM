@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CustomFieldsSection } from './CustomFieldsSection';
 import { formatPartyRole } from '../lib/humanLabels';
 import { useLocale } from '../lib/marketProfile';
+import { CustomFieldsSection } from './CustomFieldsSection';
 import { INPUT_CLS, type Phase2ViewProps } from './phase2-format';
 
 export const PARTY_ROLE_OPTIONS = [
@@ -35,11 +35,12 @@ export interface PartyFormInitialValues {
   readonly customFields: Record<string, string | number | boolean>;
 }
 
-/** Create/edit form for directory parties including optional `primaryEmail`. */
+/** Create/edit form for directory parties scoped to allowed roles for the active vertical. */
 export function PartyUpsertForm({
   rpc,
   vocabularyPartySingular,
   initialValues,
+  allowedRoles = PARTY_ROLE_OPTIONS,
   isPending,
   onSubmitPayload,
   onCancelEdit,
@@ -47,14 +48,18 @@ export function PartyUpsertForm({
   rpc: Phase2ViewProps['rpc'];
   vocabularyPartySingular: string;
   initialValues: PartyFormInitialValues;
+  allowedRoles?: readonly PartyRoleOption[];
   isPending: boolean;
   onSubmitPayload: (payload: PartyFormPayload) => void;
   onCancelEdit?: () => void;
 }) {
   const [locale] = useLocale();
   const en = locale === 'en';
+  const roleChoices = allowedRoles.length > 0 ? allowedRoles : PARTY_ROLE_OPTIONS;
   const [displayName, setDisplayName] = useState(initialValues.displayName);
-  const [role, setRole] = useState<PartyRoleOption>(initialValues.role);
+  const [role, setRole] = useState<PartyRoleOption>(
+    roleChoices.includes(initialValues.role) ? initialValues.role : roleChoices[0]!,
+  );
   const [taxIdNumber, setTaxIdNumber] = useState(initialValues.taxIdNumber);
   const [primaryEmail, setPrimaryEmail] = useState(initialValues.primaryEmail);
   const [creditLimitMajor, setCreditLimitMajor] = useState(initialValues.creditLimitMajor);
@@ -62,12 +67,12 @@ export function PartyUpsertForm({
 
   useEffect(() => {
     setDisplayName(initialValues.displayName);
-    setRole(initialValues.role);
+    setRole(roleChoices.includes(initialValues.role) ? initialValues.role : roleChoices[0]!);
     setTaxIdNumber(initialValues.taxIdNumber);
     setPrimaryEmail(initialValues.primaryEmail);
     setCreditLimitMajor(initialValues.creditLimitMajor);
     setCustomFields(initialValues.customFields);
-  }, [initialValues]);
+  }, [initialValues, roleChoices]);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -93,12 +98,12 @@ export function PartyUpsertForm({
       <label className="space-y-1 text-xs">
         <span className="font-medium text-muted-foreground">{en ? 'Primary role' : 'Rol principal'}</span>
         <select value={role} onChange={(e) => setRole(e.target.value as PartyRoleOption)} className={`${INPUT_CLS} w-full`}>
-          {PARTY_ROLE_OPTIONS.map((opt) => <option key={opt} value={opt}>{formatPartyRole(opt, locale)}</option>)}
+          {roleChoices.map((opt) => <option key={opt} value={opt}>{formatPartyRole(opt, locale)}</option>)}
         </select>
       </label>
       <label className="space-y-1 text-xs">
         <span className="font-medium text-muted-foreground">{en ? 'Tax ID / Document' : 'Documento / ID Fiscal'}</span>
-        <input type="text" value={taxIdNumber} onChange={(e) => setTaxIdNumber(e.target.value)} placeholder="V-12345678 / J-12345678-9" className={`${INPUT_CLS} w-full`} />
+        <input type="text" value={taxIdNumber} onChange={(e) => setTaxIdNumber(e.target.value)} placeholder="V-12345678 / ID" className={`${INPUT_CLS} w-full`} />
       </label>
       <label className="space-y-1 text-xs">
         <span className="font-medium text-muted-foreground">{en ? 'Email' : 'Correo electrónico'}</span>

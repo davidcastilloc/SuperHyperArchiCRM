@@ -8,6 +8,7 @@ export interface PosVirtualKeypadProps {
   onSubmit?: () => void;
   submitLabel?: string;
   replaceOnFirstInput?: boolean;
+  hideDecimal?: boolean;
   className?: string;
 }
 
@@ -20,9 +21,11 @@ export function PosVirtualKeypad({
   onSubmit,
   submitLabel = 'Aplicar',
   replaceOnFirstInput = false,
+  hideDecimal = false,
   className,
 }: PosVirtualKeypadProps) {
   const pristineRef = useRef(replaceOnFirstInput);
+  const visibleKeys = hideDecimal ? KEYS.filter((k) => k !== '.') : KEYS;
 
   function press(key: string) {
     if (pristineRef.current) {
@@ -45,7 +48,7 @@ export function PosVirtualKeypad({
       data-slot="pos-virtual-keypad"
       className={cn('grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted/40 p-2', className)}
     >
-      {KEYS.map((key) => (
+      {visibleKeys.map((key) => (
         <button
           key={key}
           type="button"
@@ -81,7 +84,10 @@ export function PosVirtualKeypad({
         <button
           type="button"
           onClick={onSubmit}
-          className="col-span-2 inline-flex min-h-14 items-center justify-center gap-1.5 rounded-md bg-checkout px-3 text-sm font-semibold text-checkout-foreground shadow-xs hover:opacity-90"
+          className={cn(
+            'inline-flex min-h-14 items-center justify-center gap-1.5 rounded-md bg-checkout px-3 text-sm font-semibold text-checkout-foreground shadow-xs hover:opacity-90',
+            hideDecimal ? 'col-span-3' : 'col-span-2',
+          )}
         >
           <Check className="size-4" />
           <span>{submitLabel}</span>

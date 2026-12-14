@@ -73,7 +73,7 @@ export async function persistCheckoutBatch(params: {
     withholdingIslrMinor: input.withholdingIslrMinor,
     shippingMinor: input.shippingMinor,
     grandTotalMinor: params.grandTotalMinor,
-    paidTotalMinor: tender.paidInOrderCurrencyMinor,
+    paidTotalMinor: Math.max(0, tender.paidInOrderCurrencyMinor - tender.changeDueMinor),
     changeGivenMinor: tender.changeDueMinor,
     marginBps: priced.marginBps,
     fulfillmentStatus: 'fulfilled',

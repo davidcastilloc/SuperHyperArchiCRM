@@ -44,6 +44,13 @@ const workOrderRowSchema = z.object({
   laborCostMinor: z.number().int().nonnegative(),
   partsCostMinor: z.number().int().nonnegative(),
   status: z.string(),
+  unitId: z.string().nullable().optional(),
+  commonAreaName: z.string().nullable().optional(),
+  assignedStaffId: z.string().nullable().optional(),
+  slaDueAt: z.number().int().nullable().optional(),
+  partsConsumedJson: z.string().optional(),
+  mediaUrlsJson: z.string().optional(),
+  customFields: z.string().optional(),
   createdAt: z.number().int(),
 });
 
@@ -165,6 +172,13 @@ export const servicesClaimsListCommand = defineCommand<
         laborCostMinor: srvWorkOrders.laborCostMinor,
         partsCostMinor: srvWorkOrders.partsCostMinor,
         status: srvWorkOrders.status,
+        unitId: srvWorkOrders.unitId,
+        commonAreaName: srvWorkOrders.commonAreaName,
+        assignedStaffId: srvWorkOrders.assignedStaffId,
+        slaDueAt: srvWorkOrders.slaDueAt,
+        partsConsumedJson: srvWorkOrders.partsConsumedJson,
+        mediaUrlsJson: srvWorkOrders.mediaUrlsJson,
+        customFields: srvWorkOrders.customFields,
         createdAt: srvWorkOrders.createdAt,
       })
       .from(srvWorkOrders)

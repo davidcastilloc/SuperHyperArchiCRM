@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { CommerceTaxRateConfig } from '@shac/kernel';
 import { CheckCircle2, Clock, History, Keyboard, Minus, Percent, Plus, Printer, ScanBarcode, Tag, Trash2, User, Wallet, X } from 'lucide-react';
 import { ThermalReceiptModal } from '@shac/ui';
@@ -25,18 +25,19 @@ export function computeCartTotalWithCouponMinor(cart: readonly PosCartLine[], co
     (sum, line) => sum + applyLineDiscountMinor(line.unitPriceMinor * line.qty, line.discountBps ?? 0),
     0,
   );
+  if (couponDiscountBps <= 0) return subtotal;
   return applyLineDiscountMinor(subtotal, couponDiscountBps);
 }
 
-interface PosReceiptPanelProps {
-  cart: PosCartLine[];
+export interface PosReceiptPanelProps {
+  cart: readonly PosCartLine[];
   cartTotalMinor: number;
   cartTotalVesMinor: number;
   rateMicros?: number;
   usdInput: string;
   vesInput: string;
-  onUsdChange: (value: string) => void;
-  onVesChange: (value: string) => void;
+  onUsdChange: (val: string) => void;
+  onVesChange: (val: string) => void;
   onUpdateQty: (productId: string, delta: number) => void;
   onOpenLineQty?: (line: PosCartLine) => void;
   onRemoveLine?: (productId: string) => void;
@@ -45,6 +46,7 @@ interface PosReceiptPanelProps {
   onOpenTender?: () => void;
   onOpenConfirmReceipt?: () => void;
   onPrintLastReceipt?: () => void;
+  onSelectCustomerClick?: () => void;
   hasLastReceipt?: boolean;
   paymentProcessed?: boolean;
   customerLabel?: string;
@@ -69,7 +71,7 @@ interface PosReceiptPanelProps {
 export function PosReceiptPanel({
   cart, cartTotalMinor, cartTotalVesMinor, rateMicros = 54_750_000,
   onUpdateQty, onOpenLineQty, onRemoveLine, onToggleDiscount, onHoldOrder, onOpenTender,
-  onOpenConfirmReceipt, onPrintLastReceipt, hasLastReceipt = false, paymentProcessed = false,
+  onOpenConfirmReceipt, onPrintLastReceipt, onSelectCustomerClick, hasLastReceipt = false, paymentProcessed = false,
   customerLabel, onClearCart, onSubmit, submitting, couponCode, couponDiscountBps = 0, onApplyCoupon,
   taxRates, isTaxExempt = false, onToggleTaxExempt, tipMinor = 0, tenderSurchargeMinor = 0,
   baseCurrency, secondaryCurrency, isDualCurrency,
@@ -85,6 +87,10 @@ export function PosReceiptPanel({
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [couponDraft, setCouponDraft] = useState(couponCode ?? '');
+
+  useEffect(() => {
+    setCouponDraft(couponCode ?? '');
+  }, [couponCode]);
 
   const itemCount = cart.reduce((acc, line) => acc + line.qty, 0);
   const taxBreakdown = computeDynamicTaxBreakdownMinor(cart, taxRates ?? effective.commerce.taxRates, couponDiscountBps, isTaxExempt);
@@ -122,11 +128,16 @@ export function PosReceiptPanel({
       </div>
 
       <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-border bg-muted/35 px-2.5 py-1 text-[11px]">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <User className="size-3.5 shrink-0 text-muted-foreground" />
+        <button
+          type="button"
+          onClick={onSelectCustomerClick}
+          className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted"
+          title={locale === 'en' ? 'Change customer' : 'Cambiar cliente'}
+        >
+          <User className="size-3.5 shrink-0 text-primary" />
           <span className="text-muted-foreground">{r.customerLabel}:</span>
-          <span className="truncate font-semibold text-foreground">{resolvedCustomer}</span>
-        </div>
+          <span className="truncate font-semibold text-foreground underline decoration-dotted underline-offset-2">{resolvedCustomer}</span>
+        </button>
         {showExemptToggle ? (
           <button
             type="button"

@@ -14,12 +14,13 @@ import { defaultRateInputForCurrency, formatMinorToInput, parseMajorToMinor, par
 import { PosCameraScannerModal } from './PosCameraScannerModal';
 import { PosCashClosingModal } from './PosCashClosingModal';
 import { PosConfirmReceiptModal, type PosSelectedCustomer } from './PosConfirmReceiptModal';
+import { PosCustomerPickerModal } from './PosCustomerPickerModal';
 import { parkOrderToList, PosHoldOrdersModal, PosHoldPromptModal, recallOrderFromList, type HeldPosOrder } from './PosHoldOrdersModal';
 import { PosLineQtyModal, PosQuickProductModal } from './PosLineQtyAndQuickProductModals';
 import { PosReceiptPanel, type PosCartLine } from './PosReceiptPanel';
 import { PosProModals } from './PosProModals';
 import { PosTenderModal } from './PosTenderModal';
-import { PosCatalogGrid, PosToolbar } from './PosTipAndHeaderStrip';
+import { buildPosTaxChips, PosCatalogGrid, PosToolbar } from './PosTipAndHeaderStrip';
 
 /** Adaptive single-/dual-currency 62/38 tactile POS (1024x768 zero-scroll, Stitch 3E). */
 export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
@@ -54,6 +55,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   const [heldOpen, setHeldOpen] = useState(false);
   const [holdLabelDraft, setHoldLabelDraft] = useState('');
   const [holdPromptOpen, setHoldPromptOpen] = useState(false);
+  const [customerPickerOpen, setCustomerPickerOpen] = useState(false);
   const [tenderOpen, setTenderOpen] = useState(false);
   const [confirmReceiptOpen, setConfirmReceiptOpen] = useState(false);
   const [lastReceiptOpen, setLastReceiptOpen] = useState(false);
@@ -76,14 +78,28 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   useEffect(() => { savePersistedPosState(scopeKey, { shiftId, registerId, cart }); }, [scopeKey, shiftId, registerId, cart]);
   useEffect(() => {
     setPaymentMethods(createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods));
-    setPaymentProcessed(false);
-    setTipBps(0);
-    setCustomTipInput('');
-    setTaxFilterRateBps('all');
-    setIsTaxExempt(false);
-    setTaxExemptCertRef('');
+    setPaymentProcessed(false); setTipBps(0); setCustomTipInput(''); setTaxFilterRateBps('all');
+    setIsTaxExempt(false); setTaxExemptCertRef('');
     setSelectedCustomer(buildDefaultPosCustomer(effective.commerce.localization));
   }, [effective.regionPack, activeBranchId, effective.commerce.paymentMethods, effective.commerce.localization]);
+
+  const latestRateQuery = useQuery({
+    queryKey: ['catalog', 'rate-latest', 'pos', effective.currency.baseCurrency, effective.secondaryCurrency ?? ''],
+    enabled: Boolean(effective.isDualCurrency && effective.secondaryCurrency),
+    queryFn: async () => {
+      const res = await rpc.api.catalog.rates.latest.$get({
+        query: { from: effective.currency.baseCurrency, to: effective.secondaryCurrency ?? 'EUR' },
+      });
+      return res.ok ? res.json() : { rate: null };
+    },
+  });
+
+  useEffect(() => {
+    const micros = latestRateQuery.data?.rate?.rateMicros;
+    if (micros && micros > 0 && !rateUnlocked) {
+      setRateInput((micros / 1_000_000).toFixed(4).replace(/\.?0+$/, ''));
+    }
+  }, [latestRateQuery.data?.rate?.rateMicros, rateUnlocked]);
 
   const productsQuery = useQuery({
     queryKey: ['catalog', 'products', 'pos'],
@@ -150,7 +166,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
     else { PosAudio.playErrorTone(); setQuickProductCode(clean); setStatusMsg(locale === 'en' ? `Barcode not found: ${clean}` : `Código no encontrado: ${clean}`); }
   }, [productsQuery.data?.items, addToCart, locale]);
 
-  useGlobalBarcodeHid(handleScanCode, !scannerOpen && !tenderOpen && !confirmReceiptOpen && !closingOpen && !pinOpen && !returnOpen && !quickProductCode);
+  useGlobalBarcodeHid(handleScanCode, !scannerOpen && !tenderOpen && !confirmReceiptOpen && !closingOpen && !pinOpen && !returnOpen && !quickProductCode && !customerPickerOpen);
 
   const {
     openShiftMutation, closeShiftMutation, checkoutMutation, syncMutation, lastClosedReport, clearLastClosedReport,
@@ -172,6 +188,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
       taxLineLabel: isSeniat ? 'IVA Fiscal SENIAT' : 'Sales Tax', financeEnabled: profile.activeModules.includes('finance'),
       onCheckoutSuccess: () => {
         setPaymentProcessed(false); setIsTaxExempt(false); setTaxExemptCertRef(''); setTipBps(0); setCustomTipInput('');
+        setCouponCode(''); setCouponDiscountBps(0);
         setPaymentMethods(createPaymentMethodDraftsFromConfig(effective.commerce.paymentMethods));
         setSelectedCustomer(buildDefaultPosCustomer(effective.commerce.localization)); setConfirmReceiptOpen(false); setTenderOpen(false); focusScannerInput();
       },
@@ -208,7 +225,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   }
 
   const allItems = productsQuery.data?.items ?? [];
-  const enabledTaxRates = useMemo(() => effective.commerce.taxRates.filter((r) => r.enabled), [effective.commerce.taxRates]);
+  const taxFilterChips = useMemo(() => buildPosTaxChips(effective.commerce.taxRates, allItems, isSeniat), [effective.commerce.taxRates, allItems, isSeniat]);
   const filteredProducts = allItems.filter((p) => {
     const q = debouncedSearch.trim().toLowerCase();
     if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false;
@@ -248,27 +265,16 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
             <button type="button" onClick={() => setQuickProductCode(search.trim() || '')} title={strings.toolbar.quickProductBtn} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold hover:bg-muted"><PackagePlus className="size-4 text-primary" /><span>+ SKU</span></button>
             <button type="button" onClick={() => setScannerOpen(true)} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold hover:bg-muted"><Camera className="size-4 text-primary" /><span>{strings.toolbar.cameraBtn}</span></button>
           </div>
-
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border pb-2">
             <div className="flex flex-wrap items-center gap-1">
               <button type="button" onClick={() => setTaxFilterRateBps('all')} className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold transition-colors ${taxFilterRateBps === 'all' ? 'bg-primary text-primary-foreground shadow-2xs' : 'border border-border bg-muted/40 text-muted-foreground hover:text-foreground'}`}>{strings.filters.all} ({allItems.length})</button>
-              {enabledTaxRates.map((rate) => (
-                <button key={rate.code} type="button" onClick={() => setTaxFilterRateBps(rate.rateBps)} className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold transition-colors ${taxFilterRateBps === rate.rateBps ? 'bg-primary text-primary-foreground shadow-2xs' : 'border border-border bg-muted/40 text-muted-foreground hover:text-foreground'}`}>{rate.label}</button>
-              ))}
+              {taxFilterChips.map((rate) => (<button key={rate.code} type="button" onClick={() => setTaxFilterRateBps(rate.rateBps)} className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold transition-colors ${taxFilterRateBps === rate.rateBps ? 'bg-primary text-primary-foreground shadow-2xs' : 'border border-border bg-muted/40 text-muted-foreground hover:text-foreground'}`}>{rate.label}</button>))}
             </div>
             {effective.isDualCurrency && effective.secondaryCurrency ? (
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{effective.currency.rateSource === 'bcv' ? 'Tasa oficial BCV' : strings.toolbar.rateLabel}: {rateInput} {effective.secondaryCurrency}/{effective.currency.baseCurrency}</span>
             ) : null}
           </div>
-
-          <PosCatalogGrid
-            products={filteredProducts} totalCount={allItems.length} searchQuery={search.trim()}
-            stockByProduct={stockByProduct} baseCurrency={effective.currency.baseCurrency}
-            secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency}
-            isSeniat={isSeniat} rateMicros={rateMicros} seedPending={seedCatalogMutation.isPending}
-            onAddToCart={addToCart} onSeedDemo={() => seedCatalogMutation.mutate()}
-            onQuickCreate={() => setQuickProductCode(search.trim())} seedLabel={strings.filters.seedDemoBtn}
-          />
+          <PosCatalogGrid products={filteredProducts} totalCount={allItems.length} searchQuery={search.trim()} stockByProduct={stockByProduct} baseCurrency={effective.currency.baseCurrency} secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency} isSeniat={isSeniat} rateMicros={rateMicros} seedPending={seedCatalogMutation.isPending} onAddToCart={addToCart} onSeedDemo={() => seedCatalogMutation.mutate()} onQuickCreate={() => setQuickProductCode(search.trim())} seedLabel={strings.filters.seedDemoBtn} />
         </div>
 
         <PosReceiptPanel
@@ -277,8 +283,10 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
           onOpenLineQty={(line) => setEditingQtyLine(line)} onRemoveLine={(id) => { setPaymentProcessed(false); setCart((prev) => prev.filter((l) => l.productId !== id)); }}
           onToggleDiscount={(id) => { setPaymentProcessed(false); setCart((prev) => prev.map((l) => (l.productId === id ? { ...l, discountBps: l.discountBps ? 0 : 1000 } : l))); }}
           onHoldOrder={() => setHoldPromptOpen(true)} onOpenTender={() => setTenderOpen(true)} onOpenConfirmReceipt={() => setConfirmReceiptOpen(true)}
-          onPrintLastReceipt={() => setLastReceiptOpen(true)} hasLastReceipt={Boolean(lastCompletedReceipt)} paymentProcessed={paymentProcessed} customerLabel={customerLabel}
-          onClearCart={() => { setPaymentProcessed(false); setCart([]); focusScannerInput(); }} onFillRestante={fillRestanteVes} onSubmit={handleCheckout} submitting={checkoutMutation.isPending}
+          onPrintLastReceipt={() => setLastReceiptOpen(true)} onSelectCustomerClick={() => setCustomerPickerOpen(true)}
+          hasLastReceipt={Boolean(lastCompletedReceipt)} paymentProcessed={paymentProcessed} customerLabel={customerLabel}
+          onClearCart={() => { setPaymentProcessed(false); setCart([]); setCouponCode(''); setCouponDiscountBps(0); focusScannerInput(); }}
+          onFillRestante={fillRestanteVes} onSubmit={handleCheckout} submitting={checkoutMutation.isPending}
           couponCode={couponCode} couponDiscountBps={couponDiscountBps} taxRates={effective.commerce.taxRates} isTaxExempt={isTaxExempt}
           onToggleTaxExempt={() => { setPaymentProcessed(false); setIsTaxExempt((v) => !v); }} tipMinor={tipMinor} tenderSurchargeMinor={surchargeResult.totalSurchargeBaseMinor}
           baseCurrency={effective.currency.baseCurrency} secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency}
@@ -292,11 +300,12 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
       </div>
 
       <PosCameraScannerModal open={scannerOpen} onClose={() => setScannerOpen(false)} onDetected={handleScanCode} />
-      <PosHoldPromptModal open={holdPromptOpen} label={holdLabelDraft} onLabelChange={setHoldLabelDraft} onClose={() => setHoldPromptOpen(false)} onConfirm={() => { setHeldOrders((prev) => parkOrderToList(prev, { customerName: holdLabelDraft.trim() || `#${prev.length + 1}`, items: cart, totalMinor: cartTotalMinor })); setCart([]); setPaymentProcessed(false); setHoldLabelDraft(''); setHoldPromptOpen(false); setStatusMsg(locale === 'en' ? 'Order placed on hold' : 'Orden aparcada en Espera'); }} />
-      <PosHoldOrdersModal open={heldOpen} onClose={() => setHeldOpen(false)} heldOrders={heldOrders} onRecall={(id) => { const { recalled, remaining } = recallOrderFromList(heldOrders, id); if (recalled) { setCart(recalled.items); setPaymentProcessed(false); setHeldOrders(remaining); setHeldOpen(false); } }} onDelete={(id: string) => setHeldOrders((prev) => prev.filter((o) => o.id !== id))} />
+      <PosCustomerPickerModal open={customerPickerOpen} onClose={() => setCustomerPickerOpen(false)} rpc={rpc} locale={locale} localization={effective.commerce.localization} selectedCustomer={selectedCustomer} onSelectCustomer={setSelectedCustomer} />
+      <PosHoldPromptModal open={holdPromptOpen} label={holdLabelDraft} onLabelChange={setHoldLabelDraft} onClose={() => setHoldPromptOpen(false)} onConfirm={() => { setHeldOrders((prev) => parkOrderToList(prev, { customerName: holdLabelDraft.trim() || `#${prev.length + 1}`, items: cart, totalMinor: cartTotalMinor, couponCode, couponDiscountBps })); setCart([]); setCouponCode(''); setCouponDiscountBps(0); setPaymentProcessed(false); setHoldLabelDraft(''); setHoldPromptOpen(false); setStatusMsg(locale === 'en' ? 'Order placed on hold' : 'Orden aparcada en Espera'); }} />
+      <PosHoldOrdersModal open={heldOpen} onClose={() => setHeldOpen(false)} heldOrders={heldOrders} onRecall={(id) => { const { recalled, remaining } = recallOrderFromList(heldOrders, id); if (recalled) { setCart(recalled.items); setCouponCode(recalled.couponCode ?? ''); setCouponDiscountBps(recalled.couponDiscountBps ?? 0); setPaymentProcessed(false); setHeldOrders(remaining); setHeldOpen(false); } }} onDelete={(id: string) => setHeldOrders((prev) => prev.filter((o) => o.id !== id))} />
       <PosLineQtyModal open={Boolean(editingQtyLine)} lineName={editingQtyLine?.name ?? ''} initialQty={editingQtyLine?.qty ?? 1} onClose={() => { setEditingQtyLine(null); focusScannerInput(); }} onConfirmQty={(newQty) => { if (!editingQtyLine) return; setPaymentProcessed(false); setCart((prev) => prev.map((l) => (l.productId === editingQtyLine.productId ? { ...l, qty: newQty } : l))); }} />
       <PosQuickProductModal open={quickProductCode !== null} initialCode={quickProductCode ?? ''} rateMicros={rateMicros} rpc={rpc} taxRates={effective.commerce.taxRates} baseCurrency={effective.currency.baseCurrency} secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency} fiscalAdapter={effective.commerce.localization.fiscalAdapter} onClose={() => { setQuickProductCode(null); focusScannerInput(); }} onProductCreated={(prod) => { addToCart(prod); setSearch(''); void productsQuery.refetch(); }} />
-      <PosTenderModal open={tenderOpen} onClose={() => setTenderOpen(false)} totalUsdMinor={cartTotalMinor} subtotalExclTaxMinor={taxBreakdown.subtotalExclTaxMinor} taxTotalMinor={taxBreakdown.totalTaxMinor} tipMinor={tipMinor} tipBps={tipBps} customTipInput={customTipInput} onSelectTipBps={(bps) => { setPaymentProcessed(false); setTipBps(bps); }} onChangeCustomTip={(val) => { setPaymentProcessed(false); setCustomTipInput(val); }} rateMicros={rateMicros} usdInput={usdInput} vesInput={vesInput} onUsdChange={setUsdInput} onVesChange={setVesInput} onFillRestante={fillRestanteVes} usdMethod={usdMethod} onChangeUsdMethod={setUsdMethod} submitting={checkoutMutation.isPending} methods={paymentMethods} onChangeMethods={setPaymentMethods} onConfirmPaymentStep={() => { checkoutMutation.reset(); setPaymentProcessed(true); setTenderOpen(false); setConfirmReceiptOpen(true); }} onConfirmCheckout={() => { if (activeEnabledMethods.length === 0) return; const walkIn = buildDefaultPosCustomer(effective.commerce.localization); setSelectedCustomer(walkIn); setTenderOpen(false); checkoutMutation.mutate({ partyId: null, customerSnapshot: { taxId: effective.commerce.localization.anonymousTaxId, displayName: walkIn.displayName } }); }} />
+      <PosTenderModal open={tenderOpen} onClose={() => setTenderOpen(false)} totalUsdMinor={cartTotalMinor} subtotalExclTaxMinor={taxBreakdown.subtotalExclTaxMinor} taxTotalMinor={taxBreakdown.totalTaxMinor} tipMinor={tipMinor} tipBps={tipBps} customTipInput={customTipInput} onSelectTipBps={(bps) => { setPaymentProcessed(false); setTipBps(bps); }} onChangeCustomTip={(val) => { setPaymentProcessed(false); setCustomTipInput(val); }} rateMicros={rateMicros} usdInput={usdInput} vesInput={vesInput} onUsdChange={setUsdInput} onVesChange={setVesInput} onFillRestante={fillRestanteVes} usdMethod={usdMethod} onChangeUsdMethod={setUsdMethod} submitting={checkoutMutation.isPending} methods={paymentMethods} onChangeMethods={setPaymentMethods} onConfirmPaymentStep={() => { checkoutMutation.reset(); setPaymentProcessed(true); setTenderOpen(false); setConfirmReceiptOpen(true); }} onConfirmCheckout={() => { if (activeEnabledMethods.length === 0) return; setTenderOpen(false); checkoutMutation.mutate(undefined); }} />
       <PosConfirmReceiptModal open={confirmReceiptOpen} onClose={() => setConfirmReceiptOpen(false)} rpc={rpc} cart={cart} taxBreakdown={taxBreakdown.seniatCompat} dynamicTaxBreakdown={taxBreakdown} rateMicros={rateMicros} methods={paymentMethods} selectedCustomer={selectedCustomer} onSelectCustomer={setSelectedCustomer} submitting={checkoutMutation.isPending} checkoutError={checkoutMutation.error?.message ?? null} tipMinor={tipMinor} tenderSurchargeMinor={surchargeResult.totalSurchargeBaseMinor} tenderSurchargeLabel={surchargeLabel} isTaxExempt={isTaxExempt} taxExemptCertRef={taxExemptCertRef} onToggleTaxExempt={(next) => { checkoutMutation.reset(); setPaymentProcessed(false); setIsTaxExempt(next); }} onChangeTaxExemptCert={setTaxExemptCertRef} paymentProcessed={paymentProcessed} hasActivePayments={activeEnabledMethods.length > 0} onReturnToStep1={() => { checkoutMutation.reset(); setConfirmReceiptOpen(false); setTenderOpen(true); }} onConfirmAndPrint={() => { if (!paymentProcessed || activeEnabledMethods.length === 0) return; checkoutMutation.mutate(undefined); }} />
       <PosCashClosingModal open={closingOpen || Boolean(lastClosedReport)} onClose={() => { clearVarianceChallenge(); setClosingOpen(false); }} registerId={registerId} cashierName={cashierName} submitting={closeShiftMutation.isPending} lastClosedReport={lastClosedReport} onClearReport={() => { clearVarianceChallenge(); clearLastClosedReport(); }} currencies={activeCurrencies} baseCurrency={effective.currency.baseCurrency} secondaryCurrency={effective.secondaryCurrency} isDualCurrency={effective.isDualCurrency} varianceChallenge={varianceChallenge} recountAttempts={recountAttempts} closeError={closeError} onRecount={triggerRecount} {...(effective.commerce.cashClosing ? { cashClosingPolicy: effective.commerce.cashClosing } : {})} onConfirmClose={closeShiftMutation.mutate} />
       <PosProModals rpc={rpc} branchId={session?.actor.orgId ?? 'org_1'} pinOpen={pinOpen} onClosePin={() => setPinOpen(false)} onSwitchCashier={(name) => { setCashierName(name); setStatusMsg(`${strings.zReport.cashierLabel}: ${name}`); }} returnOpen={returnOpen} onCloseReturn={() => setReturnOpen(false)} onReturnSuccess={(msg) => setStatusMsg(msg)} />
