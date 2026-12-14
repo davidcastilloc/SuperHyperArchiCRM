@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, FileText } from 'lucide-react';
 import { useState } from 'react';
 
@@ -93,6 +93,7 @@ function getQueryTenantId(): string | undefined {
 
 /** Public unauthenticated form renderer at /f/$slug. */
 export function PublicFormView({ slug }: { slug: string }) {
+  const queryClient = useQueryClient();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submittedId, setSubmittedId] = useState<string | null>(null);
   const queryTenantId = getQueryTenantId();
@@ -122,7 +123,7 @@ export function PublicFormView({ slug }: { slug: string }) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json() as Promise<{ ok: boolean; submissionId: string }>;
     },
-    onSuccess: (data) => setSubmittedId(data.submissionId),
+    onSuccess: (data) => { setSubmittedId(data.submissionId); void queryClient.invalidateQueries({ queryKey: ['portal', 'forms'] }); },
   });
 
   const fields = normalizeFormFields(formQuery.data?.schema);

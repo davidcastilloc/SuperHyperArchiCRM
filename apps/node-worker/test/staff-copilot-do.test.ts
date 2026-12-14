@@ -9,9 +9,9 @@ import sql0006 from '../../../packages/db-d1/migrations/0006_phase8_physical_iot
 import sql0007 from '../../../packages/db-d1/migrations/0007_hardening_outbox_and_audit.sql?raw';
 import sql0008 from '../../../packages/db-d1/migrations/0008_hash_chain_audit_and_cf_indexes.sql?raw';
 import sql0009 from '../../../packages/db-d1/migrations/0009_ai_agent_platform.sql?raw';
+import { extractCodemodeSnippet } from '../src/staff-copilot-helpers.js';
 import {
   executeStaffCopilotTurn,
-  extractCodemodeSnippet,
   type StaffCopilotDoState,
   type StaffCopilotTurnInput,
   type StaffCopilotTurnResult,

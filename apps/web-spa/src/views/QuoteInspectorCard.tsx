@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Copy, Printer } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, Printer } from 'lucide-react';
 import { StatusBadge } from '@shac/ui';
 import { getB2bMeshStrings } from '../lib/b2bMeshLocale';
 import type { UiLocale } from '../lib/posLocale';
@@ -86,7 +86,15 @@ export function QuoteInspectorCard({
             Equiv.: {formatMinorUnits(usdToVesMinor(quote.grandTotalMinor, rateMicros), secondaryCurrency)}
           </p>
         ) : null}
-        <p className="truncate font-mono text-[11px] text-primary">URL: /quote/{quote.orderNumber}</p>
+        <a
+          href={`/quote/${quote.orderNumber}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex max-w-full items-center gap-1 truncate font-mono text-[11px] text-primary underline-offset-2 hover:underline"
+        >
+          <span className="truncate">URL: /quote/{quote.orderNumber}</span>
+          <ExternalLink className="size-3 shrink-0" />
+        </a>
       </div>
 
       <button

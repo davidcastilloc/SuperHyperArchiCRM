@@ -1,0 +1,133 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { CustomFieldsSection } from './CustomFieldsSection';
+import { INPUT_CLS, type Phase2ViewProps } from './phase2-format';
+
+export const PARTY_ROLE_OPTIONS = [
+  'customer',
+  'vendor',
+  'patient',
+  'guest',
+  'tenant_resident',
+  'legal_client',
+  'carrier',
+] as const;
+
+export type PartyRoleOption = (typeof PARTY_ROLE_OPTIONS)[number];
+
+export const ROLE_LABELS_ES: Record<PartyRoleOption, string> = {
+  customer: 'Cliente',
+  vendor: 'Proveedor',
+  patient: 'Paciente',
+  guest: 'Huésped',
+  tenant_resident: 'Residente',
+  legal_client: 'Representado',
+  carrier: 'Transportista',
+};
+
+export interface PartyFormPayload {
+  readonly id?: string;
+  readonly displayName: string;
+  readonly role: PartyRoleOption;
+  readonly taxIdNumber?: string;
+  readonly primaryEmail?: string | null;
+  readonly creditLimitMajor: string;
+  readonly customFields: Record<string, string | number | boolean>;
+}
+
+export interface PartyFormInitialValues {
+  readonly id?: string;
+  readonly displayName: string;
+  readonly role: PartyRoleOption;
+  readonly taxIdNumber: string;
+  readonly primaryEmail: string;
+  readonly creditLimitMajor: string;
+  readonly customFields: Record<string, string | number | boolean>;
+}
+
+/** Create/edit form for directory parties including optional `primaryEmail`. */
+export function PartyUpsertForm({
+  rpc,
+  vocabularyPartySingular,
+  initialValues,
+  isPending,
+  onSubmitPayload,
+  onCancelEdit,
+}: {
+  rpc: Phase2ViewProps['rpc'];
+  vocabularyPartySingular: string;
+  initialValues: PartyFormInitialValues;
+  isPending: boolean;
+  onSubmitPayload: (payload: PartyFormPayload) => void;
+  onCancelEdit?: () => void;
+}) {
+  const [displayName, setDisplayName] = useState(initialValues.displayName);
+  const [role, setRole] = useState<PartyRoleOption>(initialValues.role);
+  const [taxIdNumber, setTaxIdNumber] = useState(initialValues.taxIdNumber);
+  const [primaryEmail, setPrimaryEmail] = useState(initialValues.primaryEmail);
+  const [creditLimitMajor, setCreditLimitMajor] = useState(initialValues.creditLimitMajor);
+  const [customFields, setCustomFields] = useState(initialValues.customFields);
+
+  useEffect(() => {
+    setDisplayName(initialValues.displayName);
+    setRole(initialValues.role);
+    setTaxIdNumber(initialValues.taxIdNumber);
+    setPrimaryEmail(initialValues.primaryEmail);
+    setCreditLimitMajor(initialValues.creditLimitMajor);
+    setCustomFields(initialValues.customFields);
+  }, [initialValues]);
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!displayName.trim() || isPending) return;
+    const trimmedEmail = primaryEmail.trim();
+    onSubmitPayload({
+      ...(initialValues.id ? { id: initialValues.id } : {}),
+      displayName: displayName.trim(),
+      role,
+      taxIdNumber: taxIdNumber.trim() || undefined,
+      primaryEmail: trimmedEmail ? trimmedEmail : initialValues.id ? null : undefined,
+      creditLimitMajor,
+      customFields,
+    });
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-6">
+      <label className="space-y-1 text-xs md:col-span-2">
+        <span className="font-medium text-muted-foreground">Nombre / Razón Social</span>
+        <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder={`Ej. Comercial ${vocabularyPartySingular}`} className={`${INPUT_CLS} w-full`} />
+      </label>
+      <label className="space-y-1 text-xs">
+        <span className="font-medium text-muted-foreground">Rol principal</span>
+        <select value={role} onChange={(e) => setRole(e.target.value as PartyRoleOption)} className={`${INPUT_CLS} w-full`}>
+          {PARTY_ROLE_OPTIONS.map((opt) => <option key={opt} value={opt}>{ROLE_LABELS_ES[opt]}</option>)}
+        </select>
+      </label>
+      <label className="space-y-1 text-xs">
+        <span className="font-medium text-muted-foreground">Documento / ID Fiscal</span>
+        <input type="text" value={taxIdNumber} onChange={(e) => setTaxIdNumber(e.target.value)} placeholder="V-12345678 / J-12345678-9" className={`${INPUT_CLS} w-full`} />
+      </label>
+      <label className="space-y-1 text-xs">
+        <span className="font-medium text-muted-foreground">Correo electrónico</span>
+        <input type="email" value={primaryEmail} onChange={(e) => setPrimaryEmail(e.target.value)} placeholder="correo@empresa.com" className={`${INPUT_CLS} w-full`} />
+      </label>
+      <div className="flex items-end gap-2">
+        <label className="min-w-0 flex-1 space-y-1 text-xs">
+          <span className="font-medium text-muted-foreground">Crédito ($)</span>
+          <input type="text" value={creditLimitMajor} onChange={(e) => setCreditLimitMajor(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} />
+        </label>
+        <button type="submit" disabled={isPending || !displayName.trim()} className="h-9 shrink-0 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs disabled:opacity-50">
+          {initialValues.id ? 'Actualizar' : 'Guardar'}
+        </button>
+        {initialValues.id && onCancelEdit ? (
+          <button type="button" onClick={onCancelEdit} className="h-9 shrink-0 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-muted">
+            Cancelar
+          </button>
+        ) : null}
+      </div>
+      <div className="md:col-span-6">
+        <CustomFieldsSection rpc={rpc} targetEntity="crm_parties" values={customFields} onChange={setCustomFields} />
+      </div>
+    </form>
+  );
+}

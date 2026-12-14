@@ -2,14 +2,18 @@ import { createD1Client, type ShacD1Database } from '@shac/db-d1';
 import { AppError, createProfileLoader, type ExecutionContext, type TenantMarketProfile } from '@shac/kernel';
 import {
   AiGatewayAdapter, buildStaffCodemodeToolset, DEFAULT_STAFF_MODEL_ID, decryptByokApiKey,
-  formatValidStaffRoutesForPrompt, frameUntrustedToolOutput, resolveStaffSpaPath, runStaffCodemodeSandbox, sanitizeInternalSpaPath, stripCodeFences,
-  type LlmProviderAdapter, type LlmProviderId, type LlmToolCall, type LlmToolDefinition,
+  formatValidStaffRoutesForPrompt, frameUntrustedToolOutput, resolveStaffSpaPath, runStaffCodemodeSandbox,
+  sanitizeInternalSpaPath, stripCodeFences, type LlmProviderAdapter, type LlmProviderId, type LlmTurnResponse,
   type StaffProposalCardMetadata, type WorkersAiLike,
 } from '@shac/mod-ai-agents';
 import { Agent } from 'agents';
 import { z } from 'zod';
 import { ALL_COMMANDS } from './command-registry.js';
 import type { AiAgentPlatformBindings, WorkerLoaderBinding } from './env.js';
+import {
+  buildEmptyTurnRetryReply, detectStaffPromptLang, extractCodemodeSnippet, isPureGreeting,
+  summarizeSandboxResultFallback,
+} from './staff-copilot-helpers.js';
 
 interface StaffCopilotTurnSummary {
   readonly promptPreview: string; readonly routeContext: string; readonly modelId: string;
@@ -57,35 +61,11 @@ const turnInputSchema = z.object({
 });
 export type StaffCopilotTurnInput = z.infer<typeof turnInputSchema>;
 
-const TAGGED_FENCE_RE = /```(?:js|javascript|ts|typescript)\s*\r?\n([\s\S]*?)```/i;
-const GENERIC_FENCE_RE = /```\s*\r?\n([\s\S]*?)```/;
-const EXEC_EXPR_RE = /^(?:async\s+)?(?:\([^)]*\)\s*=>|[a-zA-Z_$][\w$]*\s*=>|function\b)/;
-const CODEMODE_TOOL_DEF: LlmToolDefinition = {
+const CODEMODE_TOOL_DEF = {
   name: 'codemode',
-  description: 'Run one async JS arrow function using `codemode.*` tools in the tenant CRM sandbox. Pass `{ code }` only when data, navigation, or a proposal is needed.',
-  parametersSchema: { type: 'object', properties: { code: { type: 'string', description: 'Async JS arrow function, e.g. async () => await codemode.ui_navigate({ path: "/catalog" })' } }, required: ['code'] },
+  description: 'Run one async JS arrow function using `codemode.*` tools in the tenant CRM sandbox. Pass `{ code }` whenever CRM data, navigation, or a write proposal is requested.',
+  parametersSchema: { type: 'object', properties: { code: { type: 'string', description: 'Async JS arrow function, e.g. async () => await codemode.ui_navigate({ path: "/parties" })' } }, required: ['code'] },
 };
-
-/** Extracts an executable async arrow function from a `codemode` tool call or fenced JS/TS block. */
-export function extractCodemodeSnippet(llmText: string, toolCalls?: readonly LlmToolCall[]): string | null {
-  for (const call of toolCalls ?? []) {
-    if (call.name !== 'codemode') continue;
-    try {
-      const parsed = JSON.parse(call.argumentsJson) as unknown;
-      if (typeof parsed === 'string' && parsed.trim()) return parsed.trim();
-      if (typeof parsed === 'object' && parsed !== null) {
-        const raw = (parsed as Record<string, unknown>).code ?? (parsed as Record<string, unknown>).script;
-        if (typeof raw === 'string' && raw.trim()) return raw.trim();
-      }
-    } catch {
-      if (call.argumentsJson.trim()) return call.argumentsJson.trim();
-    }
-  }
-  const fenced = (llmText.match(TAGGED_FENCE_RE)?.[1] ?? llmText.match(GENERIC_FENCE_RE)?.[1])?.trim();
-  if (!fenced) return null;
-  const codeStart = fenced.replace(/^(?:\s*(?:\/\/[^\r\n]*|\/\*[\s\S]*?\*\/))*\s*/, '');
-  return EXEC_EXPR_RE.test(codeStart) ? fenced : null;
-}
 
 function buildStaffSystemPrompt(input: StaffCopilotTurnInput, lastRoutePath: string, typesText: string, activeModules: readonly string[], editionPreset?: string): string {
   const name = input.displayName?.trim() || 'Clippy Operativo';
@@ -94,9 +74,9 @@ function buildStaffSystemPrompt(input: StaffCopilotTurnInput, lastRoutePath: str
   return [
     `You are ${name}, internal SHAC Staff Copilot (tenant=${input.tenantId}, org=${input.orgId}, route=${lastRoutePath}). Tone: ${tone}.`,
     'Reply to the user in their language using clear plain text. NEVER output JS/TS code, pseudocode, or ```js blocks.',
-    'For greetings, small talk, or capability questions, reply warmly in plain text WITHOUT calling `codemode`.',
-    'Only call the `codemode` tool (`{"code":"async () => ..."}`) to read live CRM data, navigate a valid route, or create an approval proposal.',
-    'Navigation rule: for ui_navigate use ONLY exact paths from the valid SPA routes list (use /orders for sales/ventas or /pos for point of sale; NEVER invent /sales or /customers).',
+    'For pure greetings only (e.g. "hola", "hi"), reply warmly in plain text WITHOUT calling `codemode`. Never return an empty response.',
+    'For ANY operational question, navigation request, or write action (creating/updating customers, products, quotes, orders), call `codemode` IMMEDIATELY on the first turn (e.g. async () => await codemode.pos_sales_top_products({ limit: 5 }) or codemode.customers_parties_upsert(...)).',
+    'Navigation rule: for ui_navigate use ONLY exact paths from the valid SPA routes list (e.g. /parties for clientes/customers, /orders for sales/ventas, /pos for caja). NEVER invent /sales or /customers.',
     formatValidStaffRoutesForPrompt(activeModules, editionPreset),
     'Money/rates rule: all *Minor fields are integer cents (divide by 100, e.g. 85000 = $850.00) and *Bps fields are basis points (divide by 100, e.g. 1600 = 16.00%).',
     extraPersona,
@@ -117,6 +97,15 @@ function findNavigationAction(value: unknown, activeModules: readonly string[], 
   return null;
 }
 
+const addUsage = (
+  acc: { inputTokens: number; outputTokens: number; estimatedCostMinor: number },
+  resp: Pick<LlmTurnResponse, 'inputTokens' | 'outputTokens' | 'estimatedCostMinor'>,
+) => ({
+  inputTokens: acc.inputTokens + resp.inputTokens,
+  outputTokens: acc.outputTokens + resp.outputTokens,
+  estimatedCostMinor: acc.estimatedCostMinor + resp.estimatedCostMinor,
+});
+
 /** Runs one Staff Copilot turn: builds RBAC Code Mode toolset, queries AI Gateway if needed, and executes in isolated LOADER. */
 export async function executeStaffCopilotTurn(
   agentEnv: StaffCopilotRuntimeEnv,
@@ -127,6 +116,7 @@ export async function executeStaffCopilotTurn(
   const lastRoutePath = input.routeContext ? sanitizeInternalSpaPath(input.routeContext) : state.lastRoutePath || '/';
   const db = createD1Client(agentEnv.DB);
   let modelId = input.modelId?.trim() || DEFAULT_STAFF_MODEL_ID;
+  const lang = detectStaffPromptLang(input.prompt);
 
   const toolset = buildStaffCodemodeToolset({
     db, profile, commands: ALL_COMMANDS, modelId,
@@ -152,7 +142,8 @@ export async function executeStaffCopilotTurn(
   let adapter: LlmProviderAdapter | null = null;
   let apiKey: string | undefined;
   let systemPrompt = '';
-  let usedCodemodeTool = false;
+  let hadToolCalls = false;
+  let retried = false;
 
   if (!snippet) {
     const providerId: LlmProviderId = input.providerId ?? input.byokProviderId ?? 'workers-ai';
@@ -166,16 +157,29 @@ export async function executeStaffCopilotTurn(
       metadata: { tenantId: input.tenantId, orgId: input.orgId, agentKind: 'staff_copilot', planTier: profile.entitlements.aiProvider?.planTier ?? 'starter' },
     });
     systemPrompt = buildStaffSystemPrompt(input, lastRoutePath, toolset.typesText, profile.activeModules, profile.editionPreset);
-    const llmResp = await adapter.generateTurn({
-      modelId, tools: [CODEMODE_TOOL_DEF], temperature: 0.2,
-      messages: [{ role: 'system', content: systemPrompt }, ...(input.history ?? []), { role: 'user', content: input.prompt }],
-      ...(apiKey ? { apiKey } : {}),
-    });
+    const baseMessages = [{ role: 'system' as const, content: systemPrompt }, ...(input.history ?? []), { role: 'user' as const, content: input.prompt }];
+    let llmResp = await adapter.generateTurn({ modelId, tools: [CODEMODE_TOOL_DEF], temperature: 0.2, messages: baseMessages, ...(apiKey ? { apiKey } : {}) });
+    usage = addUsage(usage, llmResp);
+    if (llmResp.modelId) modelId = llmResp.modelId;
     replyText = stripCodeFences(llmResp.content);
-    modelId = llmResp.modelId;
-    usage = { inputTokens: llmResp.inputTokens, outputTokens: llmResp.outputTokens, estimatedCostMinor: llmResp.estimatedCostMinor };
-    usedCodemodeTool = llmResp.toolCalls.some((c) => c.name === 'codemode');
-    snippet = extractCodemodeSnippet(llmResp.content, llmResp.toolCalls);
+    hadToolCalls = llmResp.toolCalls.length > 0;
+    snippet = extractCodemodeSnippet(llmResp.content, llmResp.toolCalls, toolset.exposedToolNames);
+
+    if (!snippet && !replyText && !isPureGreeting(input.prompt)) {
+      retried = true;
+      llmResp = await adapter.generateTurn({
+        modelId, tools: [CODEMODE_TOOL_DEF], temperature: 0.1, ...(apiKey ? { apiKey } : {}),
+        messages: [
+          ...baseMessages,
+          { role: 'user', content: 'Tu respuesta anterior estuvo vacía. Responde llamando ahora a la herramienta `codemode` con `{ "code": "async () => await codemode.<herramienta>(...)" }` o brinda una respuesta operativa concreta en texto plano.' },
+        ],
+      });
+      usage = addUsage(usage, llmResp);
+      if (llmResp.modelId) modelId = llmResp.modelId;
+      replyText = stripCodeFences(llmResp.content);
+      hadToolCalls = hadToolCalls || llmResp.toolCalls.length > 0;
+      snippet = extractCodemodeSnippet(llmResp.content, llmResp.toolCalls, toolset.exposedToolNames);
+    }
   }
 
   let result: unknown = null;
@@ -196,7 +200,7 @@ export async function executeStaffCopilotTurn(
   const navigationAction = findNavigationAction(result, profile.activeModules, profile.editionPreset);
   const resKeys = result && typeof result === 'object' && !Array.isArray(result) ? Object.keys(result as Record<string, unknown>) : [];
   const isPureNav = Boolean(navigationAction) && toolset.createdProposals.length === 0 && resKeys.length > 0 && resKeys.every((k) => k === 'ok' || k === 'path');
-  if (adapter && !input.codeOverride && usedCodemodeTool && snippet && !sandboxError && !isPureNav && toolset.createdProposals.length === 0) {
+  if (adapter && !input.codeOverride && hadToolCalls && snippet && !sandboxError && !isPureNav && toolset.createdProposals.length === 0) {
     const framedOut = frameUntrustedToolOutput('codemode', { result, ...(logs?.length ? { logs } : {}) }).slice(0, 6000);
     const synth = await adapter.generateTurn({
       modelId, temperature: 0.2, ...(apiKey ? { apiKey } : {}),
@@ -206,15 +210,25 @@ export async function executeStaffCopilotTurn(
         { role: 'user', content: `${framedOut}\n\nResume este resultado directamente para el usuario en su idioma con texto claro y sin bloques de código.` },
       ],
     });
-    usage = { inputTokens: usage.inputTokens + synth.inputTokens, outputTokens: usage.outputTokens + synth.outputTokens, estimatedCostMinor: usage.estimatedCostMinor + synth.estimatedCostMinor };
+    usage = addUsage(usage, synth);
     if (synth.modelId) modelId = synth.modelId;
     const synthText = stripCodeFences(synth.content);
     if (synthText) replyText = synthText;
   }
+
   if (!input.codeOverride && !replyText) {
     if (sandboxError) replyText = `Sandbox execution blocked: ${sandboxError}`;
     else if (toolset.createdProposals.length > 0) replyText = `Generé ${toolset.createdProposals.length} propuesta(s) pendiente(s) para aprobación humana.`;
-    else replyText = navigationAction ? `Abriendo ${navigationAction.path}.` : `¡Hola! Soy ${input.displayName?.trim() || 'Clippy Operativo'} (en ${lastRoutePath}). ¿En qué te ayudo hoy con tus clientes, catálogo, ventas o navegación?`;
+    else if (navigationAction) replyText = `Abriendo ${navigationAction.path}.`;
+    else if (snippet && result !== null) replyText = summarizeSandboxResultFallback(result, lang);
+    else if (isPureGreeting(input.prompt)) {
+      replyText = `¡Hola! Soy ${input.displayName?.trim() || 'Clippy Operativo'} (en ${lastRoutePath}). ¿En qué te ayudo hoy con tus clientes, catálogo, ventas o navegación?`;
+    } else {
+      console.warn('[staff-copilot] empty_turn_fallback', {
+        tenantId: input.tenantId, orgId: input.orgId, conversationId: input.conversationId, modelId, route: lastRoutePath, retried,
+      });
+      replyText = buildEmptyTurnRetryReply(input.prompt);
+    }
   }
 
   return {
@@ -234,12 +248,7 @@ const errorResponse = (err: unknown) =>
 export class StaffCopilotAgent extends Agent<Cloudflare.Env & AiAgentPlatformBindings, StaffCopilotDoState> {
   initialState: StaffCopilotDoState = { tenantId: '', orgId: '', conversationId: '', lastRoutePath: '/', turnsCount: 0, updatedAt: 0, recentTurns: [] };
   private turnQueue: Promise<void> = Promise.resolve();
-
-  private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.turnQueue.then(fn, fn);
-    this.turnQueue = next.then(() => undefined, () => undefined);
-    return next;
-  }
+  private runSerialized<T>(fn: () => Promise<T>): Promise<T> { const next = this.turnQueue.then(fn, fn); this.turnQueue = next.then(() => undefined, () => undefined); return next; }
 
   override async fetch(request: Request): Promise<Response> {
     if (!request.headers.get('x-partykit-room')) {
@@ -255,20 +264,17 @@ export class StaffCopilotAgent extends Agent<Cloudflare.Env & AiAgentPlatformBin
     try {
       const url = new URL(request.url);
       if (request.method === 'GET' && url.pathname === '/state') {
-        const tenantParam = url.searchParams.get('tenantId');
-        const orgParam = url.searchParams.get('orgId');
+        const [tenantParam, orgParam] = [url.searchParams.get('tenantId'), url.searchParams.get('orgId')];
         if ((tenantParam && this.state.tenantId && this.state.tenantId !== tenantParam) || (orgParam && this.state.orgId && this.state.orgId !== orgParam)) {
           throw new AppError('DO_TENANT_MISMATCH', 403, 'Durable Object is locked to a different tenant or organization');
         }
         return Response.json(this.state, { status: 200 });
       }
       if (request.method !== 'POST' || url.pathname !== '/turn') return Response.json({ error: { code: 'NOT_FOUND', message: 'Unknown StaffCopilotAgent route' } }, { status: 404 });
-
       let rawBody: unknown;
       try { rawBody = await request.json(); } catch { throw new AppError('BAD_REQUEST', 400, 'Invalid JSON request body'); }
       const parsed = turnInputSchema.safeParse(rawBody);
       if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid StaffCopilot turn payload', parsed.error.flatten());
-
       const turnResult = await this.runSerialized(async () => {
         const existing = this.state;
         if (existing.tenantId && (existing.tenantId !== parsed.data.tenantId || (existing.orgId && existing.orgId !== parsed.data.orgId))) {

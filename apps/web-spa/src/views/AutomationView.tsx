@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Play, Sparkles, XCircle } from 'lucide-react';
 import { PageHeader, StatusBadge } from '@shac/ui';
+import { ConciergeHandoffsPanel } from './ConciergeHandoffsPanel';
 import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
 interface ProposalRow {
@@ -24,6 +25,9 @@ export function AutomationView({ rpc }: Phase2ViewProps) {
 
   const proposalsQuery = useQuery({
     queryKey: ['automation', 'proposals'],
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const res = await rpc.api.automation.proposals.$get();
       if (!res.ok) throw await readApiError(res);
@@ -81,6 +85,11 @@ export function AutomationView({ rpc }: Phase2ViewProps) {
       <PageHeader
         title="Automatización · Reglas & InboxOps IA"
         description="Evaluación determinista de eventos de negocio y aprobación humana explícita en 1 clic."
+        onRefresh={() => {
+          void proposalsQuery.refetch();
+          void qc.invalidateQueries({ queryKey: ['ai', 'staff', 'handoffs'] });
+        }}
+        refreshing={proposalsQuery.isFetching}
         actions={<StatusBadge label="Human-in-the-loop" tone="info" icon={<Sparkles className="size-3" />} />}
       />
 
@@ -190,6 +199,11 @@ export function AutomationView({ rpc }: Phase2ViewProps) {
           </div>
         </div>
       </div>
+
+      <ConciergeHandoffsPanel
+        rpc={rpc}
+        onProposalCreated={(id, cmd) => setFeedback({ tone: 'info', text: `Propuesta ${cmd} creada (${id.slice(0, 12)}) y lista en InboxOps.` })}
+      />
     </section>
   );
 }

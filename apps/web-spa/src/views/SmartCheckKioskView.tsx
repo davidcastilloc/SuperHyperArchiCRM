@@ -1,17 +1,30 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Clock, KeyRound, Lock, ScanBarcode, Search, Tag, X } from 'lucide-react';
 import { PageHeader, PosVirtualKeypad, StatusBadge } from '@shac/ui';
 import { useAuthSession } from '../lib/authSession';
-import { useMarketProfile } from '../lib/marketProfile';
+import { useEffectiveCommerce, useMarketProfile } from '../lib/marketProfile';
 import { useGlobalBarcodeHid } from '../lib/usePosScanner';
-import { formatMinorUnits, readApiError, type Phase2ViewProps } from './phase2-format';
+import { formatMinorUnits, readApiError, usdToVesMinor, type Phase2ViewProps } from './phase2-format';
 
-/** Locked 10-second auto-closing SmartCheck dual-currency price verifier kiosk. */
+function formatAvailabilityBadge(
+  availability: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | undefined,
+  qty: number | undefined,
+): { label: string; tone: 'success' | 'warning' | 'error' } {
+  if (availability === 'OUT_OF_STOCK') return { label: 'Agotado', tone: 'error' };
+  if (availability === 'LOW_STOCK') return { label: `Disponible · Últimas ${qty ?? 0}`, tone: 'warning' };
+  return { label: typeof qty === 'number' ? `Disponible (${qty})` : 'Disponible', tone: 'success' };
+}
+
+/** Locked 10-second auto-closing SmartCheck dual-currency & availability price verifier kiosk. */
 export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
   const profile = useMarketProfile();
+  const effective = useEffectiveCommerce();
   const session = useAuthSession();
-  const secondaryCurrency = (profile as { currency?: { operatingCurrencies?: string[] } }).currency?.operatingCurrencies?.[1] ?? 'VES';
+  const secondaryCurrency =
+    effective.secondaryCurrency
+    ?? profile.currency?.operatingCurrencies?.[1]
+    ?? 'VES';
   const [code, setCode] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [exitOpen, setExitOpen] = useState(false);
@@ -26,8 +39,20 @@ export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
-    onSuccess: (data) => {
-      setSecondsLeft(data.autoCloseSeconds);
+    onSuccess: (data) => setSecondsLeft(data.autoCloseSeconds),
+  });
+
+  const found = checkMutation.data;
+  const primaryCurr = found?.primaryCurrency ?? effective.currency.baseCurrency ?? 'USD';
+  const targetSecondary = found?.secondaryCurrency ?? secondaryCurrency;
+
+  const fallbackRateQuery = useQuery({
+    queryKey: ['catalog', 'rate-latest', primaryCurr, targetSecondary],
+    enabled: Boolean(found) && found?.secondaryUnitPriceInclTaxMinor == null && primaryCurr !== targetSecondary,
+    queryFn: async () => {
+      const res = await rpc.api.catalog.rates.latest.$get({ query: { from: primaryCurr, to: targetSecondary } });
+      if (!res.ok) return { rate: null };
+      return res.json();
     },
   });
 
@@ -79,12 +104,17 @@ export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
     checkMutation.mutate(trimmed);
   }
 
-  const found = checkMutation.data;
+  const latestRateMicros = fallbackRateQuery.data?.rate?.rateMicros ?? null;
+  const resolvedSecondaryMinor = found
+    ? (found.secondaryUnitPriceInclTaxMinor
+      ?? (latestRateMicros ? usdToVesMinor(found.unitPriceInclTaxMinor, latestRateMicros) : null))
+    : null;
+  const stockBadge = found ? formatAvailabilityBadge(found.availability, found.availableQty) : null;
 
   return (
     <section className="mx-auto max-w-3xl space-y-6 py-4" data-slot="smartcheck-kiosk-view">
       <PageHeader
-        title={`SmartCheck · Verificador de Precios`}
+        title="SmartCheck · Verificador de Precios"
         description={`Escanea cualquier código de barras o SKU en ${vocabulary.branchSingular}.`}
         actions={
           <div className="flex items-center gap-2">
@@ -135,9 +165,10 @@ export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
 
       {found ? (
         <div className="space-y-4 rounded-xl border border-border bg-card p-6 text-center shadow-sm">
-          <div className="flex items-center justify-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <Tag className="size-4 text-primary" />
             <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{found.sku}</span>
+            {stockBadge ? <StatusBadge label={stockBadge.label} tone={stockBadge.tone} appearance="dot" /> : null}
           </div>
           <h2 className="text-2xl font-bold tracking-tight">{found.name}</h2>
           <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
@@ -148,11 +179,11 @@ export function SmartCheckKioskView({ vocabulary, rpc }: Phase2ViewProps) {
               </p>
             </div>
             <div className="rounded-lg border border-border bg-muted/40 p-4">
-              <p className="text-xs font-medium text-muted-foreground">Equivalente ({found.secondaryCurrency ?? secondaryCurrency})</p>
-              <p className="mt-1 font-mono text-4xl font-bold tracking-tight tabular-nums">
-                {found.secondaryUnitPriceInclTaxMinor != null
-                  ? formatMinorUnits(found.secondaryUnitPriceInclTaxMinor, found.secondaryCurrency ?? secondaryCurrency)
-                  : '—'}
+              <p className="text-xs font-medium text-muted-foreground">Equivalente ({targetSecondary})</p>
+              <p className="mt-1 font-mono text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
+                {resolvedSecondaryMinor != null
+                  ? formatMinorUnits(resolvedSecondaryMinor, targetSecondary)
+                  : 'Sin tasa configurada'}
               </p>
             </div>
           </div>

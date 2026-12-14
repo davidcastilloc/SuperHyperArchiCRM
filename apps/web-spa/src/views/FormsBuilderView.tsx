@@ -16,6 +16,9 @@ export function FormsBuilderView({ rpc }: Phase2ViewProps) {
 
   const formsQuery = useQuery({
     queryKey: ['portal', 'forms'],
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const res = await rpc.api.portal.forms.$get();
       if (!res.ok) throw await readApiError(res);
@@ -124,6 +127,8 @@ export function FormsBuilderView({ rpc }: Phase2ViewProps) {
       <PageHeader
         title="Constructor de Formularios & Envíos Públicos"
         description="Diseña formularios embebibles (/f/[slug]) y captura respuestas firmadas en D1."
+        onRefresh={() => void formsQuery.refetch()}
+        refreshing={formsQuery.isFetching}
         actions={<StatusBadge label="Embeddable Forms" tone="info" icon={<ClipboardList className="size-3" />} />}
       />
 

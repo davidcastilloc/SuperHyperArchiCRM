@@ -1,7 +1,7 @@
 import { createD1Client } from '@shac/db-d1';
 import { AppError, type ProfileLoader, type TenantMarketProfile } from '@shac/kernel';
 import {
-  buildDeterministicConciergeFallback, DEFAULT_PLAN_LIMITS, getCurrentPeriodYm,
+  buildDeterministicConciergeFallback, DEFAULT_PLAN_LIMITS, detectCustomerLanguage, getCurrentPeriodYm,
   type AiSearchLike, type LlmProviderId, type QuotaEvaluation,
 } from '@shac/mod-ai-agents';
 import { Hono, type Context } from 'hono';
@@ -259,7 +259,7 @@ export function createAiPublicRoutes(profileLoader: ProfileLoader) {
         throw new AppError(typeof err?.error?.code === 'string' && err.error.code ? err.error.code : 'AI_AGENT_ERROR', doRes.status, typeof err?.error?.message === 'string' && err.error.message ? err.error.message : 'CustomerConciergeAgent request failed', err?.error?.details);
       }
       const turnResult = (await doRes.json()) as DoTurnResponse;
-      const reply = turnResult.replyText.trim() || 'How else can I assist you?';
+      const reply = turnResult.replyText.trim() || (detectCustomerLanguage(d.prompt) === 'es' ? '¿En qué más puedo ayudarte?' : 'How else can I assist you?');
       const persistSec = Math.floor(Date.now() / 1000);
       const [inTok, outTok, costMinor] = [toNonNegInt(turnResult.usage?.inputTokens), toNonNegInt(turnResult.usage?.outputTokens), toNonNegInt(turnResult.usage?.estimatedCostMinor)];
       const toolsExecuted = turnResult.executedTools.map((t) => t.name);

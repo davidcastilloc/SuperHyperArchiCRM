@@ -134,11 +134,22 @@ function parseToolCalls(rawToolCalls: unknown): LlmToolCall[] {
   });
 }
 
-const FN_TAG_RE = /<function=([a-zA-Z0-9_]+)>\s*([\s\S]*?)\s*<\/function>/g;
+const FN_TAG_RE = /<function=([a-zA-Z0-9_.-]+)>\s*([\s\S]*?)\s*<\/function>/g;
+const JSON_FENCE_RE = /```(?:json)?\s*\r?\n([\s\S]*?)```/gi;
 
 /** Removes fenced code blocks from natural-language staff replies before rendering or persisting. */
 export function stripCodeFences(raw: string): string {
   return raw.replace(/```[\s\S]*?```/g, '').replace(/```[\s\S]*$/g, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function parseInlineJsonArray(rawJson: string): LlmToolCall[] {
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    const items = (Array.isArray(parsed) ? parsed : [parsed]).filter((e): e is Record<string, unknown> =>
+      isRecord(e) && typeof e.name === 'string' && e.name.trim().length > 0 && (e.type === 'function' || 'parameters' in e || 'arguments' in e),
+    );
+    return items.length > 0 ? parseToolCalls(items) : [];
+  } catch { return []; }
 }
 
 function extractInlineToolCalls(rawContent: string): { content: string; toolCalls: LlmToolCall[] } {
@@ -148,16 +159,20 @@ function extractInlineToolCalls(rawContent: string): { content: string; toolCall
     return '';
   }).trim();
   if (tagCalls.length > 0) return { content: withoutTags, toolCalls: parseToolCalls(tagCalls) };
-  const unfenced = rawContent.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  if (!unfenced.startsWith('{') && !unfenced.startsWith('[')) return { content: rawContent, toolCalls: [] };
-  try {
-    const parsed = JSON.parse(unfenced) as unknown;
-    const items = (Array.isArray(parsed) ? parsed : [parsed]).filter((e): e is Record<string, unknown> =>
-      isRecord(e) && typeof e.name === 'string' && e.name.trim().length > 0 && (e.type === 'function' || 'parameters' in e || 'arguments' in e),
-    );
-    const toolCalls = items.length > 0 ? parseToolCalls(items) : [];
-    return toolCalls.length > 0 ? { content: '', toolCalls } : { content: rawContent, toolCalls: [] };
-  } catch { return { content: rawContent, toolCalls: [] }; }
+
+  const fencedCalls: LlmToolCall[] = [];
+  const withoutFencedCalls = rawContent.replace(JSON_FENCE_RE, (fullMatch, inner: string) => {
+    const found = parseInlineJsonArray(inner.trim());
+    if (found.length === 0) return fullMatch;
+    fencedCalls.push(...found);
+    return '';
+  }).trim();
+  if (fencedCalls.length > 0) return { content: withoutFencedCalls, toolCalls: fencedCalls };
+
+  const trimmed = rawContent.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return { content: rawContent, toolCalls: [] };
+  const direct = parseInlineJsonArray(trimmed);
+  return direct.length > 0 ? { content: '', toolCalls: direct } : { content: rawContent, toolCalls: [] };
 }
 
 function parseTurnResponse(payload: Record<string, unknown>, fallbackModelId: string): LlmTurnResponse {

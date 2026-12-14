@@ -29,11 +29,12 @@ export function createFormsWorkflowsRoutes(profileLoader: ProfileLoader) {
       const res = await c.env.DB.prepare(
         `SELECT id, record_kind, form_slug, schema_json, answers_encrypted_json, status, created_at
          FROM doc_forms_and_submissions WHERE tenant_id = ?1 AND deleted_at IS NULL
-         ORDER BY created_at DESC LIMIT 100`,
+         ORDER BY created_at DESC, rowid DESC LIMIT 200`,
       ).bind(auth.actor.tenantId).all<{
         id: string; record_kind: string; form_slug: string; schema_json: string;
         answers_encrypted_json: string; status: string; created_at: number;
       }>();
+      c.header('Cache-Control', 'no-store');
       return c.json({
         items: (res.results ?? []).map((f) => ({
           id: f.id,

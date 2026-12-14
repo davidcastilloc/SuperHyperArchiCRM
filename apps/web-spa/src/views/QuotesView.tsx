@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, FileText, Plus, Printer } from 'lucide-react';
+import { Copy, ExternalLink, FileText, Plus, Printer } from 'lucide-react';
 import { DataTable, EmptyState, KpiCard, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
 import { computeQuotesKpis } from '../lib/b2bMeshHelpers';
 import { getB2bMeshStrings } from '../lib/b2bMeshLocale';
@@ -164,9 +164,20 @@ export function QuotesView({ vocabulary, rpc }: Phase2ViewProps) {
       header: locale === 'en' ? 'Link' : 'Enlace',
       className: 'px-2 whitespace-nowrap',
       cell: (q) => (
-        <button type="button" onClick={(e) => { e.stopPropagation(); copyPublicQuoteLink(q.orderNumber); }} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] font-medium hover:bg-muted">
-          <Copy className="size-3" /><span>{copiedOrder === q.orderNumber ? s.copied : (locale === 'en' ? 'Copy' : 'Copiar')}</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button type="button" onClick={(e) => { e.stopPropagation(); copyPublicQuoteLink(q.orderNumber); }} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] font-medium hover:bg-muted">
+            <Copy className="size-3" /><span>{copiedOrder === q.orderNumber ? s.copied : (locale === 'en' ? 'Copy' : 'Copiar')}</span>
+          </button>
+          <a
+            href={`/quote/${q.orderNumber}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] font-medium text-primary hover:bg-muted"
+          >
+            <ExternalLink className="size-3" /><span>{locale === 'en' ? 'Open' : 'Abrir'}</span>
+          </a>
+        </div>
       ),
     },
   ];

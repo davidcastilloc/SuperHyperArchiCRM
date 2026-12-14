@@ -221,6 +221,8 @@ export const posKioskSmartCheckOutputSchema = z.object({
   rateSource: z.string().nullable(),
   secondaryUnitPriceInclTaxMinor: safeNonNegIntSchema.nullable(),
   secondaryLineTotalMinor: safeNonNegIntSchema.nullable(),
+  availableQty: safeNonNegIntSchema,
+  availability: z.enum(['IN_STOCK', 'LOW_STOCK', 'OUT_OF_STOCK']),
 });
 
 const posReturnItemInputSchema = z.object({

@@ -145,37 +145,39 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
 
       {tab === 'trust' ? (
         <div className="space-y-4">
-          <form onSubmit={handleTrust} className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-5">
-            <label className="space-y-1 text-xs">
+          <form onSubmit={handleTrust} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-border bg-card p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-12">
+            <label className="min-w-0 space-y-1 text-xs lg:col-span-3">
               <span className="font-medium text-muted-foreground">{vocabulary.partySingular}</span>
               <select value={activePartyId} onChange={(e) => setPartyId(e.target.value)} className={`${INPUT_CLS} w-full`}>
                 {parties.length === 0 ? <option value="">Sin registros</option> : null}
                 {parties.map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
               </select>
             </label>
-            <label className="space-y-1 text-xs">
+            <label className="min-w-0 space-y-1 text-xs lg:col-span-2">
               <span className="font-medium text-muted-foreground">Referencia Caso / Contrato</span>
               <input value={matterId} onChange={(e) => setMatterId(e.target.value)} className={`${INPUT_CLS} w-full font-mono text-xs`} />
             </label>
-            <label className="space-y-1 text-xs">
+            <label className="min-w-0 space-y-1 text-xs lg:col-span-3">
               <span className="font-medium text-muted-foreground">Cuenta Bancaria</span>
               <select value={bankId} onChange={(e) => setBankId(e.target.value)} className={`${INPUT_CLS} w-full font-mono text-xs`}>
                 <option value="acc_usd_cash">acc_usd_cash · Caja/Banco USD</option>
                 {finAccounts.map((fa) => <option key={fa.id} value={fa.id}>{fa.code} · {fa.name}</option>)}
               </select>
             </label>
-            <label className="space-y-1 text-xs">
+            <label className="min-w-0 space-y-1 text-xs sm:col-span-2 lg:col-span-4">
               <span className="font-medium text-muted-foreground">Movimiento y Monto (USD)</span>
-              <div className="flex gap-1.5">
-                <select value={txKind} onChange={(e) => setTxKind(e.target.value as 'DEPOSIT' | 'DISBURSEMENT')} className={INPUT_CLS}>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={txKind} onChange={(e) => setTxKind(e.target.value as 'DEPOSIT' | 'DISBURSEMENT')} className={`${INPUT_CLS} min-w-0 w-full`}>
                   <option value="DEPOSIT">Depósito</option><option value="DISBURSEMENT">Desembolso</option>
                 </select>
-                <input value={amountMajor} onChange={(e) => setAmountMajor(e.target.value)} placeholder="100.00" className={`${INPUT_CLS} w-24 font-mono tabular-nums`} />
+                <input value={amountMajor} onChange={(e) => setAmountMajor(e.target.value)} placeholder="100.00" className={`${INPUT_CLS} min-w-0 w-full font-mono tabular-nums`} />
               </div>
             </label>
-            <button type="submit" disabled={trustMutation.isPending} className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">
-              {trustMutation.isPending ? 'Procesando...' : `Registrar en ${trustLabel}`}
-            </button>
+            <div className="flex justify-end sm:col-span-2 lg:col-span-12">
+              <button type="submit" disabled={trustMutation.isPending} className="inline-flex h-9 w-full items-center justify-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground sm:w-auto">
+                {trustMutation.isPending ? 'Procesando...' : `Registrar en ${trustLabel}`}
+              </button>
+            </div>
           </form>
 
           <DataTable

@@ -45,6 +45,7 @@ interface ProfileRow {
 interface ConvOwnerRow { tenant_id: string; org_id: string; visitor_or_user_id: string; agent_kind: string }
 interface ConvRow { id: string; tenant_id: string; org_id: string; agent_kind: string; channel: string; visitor_or_user_id: string; route_context: string | null; status: string; last_message_at: number; created_at: number; updated_at: number }
 interface MsgRow { id: string; tenant_id: string; conversation_id: string; role: string; content: string; tool_calls_json: string; proposal_id: string | null; model_id: string | null; input_tokens: number; output_tokens: number; estimated_cost_minor: number; created_at: number }
+interface HandoffRow { id: string; org_id: string; channel: string; visitor_or_user_id: string; route_context: string | null; status: string; handoff_summary: string | null; last_message_at: number; created_at: number; updated_at: number }
 
 const toNonNegInt = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0);
 
@@ -283,5 +284,25 @@ export function createAiStaffRoutes(profileLoader: ProfileLoader) {
         staffActorId: actor.id, actorOrgId: orgId, actorOrgPath: orgPath, ...parsed.data,
       });
       return c.json(result, 200);
+    })
+    .get('/handoffs', async (c) => {
+      const { actor } = await authenticateStaff(c.env, c.req.raw.headers, profileLoader);
+      const rawSt = c.req.query('status')?.trim() || 'handed_off';
+      const status = rawSt === 'closed' || rawSt === 'all' ? rawSt : 'handed_off';
+      const prefix = actor.orgPath === '/' ? '/%' : `${actor.orgPath}/%`;
+      const res = await c.env.DB.prepare(
+        `SELECT c.id, c.org_id, c.channel, c.visitor_or_user_id, c.route_context, c.status, c.handoff_summary, c.last_message_at, c.created_at, c.updated_at
+         FROM ai_conversations c LEFT JOIN iam_organizations o ON o.id = c.org_id AND o.tenant_id = c.tenant_id AND o.deleted_at IS NULL
+         WHERE c.tenant_id = ?1 AND c.agent_kind = 'customer_concierge' AND c.deleted_at IS NULL
+           AND (?2 = 'all' OR c.status = ?2) AND (c.org_id = ?3 OR o.tree_path = ?4 OR o.tree_path LIKE ?5)
+         ORDER BY c.last_message_at DESC, c.created_at DESC LIMIT 50`,
+      ).bind(actor.tenantId, status, actor.orgId, actor.orgPath, prefix).all<HandoffRow>();
+      c.header('Cache-Control', 'no-store');
+      const items = (res.results ?? []).map((r) => ({
+        id: r.id, orgId: r.org_id, channel: r.channel, visitorOrUserId: r.visitor_or_user_id,
+        routeContext: r.route_context, status: r.status, handoffSummary: r.handoff_summary,
+        lastMessageAt: r.last_message_at, createdAt: r.created_at, updatedAt: r.updated_at,
+      }));
+      return c.json({ ok: true as const, items }, 200);
     });
 }

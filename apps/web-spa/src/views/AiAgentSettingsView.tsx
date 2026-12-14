@@ -7,6 +7,7 @@ import { KnowledgeBaseUploader, type KbDocItem } from '../components/ai/Knowledg
 import { WhiteLabelWidgetCard, type WhiteLabelConfigState } from '../components/ai/WhiteLabelWidgetCard';
 import { useLocale, useMarketProfile } from '../lib/marketProfile';
 import type { createRpcClient } from '../lib/rpc';
+import { ConciergeHandoffsPanel } from './ConciergeHandoffsPanel';
 import { INPUT_CLS, readApiError, SELECT_CLS } from './phase2-format';
 
 type AiAgentKind = 'staff_copilot' | 'customer_concierge';
@@ -242,6 +243,7 @@ export function AiAgentSettingsView({
         </form>
       </section>
       <WhiteLabelWidgetCard tenantId={profile.tenantId} orgId={orgId} displayName={drafts.customer_concierge.displayName} value={whiteLabel} onChange={setWhiteLabel} onSave={() => saveMutation.mutate({ kind: 'customer_concierge' })} saving={saveMutation.isPending} />
+      <ConciergeHandoffsPanel rpc={rpc} />
       <KnowledgeBaseUploader rpc={rpc} tenantId={profile.tenantId} orgId={orgId} initialDocs={initialDocs} />
     </div>
   );

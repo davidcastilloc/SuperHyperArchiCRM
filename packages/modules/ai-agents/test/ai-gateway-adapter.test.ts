@@ -294,5 +294,20 @@ describe('@shac/mod-ai-agents BYOK crypto & Cloudflare AI Gateway adapter', () =
     });
     const tagOut = await fnTagAdapter.generateTurn({ modelId: DEFAULT_STAFF_MODEL_ID, messages: [{ role: 'user', content: 'Hi' }] });
     expect(tagOut).toMatchObject({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'call_1', name: 'codemode', argumentsJson: JSON.stringify({ code: 'async () => ({ ok: true })' }) }] });
+
+    const dottedTagAdapter = new AiGatewayAdapter({
+      aiBinding: { run: vi.fn<WorkersAiLike['run']>().mockResolvedValue({ response: '<function=pos.sales.top_products>{"limit":5}</function>' }) },
+      gatewayId: 'gw_dot', metadata: { tenantId: 'ten_1', orgId: 'org_1', agentKind: 'staff_copilot', planTier: 'pro' }, providerId: 'workers-ai',
+    });
+    const dottedOut = await dottedTagAdapter.generateTurn({ modelId: DEFAULT_STAFF_MODEL_ID, messages: [{ role: 'user', content: 'top' }] });
+    expect(dottedOut).toMatchObject({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'call_1', name: 'pos.sales.top_products', argumentsJson: JSON.stringify({ limit: 5 }) }] });
+
+    const fencedJsonAdapter = new AiGatewayAdapter({
+      aiBinding: { run: vi.fn<WorkersAiLike['run']>().mockResolvedValue({ response: 'Consultando:\n```json\n{"name":"codemode","arguments":{"code":"async () => await codemode.pos_sales_top_products({})"}}\n```' }) },
+      gatewayId: 'gw_fjson', metadata: { tenantId: 'ten_1', orgId: 'org_1', agentKind: 'staff_copilot', planTier: 'pro' }, providerId: 'workers-ai',
+    });
+    const fencedOut = await fencedJsonAdapter.generateTurn({ modelId: DEFAULT_STAFF_MODEL_ID, messages: [{ role: 'user', content: 'top' }] });
+    expect(fencedOut.finishReason).toBe('tool_calls');
+    expect(fencedOut.toolCalls[0]?.name).toBe('codemode');
   });
 });

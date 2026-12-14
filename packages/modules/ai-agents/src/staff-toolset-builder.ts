@@ -243,7 +243,9 @@ export function buildStaffCodemodeToolset(opts: BuildStaffCodemodeToolsetOptions
 
   registerTool('ui_navigate', 'Navigate the staff SPA to an exact registered route (e.g. /orders for sales, /pos, /parties for customers, /catalog, /wms, /claims, /quotes, /app-store).', uiNavigateSchema, async (rawArgs) => {
     const { cleanRawArgs } = await enforceServerScope(opts, rawArgs);
-    return { ok: true, path: resolveStaffSpaPath(String(parseCommandInput(uiNavigateSchema, cleanRawArgs, 'GET').path), opts.profile.activeModules, opts.profile.editionPreset) };
+    const rawPath = String(parseCommandInput(uiNavigateSchema, cleanRawArgs, 'GET').path).trim();
+    const normalizedPath = rawPath && !rawPath.startsWith('/') && !rawPath.includes(':') && !rawPath.includes('..') ? '/' + rawPath : rawPath;
+    return { ok: true, path: resolveStaffSpaPath(normalizedPath, opts.profile.activeModules, opts.profile.editionPreset) };
   });
 
   if (opts.profile.activeModules.includes('catalog') && hasPermission(opts.actor.perms, 'catalog.products.write')) {
