@@ -25,6 +25,8 @@ const claimRowSchema = z.object({
   advanceReplacement: z.boolean(),
   vendorRecoveryStatus: z.string(),
   vendorRecoveredMinor: z.number().int().nonnegative(),
+  linesJson: z.string().optional(),
+  returnTrackingNumber: z.string().nullable().optional(),
   status: z.string(),
   createdAt: z.number().int(),
 });
@@ -131,6 +133,8 @@ export const servicesClaimsListCommand = defineCommand<
         advanceReplacement: srvWarrantyClaimsRma.advanceReplacement,
         vendorRecoveryStatus: srvWarrantyClaimsRma.vendorRecoveryStatus,
         vendorRecoveredMinor: srvWarrantyClaimsRma.vendorRecoveredMinor,
+        linesJson: srvWarrantyClaimsRma.linesJson,
+        returnTrackingNumber: srvWarrantyClaimsRma.returnTrackingNumber,
         status: srvWarrantyClaimsRma.status,
         createdAt: srvWarrantyClaimsRma.createdAt,
       })

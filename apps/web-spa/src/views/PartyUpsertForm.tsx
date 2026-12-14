@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CustomFieldsSection } from './CustomFieldsSection';
+import { formatPartyRole } from '../lib/humanLabels';
+import { useLocale } from '../lib/marketProfile';
 import { INPUT_CLS, type Phase2ViewProps } from './phase2-format';
 
 export const PARTY_ROLE_OPTIONS = [
@@ -11,18 +13,7 @@ export const PARTY_ROLE_OPTIONS = [
   'legal_client',
   'carrier',
 ] as const;
-
 export type PartyRoleOption = (typeof PARTY_ROLE_OPTIONS)[number];
-
-export const ROLE_LABELS_ES: Record<PartyRoleOption, string> = {
-  customer: 'Cliente',
-  vendor: 'Proveedor',
-  patient: 'Paciente',
-  guest: 'Huésped',
-  tenant_resident: 'Residente',
-  legal_client: 'Representado',
-  carrier: 'Transportista',
-};
 
 export interface PartyFormPayload {
   readonly id?: string;
@@ -60,6 +51,8 @@ export function PartyUpsertForm({
   onSubmitPayload: (payload: PartyFormPayload) => void;
   onCancelEdit?: () => void;
 }) {
+  const [locale] = useLocale();
+  const en = locale === 'en';
   const [displayName, setDisplayName] = useState(initialValues.displayName);
   const [role, setRole] = useState<PartyRoleOption>(initialValues.role);
   const [taxIdNumber, setTaxIdNumber] = useState(initialValues.taxIdNumber);
@@ -94,34 +87,34 @@ export function PartyUpsertForm({
   return (
     <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:grid-cols-6">
       <label className="space-y-1 text-xs md:col-span-2">
-        <span className="font-medium text-muted-foreground">Nombre / Razón Social</span>
-        <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder={`Ej. Comercial ${vocabularyPartySingular}`} className={`${INPUT_CLS} w-full`} />
+        <span className="font-medium text-muted-foreground">{en ? 'Name / Company' : 'Nombre / Razón Social'}</span>
+        <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder={en ? `e.g. Acme ${vocabularyPartySingular}` : `Ej. Comercial ${vocabularyPartySingular}`} className={`${INPUT_CLS} w-full`} />
       </label>
       <label className="space-y-1 text-xs">
-        <span className="font-medium text-muted-foreground">Rol principal</span>
+        <span className="font-medium text-muted-foreground">{en ? 'Primary role' : 'Rol principal'}</span>
         <select value={role} onChange={(e) => setRole(e.target.value as PartyRoleOption)} className={`${INPUT_CLS} w-full`}>
-          {PARTY_ROLE_OPTIONS.map((opt) => <option key={opt} value={opt}>{ROLE_LABELS_ES[opt]}</option>)}
+          {PARTY_ROLE_OPTIONS.map((opt) => <option key={opt} value={opt}>{formatPartyRole(opt, locale)}</option>)}
         </select>
       </label>
       <label className="space-y-1 text-xs">
-        <span className="font-medium text-muted-foreground">Documento / ID Fiscal</span>
+        <span className="font-medium text-muted-foreground">{en ? 'Tax ID / Document' : 'Documento / ID Fiscal'}</span>
         <input type="text" value={taxIdNumber} onChange={(e) => setTaxIdNumber(e.target.value)} placeholder="V-12345678 / J-12345678-9" className={`${INPUT_CLS} w-full`} />
       </label>
       <label className="space-y-1 text-xs">
-        <span className="font-medium text-muted-foreground">Correo electrónico</span>
+        <span className="font-medium text-muted-foreground">{en ? 'Email' : 'Correo electrónico'}</span>
         <input type="email" value={primaryEmail} onChange={(e) => setPrimaryEmail(e.target.value)} placeholder="correo@empresa.com" className={`${INPUT_CLS} w-full`} />
       </label>
       <div className="flex items-end gap-2">
         <label className="min-w-0 flex-1 space-y-1 text-xs">
-          <span className="font-medium text-muted-foreground">Crédito ($)</span>
+          <span className="font-medium text-muted-foreground">{en ? 'Credit ($)' : 'Crédito ($)'}</span>
           <input type="text" value={creditLimitMajor} onChange={(e) => setCreditLimitMajor(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} />
         </label>
         <button type="submit" disabled={isPending || !displayName.trim()} className="h-9 shrink-0 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs disabled:opacity-50">
-          {initialValues.id ? 'Actualizar' : 'Guardar'}
+          {initialValues.id ? (en ? 'Update' : 'Actualizar') : (en ? 'Save' : 'Guardar')}
         </button>
         {initialValues.id && onCancelEdit ? (
           <button type="button" onClick={onCancelEdit} className="h-9 shrink-0 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-muted">
-            Cancelar
+            {en ? 'Cancel' : 'Cancelar'}
           </button>
         ) : null}
       </div>

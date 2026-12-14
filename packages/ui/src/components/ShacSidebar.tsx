@@ -26,6 +26,7 @@ interface ShacSidebarProps {
   activeHref?: string;
   onNavigate?: (href: string) => void;
   density: 'touch' | 'compact';
+  locale?: 'es' | 'en';
   collapsed?: boolean;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -44,10 +45,12 @@ export function ShacSidebar({
   activeHref,
   onNavigate,
   density,
+  locale = 'es',
   collapsed = false,
   mobileOpen = false,
   onCloseMobile,
 }: ShacSidebarProps) {
+  const en = locale === 'en';
   return (
     <>
       {mobileOpen ? (
@@ -91,7 +94,7 @@ export function ShacSidebar({
           {mobileOpen ? (
             <button
               type="button"
-              aria-label="Cerrar menú"
+              aria-label={en ? 'Close menu' : 'Cerrar menú'}
               onClick={onCloseMobile}
               className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted lg:hidden"
             >
@@ -108,13 +111,13 @@ export function ShacSidebar({
                 type="search"
                 value={navSearch}
                 onChange={(e) => onNavSearchChange(e.target.value)}
-                placeholder="Buscar menú..."
+                placeholder={en ? 'Search menu...' : 'Buscar menú...'}
                 className="h-8 w-full rounded-md border border-sidebar-border bg-background pl-8 pr-7 text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               />
               {navSearch ? (
                 <button
                   type="button"
-                  aria-label="Limpiar búsqueda"
+                  aria-label={en ? 'Clear search' : 'Limpiar búsqueda'}
                   onClick={() => onNavSearchChange('')}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
                 >
@@ -127,7 +130,7 @@ export function ShacSidebar({
 
         <nav
           data-slot="app-shell-nav"
-          aria-label="Navegación principal"
+          aria-label={en ? 'Main navigation' : 'Navegación principal'}
           className={cn('pb-4 flex-1 space-y-3 overflow-y-auto', collapsed ? 'px-2' : 'px-3')}
         >
           {loading ? (
@@ -138,7 +141,7 @@ export function ShacSidebar({
             </div>
           ) : visibleCount === 0 ? (
             <p data-slot="app-shell-nav-empty" className="px-2 py-2 text-xs text-muted-foreground">
-              Sin módulos activos
+              {en ? 'No active modules' : 'Sin módulos activos'}
             </p>
           ) : (
             groupedNav.map(([groupName, items], groupIdx) => {

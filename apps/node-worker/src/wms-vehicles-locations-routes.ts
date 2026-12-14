@@ -18,12 +18,15 @@ const WmsLocationSchema = z.object({
     .default('internal'),
   isColdChain: z.boolean().default(false),
   targetTempC: z.number().int().min(-40).max(40).nullable().optional(),
+  capacityUnits: z.number().int().min(0).max(1_000_000).nullable().optional(),
 });
 
 const PatchWmsLocationSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
   isActive: z.boolean().optional(),
   isColdChain: z.boolean().optional(),
   targetTempC: z.number().int().min(-40).max(40).nullable().optional(),
+  capacityUnits: z.number().int().min(0).max(1_000_000).nullable().optional(),
 });
 
 const WmsVehicleSchema = z.object({
@@ -81,6 +84,7 @@ function formatLocationRow(l: WmsLocationRow) {
     isActive: Boolean(l.is_active),
     isColdChain: cf.isColdChain === true,
     targetTempC: typeof cf.targetTempC === 'number' && Number.isInteger(cf.targetTempC) ? cf.targetTempC : null,
+    capacityUnits: typeof cf.capacityUnits === 'number' && Number.isInteger(cf.capacityUnits) ? cf.capacityUnits : null,
     createdAt: l.created_at,
   };
 }
@@ -172,6 +176,7 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
       const customFields = JSON.stringify({
         isColdChain: d.isColdChain,
         ...(d.targetTempC !== undefined ? { targetTempC: d.targetTempC } : {}),
+        ...(d.capacityUnits !== undefined ? { capacityUnits: d.capacityUnits } : {}),
       });
       await c.env.DB.prepare(
         `INSERT INTO wms_locations
@@ -180,7 +185,7 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
       ).bind(
         id, auth.actor.tenantId, auth.actor.orgId, warehouseId, d.name.trim(), d.locationCode.trim(), d.locationKind, customFields, nowSec,
       ).run();
-      return c.json({ id, warehouseId, ...d, targetTempC: d.targetTempC ?? null, isActive: true }, 201);
+      return c.json({ id, warehouseId, ...d, targetTempC: d.targetTempC ?? null, capacityUnits: d.capacityUnits ?? null, isActive: true }, 201);
     })
     .patch('/wms/locations/:id', async (c) => {
       const auth = await authenticateAnyModule(
@@ -202,15 +207,17 @@ export function createWmsVehiclesLocationsRoutes(profileLoader: ProfileLoader) {
       const merged = parseCustomFields(existing.custom_fields);
       if (d.isColdChain !== undefined) merged.isColdChain = d.isColdChain;
       if (d.targetTempC !== undefined) merged.targetTempC = d.targetTempC;
+      if (d.capacityUnits !== undefined) merged.capacityUnits = d.capacityUnits;
+      const nextName = d.name ?? existing.complete_name;
       const nextIsActive = d.isActive !== undefined ? (d.isActive ? 1 : 0) : existing.is_active;
       const customFields = JSON.stringify(merged);
       const nowSec = Math.floor(Date.now() / 1000);
       await c.env.DB.prepare(
         `UPDATE wms_locations
-         SET is_active = ?1, custom_fields = ?2, version = version + 1, updated_at = ?3
-         WHERE id = ?4 AND tenant_id = ?5 AND deleted_at IS NULL`,
-      ).bind(nextIsActive, customFields, nowSec, id, auth.actor.tenantId).run();
-      return c.json(formatLocationRow({ ...existing, is_active: nextIsActive, custom_fields: customFields }));
+         SET complete_name = ?1, is_active = ?2, custom_fields = ?3, version = version + 1, updated_at = ?4
+         WHERE id = ?5 AND tenant_id = ?6 AND deleted_at IS NULL`,
+      ).bind(nextName, nextIsActive, customFields, nowSec, id, auth.actor.tenantId).run();
+      return c.json(formatLocationRow({ ...existing, complete_name: nextName, is_active: nextIsActive, custom_fields: customFields }));
     })
     .get('/wms/vehicles', async (c) => {
       const auth = await authenticateAnyModule(

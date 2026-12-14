@@ -3,6 +3,7 @@ import { Outlet } from '@tanstack/react-router';
 import { Bot, LogOut, UserRound } from 'lucide-react';
 import { ExternalPortalShell, ShacAppShell, ViewErrorBoundary } from '@shac/ui';
 import type { AuthSession } from '../lib/authSession';
+import { localizeVocabulary } from '../lib/humanLabels';
 import { HeaderLocaleSwitch, useLocale, type ActiveMarketProfile } from '../lib/marketProfile';
 import type { createRpcClient } from '../lib/rpc';
 import { buildNavItems, type DEFAULT_BRANCHES, getDefaultCollapsedGroups } from '../nav';
@@ -39,6 +40,10 @@ export function RootShellFrame({
   aiOpen, setAiOpen, onNavigate, onSwitchBranch, onLogout,
 }: RootShellFrameProps) {
   const [locale] = useLocale();
+  const shellProfile = {
+    ...activeProfile,
+    vocabulary: localizeVocabulary(activeProfile.vocabulary, locale),
+  };
   const content = (
     <Suspense fallback={<RouteLoadingFallback />}>
       {session || pathname === '/auth' || isPublicPortalRoute ? (
@@ -52,7 +57,7 @@ export function RootShellFrame({
   if (isExternalShell) {
     return (
       <ExternalPortalShell
-        title={isPublicPortalRoute ? 'Portal de Atención' : 'SuperHyperArchi'}
+        title={isPublicPortalRoute ? (locale === 'en' ? 'Customer Support Portal' : 'Portal de Atención') : 'SuperHyperArchi'}
         subtitle={activeBranchName}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -65,7 +70,7 @@ export function RootShellFrame({
 
   return (
     <ShacAppShell
-      profile={activeProfile}
+      profile={shellProfile}
       branchName={activeBranchName}
       activeBranchId={activeBranchId}
       branches={branches}
@@ -76,6 +81,7 @@ export function RootShellFrame({
       onNavigate={onNavigate}
       syncState={{ status: syncStatus, pendingMutations }}
       density={density}
+      locale={locale}
       theme={theme}
       onToggleTheme={toggleTheme}
       headerActions={

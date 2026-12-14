@@ -31,12 +31,16 @@ export function PromotionsView({ rpc }: Phase2ViewProps) {
             ? 'Commercial discount rules, coupon codes & redemption limits.'
             : 'Reglas comerciales, códigos promocionales y límites de redención.'
         }
-        actions={<StatusBadge label="Motor 5-Capas" tone="info" icon={<Percent className="size-3" />} />}
+        actions={<StatusBadge label={en ? '5-Layer Pricing' : 'Motor 5-Capas'} tone="info" icon={<Percent className="size-3" />} />}
       />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <KpiCard title={en ? 'Active Coupons' : 'Cupones Activos'} value={activeCount} />
         <KpiCard title={en ? 'Total Redemptions' : 'Redenciones Totales'} value={totalUses} />
-        <KpiCard title={en ? 'Pricing Engine' : 'Motor Tarifario'} value="Layer 3" comparisonLabel="PROMOTION_CHANNEL" />
+        <KpiCard
+          title={en ? 'Discount Application' : 'Aplicación de Descuentos'}
+          value={en ? 'Automatic' : 'Automática'}
+          comparisonLabel={en ? 'Applied at checkout & quotes' : 'Aplicado en caja y cotizaciones'}
+        />
       </div>
       <CatalogPromotionsPanel rpc={rpc} expanded />
     </section>

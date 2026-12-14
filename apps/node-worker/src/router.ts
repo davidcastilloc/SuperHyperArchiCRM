@@ -1,4 +1,5 @@
-import { createProfileLoader, type ProfileLoader } from '@shac/kernel';
+import { assertOrgScope } from '@shac/db-d1';
+import { AppError, createProfileLoader, type ProfileLoader } from '@shac/kernel';
 import { createAuditChainRoutes } from './audit-chain-routes.js';
 import {
   catalogLabelsBatchCommand,
@@ -169,6 +170,39 @@ function createWorkerApp(
       '/api/customers/interactions',
       jsonCommandHandler(customersInteractionsUpsertCommand, profileLoader),
     )
+    .delete('/api/customers/interactions/:id', async (c) => {
+      const auth = await authenticateWorkerActor(
+        c.env,
+        c.req.raw.headers,
+        profileLoader,
+        'customers',
+        'customers.parties.write',
+      );
+      const id = c.req.param('id').trim();
+      const row = await c.env.DB.prepare(
+        `SELECT i.id, i.tenant_id, i.org_id, o.tree_path
+         FROM crm_interactions_and_tasks i
+         LEFT JOIN iam_organizations o ON o.id = i.org_id AND o.tenant_id = i.tenant_id AND o.deleted_at IS NULL
+         WHERE i.id = ?1 AND i.tenant_id = ?2 AND i.deleted_at IS NULL LIMIT 1`,
+      )
+        .bind(id, auth.actor.tenantId)
+        .first<{ id: string; tenant_id: string; org_id: string; tree_path: string | null }>();
+      if (!row) {
+        throw new AppError('NOT_FOUND', 404, `Interaction '${id}' not found`);
+      }
+      assertOrgScope(
+        auth.actor,
+        row.tenant_id,
+        row.tree_path ?? (row.org_id === auth.actor.orgId ? auth.actor.orgPath : '/__out_of_scope__'),
+      );
+      const nowSec = Math.floor(Date.now() / 1000);
+      await c.env.DB.prepare(
+        `UPDATE crm_interactions_and_tasks SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND tenant_id = ?3`,
+      )
+        .bind(nowSec, id, auth.actor.tenantId)
+        .run();
+      return c.json({ ok: true, id }, 200);
+    })
     .post(
       '/api/customers/conflict-checks',
       jsonCommandHandler(customersConflictsCheckCommand, profileLoader),

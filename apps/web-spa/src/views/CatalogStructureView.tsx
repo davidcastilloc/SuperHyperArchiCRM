@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderTree, Layers, Percent, Plus } from 'lucide-react';
 import { DataTable, KpiCard, PageHeader, SegmentedTabs, StatusBadge, type DataTableColumn } from '@shac/ui';
@@ -15,7 +15,8 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
   const [locale] = useLocale();
   const s = getCatalogStrings(locale).structure;
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<TabId>('variants');
+  const [tab, setTab] = useState<TabId>('categories');
+  const [promoFormOpen, setPromoFormOpen] = useState(false);
   const [code, setCode] = useState('CAT-BEV');
   const [name, setName] = useState('Bebidas & Café');
   const [kind, setKind] = useState<'product_category' | 'dictionary' | 'brand'>('product_category');
@@ -25,6 +26,8 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
   const [presName, setPresName] = useState('Caja x 12');
   const [overrideMajor, setOverrideMajor] = useState('84.00');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const catCodeRef = useRef<HTMLInputElement>(null);
+  const varSkuRef = useRef<HTMLInputElement>(null);
 
   const catsQuery = useQuery({
     queryKey: ['catalog', 'categories'],
@@ -161,6 +164,15 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
     },
   ];
 
+  const primaryCtaLabel =
+    tab === 'categories' ? s.newCategory : tab === 'variants' ? s.newVariant : s.newCoupon;
+
+  function handlePrimaryCta() {
+    if (tab === 'categories') catCodeRef.current?.focus();
+    else if (tab === 'variants') varSkuRef.current?.focus();
+    else setPromoFormOpen(true);
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (tab === 'categories' && code.trim() && name.trim()) addCatMutation.mutate();
@@ -183,16 +195,14 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
                 { id: 'promotions', label: s.tabPromos, count: promos.length, icon: <Percent className="hidden size-3.5 sm:inline" /> },
               ]}
             />
-            {tab !== 'promotions' ? (
-              <button
-                type="button"
-                onClick={() => setTab('variants')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover"
-              >
-                <Plus className="size-3.5" />
-                <span>{s.newVariant}</span>
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={handlePrimaryCta}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover"
+            >
+              <Plus className="size-3.5" />
+              <span>{primaryCtaLabel}</span>
+            </button>
           </div>
         }
       />
@@ -201,7 +211,7 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
         <KpiCard title={s.kpiCats} value={categoryCount} />
         <KpiCard title={s.kpiBrands} value={dictCount} />
         <KpiCard title={s.kpiVariants} value={vars.length} />
-        <KpiCard title={s.kpiCoupons} value={activeCoupons} comparisonLabel="Motor 5-Capas" />
+        <KpiCard title={s.kpiCoupons} value={activeCoupons} comparisonLabel={s.pricingEngineLabel} />
       </div>
 
       {errorMsg ? (
@@ -225,7 +235,7 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
                 </label>
                 <label className="space-y-1 text-xs">
                   <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Code' : 'Código'}</span>
-                  <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="CAT-BEV" className={`${INPUT_CLS} w-full font-mono text-xs`} />
+                  <input ref={catCodeRef} value={code} onChange={(e) => setCode(e.target.value)} placeholder="CAT-BEV" className={`${INPUT_CLS} w-full font-mono text-xs`} />
                 </label>
                 <label className="space-y-1 text-xs md:col-span-2">
                   <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Name' : 'Nombre'}</span>
@@ -245,7 +255,7 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
                 </label>
                 <label className="space-y-1 text-xs">
                   <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Variant SKU' : 'SKU Variante'}</span>
-                  <input value={varSku} onChange={(e) => setVarSku(e.target.value)} placeholder="SKU-CAF-CAJA12" className={`${INPUT_CLS} w-full font-mono text-xs`} />
+                  <input ref={varSkuRef} value={varSku} onChange={(e) => setVarSku(e.target.value)} placeholder="SKU-CAF-CAJA12" className={`${INPUT_CLS} w-full font-mono text-xs`} />
                 </label>
                 <label className="space-y-1 text-xs">
                   <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Barcode EAN / GTIN' : 'Código EAN / GTIN'}</span>
@@ -278,7 +288,7 @@ export function CatalogStructureView({ rpc }: Phase2ViewProps) {
           </div>
         </>
       ) : (
-        <CatalogPromotionsPanel rpc={rpc} expanded />
+        <CatalogPromotionsPanel rpc={rpc} expanded formOpen={promoFormOpen} onToggleForm={setPromoFormOpen} />
       )}
     </section>
   );

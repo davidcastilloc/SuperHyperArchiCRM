@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ClipboardCheck, FileSpreadsheet, Printer, ScanBarcode, Truck } from 'lucide-react';
-import { useState } from 'react';
+import { ClipboardCheck, FileSpreadsheet, Printer, ScanBarcode, Truck, Upload } from 'lucide-react';
+import { useState, type ChangeEvent } from 'react';
 import { AiCopilotBanner, BarcodeSvg, EmptyState, KpiCard, PageHeader, SegmentedTabs } from '@shac/ui';
 import { useLocale } from '../lib/marketProfile';
 import { getWmsStrings } from '../lib/wmsLocale';
@@ -16,6 +16,7 @@ export function LabelsAndFleetView({ rpc, initialTab = 'labels' }: Phase2ViewPro
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabId>(initialTab);
   const [csvText, setCsvText] = useState('SKU-901,Acetaminofén 500mg Caja x10,4.50\nSKU-902,Vitamina C 1000mg,8.25');
+  const [csvFileName, setCsvFileName] = useState<string | null>(null);
   const [ccProduct, setCcProduct] = useState('');
   const [ccMeasured, setCcMeasured] = useState('25');
   const [aiReply, setAiReply] = useState<string | null>(null);
@@ -101,6 +102,14 @@ export function LabelsAndFleetView({ rpc, initialTab = 'labels' }: Phase2ViewPro
     onSuccess: (d) => { setErrorMsg(null); setAiReply(d.reply); },
     onError: (err: Error) => setErrorMsg(err.message),
   });
+
+  async function handleCsvFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setCsvText(text.trim());
+    setCsvFileName(file.name);
+  }
 
   const products = productsQuery.data?.items ?? [];
   const vehicles = (vehiclesQuery.data?.items ?? []) as FleetVehicleItem[];
@@ -197,8 +206,16 @@ export function LabelsAndFleetView({ rpc, initialTab = 'labels' }: Phase2ViewPro
 
       {tab === 'csv' ? (
         <div className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold">{locale === 'en' ? 'Paste CSV rows or upload a .csv file' : 'Pega filas CSV o sube un archivo .csv'}</span>
+            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted">
+              <Upload className="size-3.5" />
+              <span>{csvFileName ? csvFileName : (locale === 'en' ? 'Upload .csv file' : 'Subir archivo .csv')}</span>
+              <input type="file" accept=".csv,text/csv" onChange={(e) => void handleCsvFileChange(e)} className="sr-only" />
+            </label>
+          </div>
           <label className="block space-y-1 text-xs">
-            <span className="font-semibold">{locale === 'en' ? 'Paste CSV rows (SKU,Name,PriceUSD)' : 'Pega filas CSV (`SKU,Nombre,PrecioUSD`)'}</span>
+            <span className="font-medium text-muted-foreground">{locale === 'en' ? 'CSV rows (SKU,Name,PriceUSD)' : 'Filas CSV (SKU,Nombre,PrecioUSD)'}</span>
             <textarea rows={5} value={csvText} onChange={(e) => setCsvText(e.target.value)} className={`${INPUT_CLS} h-auto w-full py-2 font-mono text-xs`} />
           </label>
           <button type="button" disabled={csvMutation.isPending} onClick={() => csvMutation.mutate()} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground">

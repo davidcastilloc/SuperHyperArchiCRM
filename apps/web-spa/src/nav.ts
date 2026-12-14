@@ -1,6 +1,7 @@
 import { createElement, type ComponentType } from 'react';
 import type { EditionPresetId, TenantMarketProfile } from '@shac/kernel';
 import type { BranchOption, ShacNavItem } from '@shac/ui';
+import { localizeVocabulary } from './lib/humanLabels';
 import type { UiLocale } from './lib/posLocale';
 import {
   BedDouble, Blocks, BookOpenCheck, Bot, Building2, ClipboardCheck, ClipboardList,
@@ -39,7 +40,7 @@ type NavProfileInput = Pick<TenantMarketProfile, 'editionPreset' | 'activeModule
 
 /** Builds 5 collapsible role workstations filtered strictly by activeModules and allowedPresets (6–13 items/vertical). */
 export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es'): ShacNavItem[] {
-  const voc = profile.vocabulary;
+  const voc = localizeVocabulary(profile.vocabulary, locale);
   const en = locale === 'en';
   const G_OPS = en ? 'MAIN OPERATIONS' : 'OPERACIÓN PRINCIPAL';
   const G_CRM = en ? 'DIRECTORY & SALES' : 'DIRECTORIO & COMERCIAL';
@@ -83,25 +84,26 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
     },
     {
       id: 'claims', label: voc.caseSingular, href: '/claims', group: G_OPS, moduleId: 'services',
-      allowedPresets: ['retail-pos', 'distro-wms', 'tech-service', 'hospitality-pms', 'property-condo', 'clinic-practice', 'industrial-gate', 'omni-enterprise'], icon: navIcon(Wrench),
+      allowedPresets: ['retail-pos', 'distro-wms', 'tech-service', 'hospitality-pms', 'property-condo', 'clinic-practice', 'legal-psa', 'omni-enterprise'],
+      icon: navIcon(Wrench),
     },
 
     { id: 'parties', label: voc.partyPlural, href: '/parties', group: G_CRM, moduleId: 'customers', icon: navIcon(Building2) },
     {
-      id: 'tasks', label: en ? 'Schedule & Tasks' : 'Agenda & Tareas', href: '/tasks', group: G_CRM, moduleId: 'customers',
-      allowedPresets: ['clinic-practice', 'legal-psa', 'tech-service', 'omni-enterprise'], icon: navIcon(ClipboardCheck),
+      id: 'deals', label: en ? 'Deals Pipeline' : 'Oportunidades Deals', href: '/deals', group: G_CRM, moduleId: 'customers',
+      allowedPresets: ['distro-wms', 'legal-psa', 'omni-enterprise'], icon: navIcon(Columns3),
     },
     {
-      id: 'deals', label: en ? 'Deals (Kanban & Map)' : 'Deals (Kanban & Mapa)', href: '/deals', group: G_CRM, moduleId: 'customers',
-      allowedPresets: ['omni-enterprise'], icon: navIcon(Columns3),
+      id: 'tasks', label: en ? 'Schedule & Tasks' : 'Agenda & Tareas', href: '/tasks', group: G_CRM, moduleId: 'customers',
+      allowedPresets: ['tech-service', 'hospitality-pms', 'property-condo', 'clinic-practice', 'legal-psa', 'omni-enterprise'], icon: navIcon(ClipboardCheck),
     },
     {
       id: 'quotes', label: en ? 'Quotes & PDF' : 'Cotizaciones & PDF', href: '/quotes', group: G_CRM, moduleId: 'catalog',
-      allowedPresets: ['retail-pos', 'distro-wms', 'tech-service', 'omni-enterprise'], icon: navIcon(FileText),
+      allowedPresets: ['distro-wms', 'tech-service', 'omni-enterprise'], icon: navIcon(FileText),
     },
     {
-      id: 'portal', label: en ? `${voc.partySingular} Portal` : `Portal ${voc.partySingular}`, href: '/portal', group: G_CRM, moduleId: 'portal',
-      allowedPresets: ['distro-wms', 'tech-service', 'hospitality-pms', 'property-condo', 'clinic-practice', 'legal-psa', 'omni-enterprise'], icon: navIcon(ShieldCheck),
+      id: 'portal', label: en ? `${voc.partySingular} Portal` : `${voc.partySingular} Portal`, href: '/portal', group: G_CRM, moduleId: 'portal',
+      allowedPresets: ['tech-service', 'property-condo', 'clinic-practice', 'legal-psa', 'omni-enterprise'], icon: navIcon(ShieldCheck),
     },
     {
       id: 'forms', label: en ? 'Public Forms' : 'Formularios Públicos', href: '/forms', group: G_CRM, moduleId: 'portal',

@@ -29,6 +29,7 @@ export interface SyncState {
 
 export interface SyncStatusPillProps {
   syncState: SyncState;
+  locale?: 'es' | 'en';
   className?: string;
   ref?: Ref<HTMLDivElement>;
 }
@@ -47,21 +48,24 @@ const SYNC_DOT_STYLES: Record<SyncStatus, string> = {
   error: 'bg-status-error-icon',
 };
 
-function formatSyncLabel(syncState: SyncState): string {
+function formatSyncLabel(syncState: SyncState, locale: 'es' | 'en'): string {
+  const en = locale === 'en';
   switch (syncState.status) {
     case 'online':
-      return 'En línea · Tiempo real';
+      return en ? 'Online · Real-time' : 'En línea · Tiempo real';
     case 'offline':
-      return `Offline · ${syncState.pendingMutations ?? 0} mutaciones en cola`;
+      return en
+        ? `Offline · ${syncState.pendingMutations ?? 0} queued mutations`
+        : `Offline · ${syncState.pendingMutations ?? 0} mutaciones en cola`;
     case 'syncing':
-      return 'Sincronizando...';
+      return en ? 'Syncing...' : 'Sincronizando...';
     case 'error':
-      return 'Revisión pendiente';
+      return en ? 'Review needed' : 'Revisión pendiente';
   }
 }
 
 /** Displays real-time / offline-first TanStack Query sync status in the header. */
-export function SyncStatusPill({ syncState, className, ref }: SyncStatusPillProps) {
+export function SyncStatusPill({ syncState, locale = 'es', className, ref }: SyncStatusPillProps) {
   return (
     <div
       ref={ref}
@@ -80,7 +84,7 @@ export function SyncStatusPill({ syncState, className, ref }: SyncStatusPillProp
         className={cn('size-1.5 shrink-0 rounded-full', SYNC_DOT_STYLES[syncState.status])}
         aria-hidden="true"
       />
-      <span>{formatSyncLabel(syncState)}</span>
+      <span>{formatSyncLabel(syncState, locale)}</span>
     </div>
   );
 }
@@ -96,6 +100,7 @@ export interface ShacAppShellProps {
   onNavigate?: (href: string) => void;
   syncState: SyncState;
   density?: 'touch' | 'compact';
+  locale?: 'es' | 'en';
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
   loading?: boolean;
@@ -118,6 +123,7 @@ export function ShacAppShell({
   onNavigate,
   syncState,
   density = 'compact',
+  locale = 'es',
   theme = 'light',
   onToggleTheme,
   loading = false,
@@ -127,6 +133,7 @@ export function ShacAppShell({
   className,
   ref,
 }: ShacAppShellProps) {
+  const en = locale === 'en';
   const [navSearch, setNavSearch] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
     () => defaultCollapsedGroups ?? {},
@@ -212,6 +219,7 @@ export function ShacAppShell({
         activeHref={activeHref}
         onNavigate={onNavigate}
         density={density}
+        locale={locale}
         collapsed={desktopRailCollapsed}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -220,13 +228,13 @@ export function ShacAppShell({
       <div className="flex-1 min-w-0 flex flex-col bg-background">
         <header data-slot="app-shell-header" className="h-14 shrink-0 px-3 sm:px-4 border-b border-border bg-card flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <button type="button" aria-label="Abrir menú" onClick={() => setMobileMenuOpen(true)} className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground lg:hidden">
+            <button type="button" aria-label={en ? 'Open menu' : 'Abrir menú'} onClick={() => setMobileMenuOpen(true)} className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground lg:hidden">
               <Menu className="size-4" />
             </button>
-            <button type="button" aria-label="Alternar barra lateral" onClick={() => setDesktopRailCollapsed((prev) => !prev)} className="hidden lg:inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground">
+            <button type="button" aria-label={en ? 'Toggle sidebar' : 'Alternar barra lateral'} onClick={() => setDesktopRailCollapsed((prev) => !prev)} className="hidden lg:inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground">
               {desktopRailCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
             </button>
-            <button type="button" aria-label="Inicio" onClick={() => onNavigate?.('/')} className="hidden sm:inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+            <button type="button" aria-label={en ? 'Home' : 'Inicio'} onClick={() => onNavigate?.('/')} className="hidden sm:inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
               <Home className="size-4" />
             </button>
             {activeNavItem && activeNavItem.href !== '/' ? (
@@ -236,12 +244,12 @@ export function ShacAppShell({
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button type="button" onClick={() => setPaletteOpen(true)} className="hidden md:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-              <Search className="size-3.5" /><span className="hidden xl:inline">Buscar</span>
+              <Search className="size-3.5" /><span className="hidden xl:inline">{en ? 'Search' : 'Buscar'}</span>
               <kbd className="rounded border border-border bg-muted/60 px-1 py-0.5 font-mono text-[10px]">⌘K</kbd>
             </button>
 
             <div className="relative">
-              <button type="button" onClick={() => (branches && onSwitchBranch ? setBranchMenuOpen((v) => !v) : onNavigate?.('/auth'))} title={`Cambiar ${profile.vocabulary.branchSingular.toLowerCase()}`} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 sm:px-2.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted">
+              <button type="button" onClick={() => (branches && onSwitchBranch ? setBranchMenuOpen((v) => !v) : onNavigate?.('/auth'))} title={`${en ? 'Switch' : 'Cambiar'} ${profile.vocabulary.branchSingular.toLowerCase()}`} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 sm:px-2.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted">
                 <Building2 className="size-3.5 shrink-0 text-muted-foreground" /><span className="max-w-20 truncate sm:max-w-28">{branchName}</span><ChevronDown className="size-3 shrink-0 text-muted-foreground" />
               </button>
               {branchMenuOpen && branches && onSwitchBranch ? (
@@ -256,17 +264,17 @@ export function ShacAppShell({
               ) : null}
             </div>
 
-            <button type="button" aria-label="Módulos" onClick={() => onNavigate?.('/app-store')} className="hidden xl:inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+            <button type="button" aria-label={en ? 'Modules' : 'Módulos'} onClick={() => onNavigate?.('/app-store')} className="hidden xl:inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
               <Plug className="size-4" />
             </button>
 
             <NotificationBell syncState={syncState} editionPreset={profile.editionPreset} branchName={branchName} onNavigate={onNavigate} />
-            <SyncStatusPill syncState={syncState} className="hidden sm:inline-flex" />
+            <SyncStatusPill syncState={syncState} locale={locale} className="hidden sm:inline-flex" />
 
             {onToggleTheme ? (
               <button type="button" data-slot="theme-toggle" onClick={onToggleTheme} className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50', density === 'touch' ? 'min-h-11 px-3' : 'h-8')}>
                 {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-                <span className="hidden xl:inline">{theme === 'dark' ? 'Claro' : 'Oscuro'}</span>
+                <span className="hidden xl:inline">{theme === 'dark' ? (en ? 'Light' : 'Claro') : (en ? 'Dark' : 'Oscuro')}</span>
               </button>
             ) : null}
 

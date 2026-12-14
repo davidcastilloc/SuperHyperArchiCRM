@@ -135,6 +135,7 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
     expect(esHtml).toContain('Frío');
     expect(esHtml).toContain('value="quarantine"');
     expect(esHtml).toContain('targetTempC');
+    expect(esHtml).toContain('Temp (°C)');
 
     const enHtml = renderWithProviders(
       usProfile,
@@ -168,6 +169,9 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
         orders: sampleOrders,
         ops: [],
         opsLoading: false,
+        defaultLoadWeightKg: 420,
+        defaultLoadPallets: 2,
+        defaultGps: { lat: '10.4806', lng: '-66.9036' },
         onStatus: noop,
         onError: noop,
       }),
@@ -234,7 +238,7 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
     expect(enHtml).toContain('Fleet e-POD');
   });
 
-  it('maps snake_case fleet-and-qc rows in LabelsAndFleetView and disables e-POD CTA when vehicles list is empty', () => {
+  it('maps snake_case fleet-and-qc rows in LabelsAndFleetView and shows clean defaults when vehicles list is empty', () => {
     const fleetHtml = renderWithProviders(
       veProfile,
       createElement(LabelsAndFleetView, {
@@ -268,6 +272,10 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
     );
     expect(emptyVehHtml).toContain('disabled=""');
     expect(emptyVehHtml).toContain('Selecciona o registra un vehículo primero');
+    expect(emptyVehHtml).toContain('Sin GPS capturado');
+    expect(emptyVehHtml).toContain('0 kg');
+    expect(emptyVehHtml).not.toContain('10.4806');
+    expect(emptyVehHtml).not.toContain('420 / 1,200 kg');
 
     const enEmptyVehHtml = renderWithProviders(
       usProfile,
@@ -283,6 +291,7 @@ describe('Task 5: Stitch 5B Locations, 5C Fleet e-POD & WMS SOP Cheat Sheet', ()
     );
     expect(enEmptyVehHtml).toContain('disabled=""');
     expect(enEmptyVehHtml).toContain('Select or register a vehicle first');
+    expect(enEmptyVehHtml).toContain('No GPS captured');
   });
 
   it('documents GS1-128, FEFO quarantine/transfer, Code128 bins, backorder picking & 360px e-POD in SOP_CHEAT_SHEETS sop-wms', () => {

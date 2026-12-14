@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, CheckCircle2, Copy, CreditCard, FileText, Mail, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import { DataTable, FilterBar, KpiCard, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
-import { useMarketProfile } from '../lib/marketProfile';
+import { formatPartyRole, localizeVocabulary } from '../lib/humanLabels';
+import { useLocale, useMarketProfile } from '../lib/marketProfile';
 import { CrmDealsAndConflictsPanel, type CrmPanelTab } from './CrmDealsAndConflictsPanel';
 import {
-  PARTY_ROLE_OPTIONS, ROLE_LABELS_ES, PartyUpsertForm,
+  PARTY_ROLE_OPTIONS, PartyUpsertForm,
   type PartyFormInitialValues, type PartyFormPayload, type PartyRoleOption,
 } from './PartyUpsertForm';
 import { formatMinorToInput, formatMinorUnits, parseMajorToMinor, readApiError, type Phase2ViewProps } from './phase2-format';
@@ -21,6 +22,9 @@ function defaultRoleForPreset(presetId: string): PartyRoleOption {
 /** Open Mercato DS v3 CRM Workbench: KPI strip, 360° Company Header, FilterBar, CustomFields & DataTable. */
 export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
   const profile = useMarketProfile();
+  const [locale] = useLocale();
+  const en = locale === 'en';
+  const locVoc = localizeVocabulary(vocabulary, locale);
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [activeRoleChip, setActiveRoleChip] = useState<string>('all');
@@ -77,7 +81,7 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
       setShowCreateForm(false);
       setEditingValues(null);
       setSelectedPartyId(created.id);
-      setFeedback(`${vocabulary.partySingular} "${created.displayName}" guardado`);
+      setFeedback(`${locVoc.partySingular} "${created.displayName}" ${en ? 'saved' : 'guardado'}`);
       void queryClient.invalidateQueries({ queryKey: ['customers', 'parties'] });
     },
     onError: (err) => setFeedback(err.message),
@@ -115,13 +119,13 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
   const columns: DataTableColumn<PartyRow>[] = [
     {
       id: 'name',
-      header: vocabulary.partySingular,
+      header: locVoc.partySingular,
       sortValue: (p) => p.displayName,
       cell: (p) => (
         <div className="space-y-0.5">
           <p className="font-medium text-foreground">{p.displayName}</p>
           <p className="font-mono text-xs text-muted-foreground">
-            {p.taxIdNumber ?? 'Sin ID fiscal'}
+            {p.taxIdNumber ?? (en ? 'No Tax ID' : 'Sin ID fiscal')}
             {p.primaryEmail ? ` · ${p.primaryEmail}` : ''}
           </p>
         </div>
@@ -129,19 +133,19 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
     },
     {
       id: 'roles',
-      header: 'Estado & Roles',
+      header: en ? 'Status & Roles' : 'Estado & Roles',
       cell: (p) => (
         <div className="flex flex-wrap items-center gap-1.5">
-          <StatusBadge label="Activo" tone="success" appearance="dot" />
+          <StatusBadge label={en ? 'Active' : 'Activo'} tone="success" appearance="dot" />
           {p.rolesMask.map((r) => (
-            <StatusBadge key={r} label={r} tone="neutral" appearance="pill" />
+            <StatusBadge key={r} label={formatPartyRole(r, locale)} tone="neutral" appearance="pill" />
           ))}
         </div>
       ),
     },
     {
       id: 'credit',
-      header: 'Crédito',
+      header: en ? 'Credit' : 'Crédito',
       align: 'right',
       sortValue: (p) => p.creditLimitMinor,
       cell: (p) => (
@@ -155,8 +159,12 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
   return (
     <section className="space-y-5" data-slot="parties-view">
       <PageHeader
-        title={vocabulary.partyPlural}
-        description={`Directorio 360°, oportunidades comerciales, relaciones y verificación de conflictos en ${vocabulary.branchSingular}.`}
+        title={locVoc.partyPlural}
+        description={
+          en
+            ? `360° directory, pipeline opportunities, relationships and conflict checks in ${locVoc.branchSingular}.`
+            : `Directorio 360°, oportunidades comerciales, relaciones y verificación de conflictos en ${locVoc.branchSingular}.`
+        }
         onRefresh={() => void listQuery.refetch()}
         refreshing={listQuery.isFetching}
         actions={
@@ -166,7 +174,7 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
             className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover"
           >
             <Plus className="size-3.5" />
-            <span>{showCreateForm ? 'Cerrar formulario' : `Crear ${vocabulary.partySingular}`}</span>
+            <span>{showCreateForm ? (en ? 'Close form' : 'Cerrar formulario') : en ? `Create ${locVoc.partySingular}` : `Crear ${locVoc.partySingular}`}</span>
           </button>
         }
       />
@@ -183,7 +191,7 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
                 <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
                     <FileText className="size-3.5" />
-                    <span className="font-mono">{selectedParty.taxIdNumber ?? 'Sin RIF registrado'}</span>
+                    <span className="font-mono">{selectedParty.taxIdNumber ?? (en ? 'No Tax ID' : 'Sin RIF registrado')}</span>
                   </span>
                   {selectedParty.primaryEmail ? (
                     <span className="inline-flex items-center gap-1">
@@ -193,21 +201,21 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
                   ) : null}
                   <span className="inline-flex items-center gap-1">
                     <CreditCard className="size-3.5" />
-                    <span>Límite {formatMinorUnits(selectedParty.creditLimitMinor, selectedParty.preferredCurrency)}</span>
+                    <span>{en ? 'Limit' : 'Límite'} {formatMinorUnits(selectedParty.creditLimitMinor, selectedParty.preferredCurrency)}</span>
                   </span>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <StatusBadge label="Activo" tone="success" icon={<CheckCircle2 className="size-3" />} />
+                <StatusBadge label={en ? 'Active' : 'Activo'} tone="success" icon={<CheckCircle2 className="size-3" />} />
                 <button
                   type="button"
                   onClick={() => { void navigator.clipboard?.writeText(selectedParty.id); setCopiedId(true); setTimeout(() => setCopiedId(false), 1500); }}
                   className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted"
                 >
-                  <Copy className="size-2.5" /><span>{copiedId ? 'Copiado' : selectedParty.id.slice(0, 8)}</span>
+                  <Copy className="size-2.5" /><span>{copiedId ? (en ? 'Copied' : 'Copiado') : selectedParty.id.slice(0, 8)}</span>
                 </button>
                 {selectedParty.rolesMask.map((r) => (
-                  <StatusBadge key={r} label={ROLE_LABELS_ES[r as PartyRoleOption] ?? r} tone="info" />
+                  <StatusBadge key={r} label={formatPartyRole(r, locale)} tone="info" />
                 ))}
               </div>
             </div>
@@ -219,7 +227,7 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground"
             >
               <Pencil className="size-3.5" />
-              <span>Editar</span>
+              <span>{en ? 'Edit' : 'Editar'}</span>
             </button>
             <button
               type="button"
@@ -227,23 +235,23 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground"
             >
               <ShieldCheck className="size-3.5" />
-              <span>Auditar Conflictos</span>
+              <span>{en ? 'Audit Conflicts' : 'Auditar Conflictos'}</span>
             </button>
           </div>
         </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard title={`${vocabulary.partyPlural} Activos`} value={listQuery.data?.total ?? items.length} loading={listQuery.isLoading} />
-        <KpiCard title="Pipeline Abierto" value={formatMinorUnits(summary?.openValueMinor ?? 0, 'USD')} loading={dealsSummaryQuery.isLoading} />
-        <KpiCard title="Valor Ponderado" value={formatMinorUnits(summary?.weightedValueMinor ?? 0, 'USD')} loading={dealsSummaryQuery.isLoading} />
-        <KpiCard title="Crédito Asignado" value={formatMinorUnits(totalCreditMinor, 'USD')} loading={listQuery.isLoading} />
+        <KpiCard title={en ? `Active ${locVoc.partyPlural}` : `${locVoc.partyPlural} Activos`} value={listQuery.data?.total ?? items.length} loading={listQuery.isLoading} />
+        <KpiCard title={en ? 'Open Pipeline' : 'Pipeline Abierto'} value={formatMinorUnits(summary?.openValueMinor ?? 0, 'USD')} loading={dealsSummaryQuery.isLoading} />
+        <KpiCard title={en ? 'Weighted Value' : 'Valor Ponderado'} value={formatMinorUnits(summary?.weightedValueMinor ?? 0, 'USD')} loading={dealsSummaryQuery.isLoading} />
+        <KpiCard title={en ? 'Assigned Credit' : 'Crédito Asignado'} value={formatMinorUnits(totalCreditMinor, 'USD')} loading={listQuery.isLoading} />
       </div>
 
       {showCreateForm ? (
         <PartyUpsertForm
           rpc={rpc}
-          vocabularyPartySingular={vocabulary.partySingular}
+          vocabularyPartySingular={locVoc.partySingular}
           initialValues={editingValues ?? blankInitial}
           isPending={upsertMutation.isPending}
           onSubmitPayload={(payload) => upsertMutation.mutate(payload)}
@@ -257,25 +265,27 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
         <div className="space-y-3 lg:col-span-3">
           <FilterBar
             searchValue={search} onSearchChange={setSearch}
-            searchPlaceholder={`Buscar ${vocabulary.partySingular.toLowerCase()} por nombre o RIF...`}
+            searchPlaceholder={en ? `Search ${locVoc.partySingular.toLowerCase()} by name or Tax ID...` : `Buscar ${locVoc.partySingular.toLowerCase()} por nombre o RIF...`}
             activeChipId={activeRoleChip} onSelectChip={setActiveRoleChip}
-            chips={[{ id: 'all', label: 'Todos' }, ...PARTY_ROLE_OPTIONS.map((r) => ({ id: r, label: ROLE_LABELS_ES[r] }))]}
+            chips={[{ id: 'all', label: en ? 'All' : 'Todos' }, ...PARTY_ROLE_OPTIONS.map((r) => ({ id: r, label: formatPartyRole(r, locale) }))]}
           />
           <DataTable
             columns={columns} data={items} getRowId={(p) => p.id} loading={listQuery.isLoading}
             selectedRowId={selectedParty?.id ?? null} onRowClick={(p) => setSelectedPartyId(p.id)}
-            emptyTitle={`Sin ${vocabulary.partyPlural.toLowerCase()}`} emptyDescription="Crea el primer registro o ajusta los filtros de búsqueda."
-            emptyActionLabel={`Crear ${vocabulary.partySingular}`} onEmptyAction={() => { setEditingValues(null); setShowCreateForm(true); }}
+            emptyTitle={en ? `No ${locVoc.partyPlural.toLowerCase()}` : `Sin ${locVoc.partyPlural.toLowerCase()}`}
+            emptyDescription={en ? 'Create the first record or adjust search filters.' : 'Crea el primer registro o ajusta los filtros de búsqueda.'}
+            emptyActionLabel={en ? `Create ${locVoc.partySingular}` : `Crear ${locVoc.partySingular}`}
+            onEmptyAction={() => { setEditingValues(null); setShowCreateForm(true); }}
             rowActions={(p) => [
-              { id: 'edit', label: 'Editar contacto', onSelect: () => startEditParty(p) },
-              { id: 'deals', label: 'Nueva Oportunidad', onSelect: () => { setSelectedPartyId(p.id); setActiveTab('deals'); } },
-              { id: 'links', label: 'Vincular Relación', onSelect: () => { setSelectedPartyId(p.id); setActiveTab('links'); } },
-              { id: 'conflict', label: 'Verificar Conflicto', onSelect: () => { setSelectedPartyId(p.id); setActiveTab('conflicts'); } },
+              { id: 'edit', label: en ? 'Edit contact' : 'Editar contacto', onSelect: () => startEditParty(p) },
+              { id: 'deals', label: en ? 'New Deal' : 'Nueva Oportunidad', onSelect: () => { setSelectedPartyId(p.id); setActiveTab('deals'); } },
+              { id: 'links', label: en ? 'Link Relation' : 'Vincular Relación', onSelect: () => { setSelectedPartyId(p.id); setActiveTab('links'); } },
+              { id: 'conflict', label: en ? 'Check Conflict' : 'Verificar Conflicto', onSelect: () => { setSelectedPartyId(p.id); setActiveTab('conflicts'); } },
             ]}
           />
         </div>
         <div className="lg:col-span-2">
-          <CrmDealsAndConflictsPanel vocabulary={vocabulary} rpc={rpc} selectedParty={selectedParty} parties={items} activeTab={activeTab} onTabChange={setActiveTab} />
+          <CrmDealsAndConflictsPanel vocabulary={locVoc} rpc={rpc} selectedParty={selectedParty} parties={items} activeTab={activeTab} onTabChange={setActiveTab} />
         </div>
       </div>
     </section>

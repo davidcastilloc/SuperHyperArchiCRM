@@ -18,14 +18,20 @@ function parsePromoDiscountBps(benefitsJson: string): number {
 export function CatalogPromotionsPanel({
   rpc,
   expanded = false,
+  formOpen,
+  onToggleForm,
 }: {
   rpc: Phase2ViewProps['rpc'];
   expanded?: boolean;
+  formOpen?: boolean;
+  onToggleForm?: (open: boolean) => void;
 }) {
   const [locale] = useLocale();
   const s = getCatalogStrings(locale).structure;
   const queryClient = useQueryClient();
-  const [showForm, setShowForm] = useState(expanded);
+  const [internalOpen, setInternalOpen] = useState(expanded);
+  const showForm = formOpen ?? internalOpen;
+  const setShowForm = onToggleForm ?? setInternalOpen;
   const [name, setName] = useState('Descuento Apertura 15%');
   const [couponCode, setCouponCode] = useState('APERTURA15');
   const [discountPercent, setDiscountPercent] = useState('15');
@@ -79,14 +85,24 @@ export function CatalogPromotionsPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-foreground">{s.promosTitle}</h2>
-        <button
-          type="button"
-          onClick={() => setShowForm((v) => !v)}
-          className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted"
-        >
-          <Plus className="size-3.5" />
-          <span>{s.createCoupon}</span>
-        </button>
+        {!showForm ? (
+          <button
+            type="button"
+            onClick={() => setShowForm(true)}
+            className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted"
+          >
+            <Plus className="size-3.5" />
+            <span>{s.createCoupon}</span>
+          </button>
+        ) : !expanded ? (
+          <button
+            type="button"
+            onClick={() => setShowForm(false)}
+            className="inline-flex h-8 items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted"
+          >
+            <span>{locale === 'en' ? 'Close' : 'Cerrar'}</span>
+          </button>
+        ) : null}
       </div>
 
       {errorMsg ? (

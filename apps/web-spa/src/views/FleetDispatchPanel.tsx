@@ -28,6 +28,7 @@ interface FleetDispatchPanelProps {
   defaultLoadWeightKg?: number;
   defaultLoadPallets?: number;
   defaultRequiresColdChain?: boolean;
+  defaultGps?: { lat: string; lng: string };
   onStatus: (msg: string) => void;
   onError: (msg: string | null) => void;
 }
@@ -49,7 +50,8 @@ function CapacityMeter({ label, valueLabel, pct, over }: { label: string; valueL
 /** Stitch 5C Fleet vehicle registry, capacity/cold-chain guard, GPS & e-POD canvas signature. */
 export function FleetDispatchPanel({
   rpc, vehicles, orders, ops, opsLoading,
-  defaultLoadWeightKg = 420, defaultLoadPallets = 2, defaultRequiresColdChain = false,
+  defaultLoadWeightKg = 0, defaultLoadPallets = 0, defaultRequiresColdChain = false,
+  defaultGps = { lat: '', lng: '' },
   onStatus, onError,
 }: FleetDispatchPanelProps) {
   const [locale] = useLocale();
@@ -61,7 +63,7 @@ export function FleetDispatchPanel({
   const [loadWeightKg, setLoadWeightKg] = useState(String(defaultLoadWeightKg));
   const [loadPallets, setLoadPallets] = useState(String(defaultLoadPallets));
   const [requiresColdChain, setRequiresColdChain] = useState(defaultRequiresColdChain);
-  const [gps, setGps] = useState({ lat: '10.4806', lng: '-66.9036' });
+  const [gps, setGps] = useState(defaultGps);
   const [recipient, setRecipient] = useState('');
   const [signaturePath, setSignaturePath] = useState('');
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -69,13 +71,15 @@ export function FleetDispatchPanel({
 
   const activeVehicle = vehicles.find((v) => v.id === (selectedVehicleId || vehicles[0]?.id));
   const activeOrder = orders.find((o) => o.id === (selectedOrderId || orders[0]?.id));
-  const loadWeightGrams = parseNonNegInt(loadWeightKg, 0) * 1000;
-  const loadPalletsInt = parseNonNegInt(loadPallets, 0);
+  const effectiveWeightKg = activeVehicle ? parseNonNegInt(loadWeightKg, 0) : 0;
+  const effectivePallets = activeVehicle ? parseNonNegInt(loadPallets, 0) : 0;
+  const loadWeightGrams = effectiveWeightKg * 1000;
+  const hasGps = Boolean(gps.lat.trim() && gps.lng.trim());
   const metrics = computeFleetCapacityMetrics({
     loadWeightGrams,
-    maxWeightGrams: activeVehicle?.maxWeightGrams ?? 1_200_000,
-    loadPallets: loadPalletsInt,
-    maxPallets: activeVehicle?.maxPallets ?? 4,
+    maxWeightGrams: activeVehicle ? (activeVehicle.maxWeightGrams ?? 1_200_000) : 0,
+    loadPallets: effectivePallets,
+    maxPallets: activeVehicle ? (activeVehicle.maxPallets ?? 4) : 0,
     vehicleColdChain: Boolean(activeVehicle?.isColdChain),
     requiresColdChain,
   });
@@ -119,10 +123,10 @@ export function FleetDispatchPanel({
           epodRecipientName: recipient.trim() || 'Receptor Conforme',
           epodSignatureSvg: `<svg viewBox="0 0 360 110"><path d="${signaturePath || 'M 10 30 L 80 30'}" stroke="${SIGNATURE_STROKE}" fill="none"/></svg>`,
           epodPhotoR2Key: `epod/${activeOrder?.orderNumber ?? 'delivery'}-${Date.now()}.png`,
-          epodLat: Number.isFinite(latNum) && Math.abs(latNum) <= 90 ? latNum : 10.4806,
-          epodLng: Number.isFinite(lngNum) && Math.abs(lngNum) <= 180 ? lngNum : -66.9036,
+          epodLat: Number.isFinite(latNum) && Math.abs(latNum) <= 90 ? latNum : 0,
+          epodLng: Number.isFinite(lngNum) && Math.abs(lngNum) <= 180 ? lngNum : 0,
           loadWeightGrams,
-          loadPallets: loadPalletsInt,
+          loadPallets: effectivePallets,
           requiresColdChain,
         },
       });
@@ -141,7 +145,7 @@ export function FleetDispatchPanel({
 
   function captureGps() {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      onStatus(locale === 'en' ? 'GPS unavailable in browser, using manual coordinates.' : 'GPS no disponible; usando coordenadas manuales.');
+      onStatus(locale === 'en' ? 'GPS unavailable in browser, enter coordinates manually.' : 'GPS no disponible; ingresa coordenadas manualmente.');
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -206,7 +210,7 @@ export function FleetDispatchPanel({
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40 text-foreground"><Truck className="size-4" /></span>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-foreground">{activeVehicle ? `${activeVehicle.vehicleCode} · ${activeVehicle.plateNumber}` : s.fleet.vehicle}</p>
+              <p className="truncate text-sm font-semibold text-foreground">{activeVehicle ? `${activeVehicle.vehicleCode} · ${activeVehicle.plateNumber}` : (locale === 'en' ? 'No vehicle selected' : 'Sin vehículo seleccionado')}</p>
               <p className="truncate text-xs text-muted-foreground">{s.fleet.driver}: {activeVehicle?.driverName || '—'}</p>
             </div>
           </div>
@@ -220,11 +224,11 @@ export function FleetDispatchPanel({
         </div>
 
         <div className="space-y-2">
-          <CapacityMeter label={s.fleet.weightLoad} valueLabel={metrics.weightLabel} pct={metrics.weightPct} over={metrics.overWeight} />
-          <CapacityMeter label={s.fleet.palletsLoad} valueLabel={metrics.palletsLabel} pct={metrics.palletPct} over={metrics.overPallets} />
+          <CapacityMeter label={s.fleet.weightLoad} valueLabel={activeVehicle ? metrics.weightLabel : '0 kg'} pct={metrics.weightPct} over={metrics.overWeight} />
+          <CapacityMeter label={s.fleet.palletsLoad} valueLabel={activeVehicle ? metrics.palletsLabel : '0 / 0'} pct={metrics.palletPct} over={metrics.overPallets} />
         </div>
 
-        {!metrics.canDispatch ? (
+        {activeVehicle && !metrics.canDispatch ? (
           <div role="alert" className="space-y-1 rounded-lg border border-status-error-border bg-status-error-bg px-3 py-2 text-xs font-medium text-status-error-text">
             <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="size-3.5 shrink-0" /><span>{s.fleet.err422Hint}</span></div>
             {metrics.coldChainConflict ? <p>COLD_CHAIN_REQUIRED · {s.fleet.coldChainConflictHint}</p> : null}
@@ -252,13 +256,18 @@ export function FleetDispatchPanel({
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <StatusBadge label={`${s.fleet.gpsVerifiedBadge} · ${gps.lat}, ${gps.lng}`} tone="success" icon={<MapPin className="size-3" />} className="font-mono tabular-nums" />
+          <StatusBadge
+            label={hasGps ? `${s.fleet.gpsVerifiedBadge} · ${gps.lat}, ${gps.lng}` : (locale === 'en' ? 'No GPS captured' : 'Sin GPS capturado')}
+            tone={hasGps ? 'success' : 'neutral'}
+            icon={<MapPin className="size-3" />}
+            className="font-mono tabular-nums"
+          />
           <button type="button" onClick={captureGps} className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted">
             <MapPin className="size-3" /><span>{s.fleet.gpsCaptureBtn}</span>
           </button>
           <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto sm:flex-1">
-            <input aria-label="GPS Latitude" value={gps.lat} onChange={(e) => setGps((g) => ({ ...g, lat: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 font-mono text-xs tabular-nums`} />
-            <input aria-label="GPS Longitude" value={gps.lng} onChange={(e) => setGps((g) => ({ ...g, lng: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 font-mono text-xs tabular-nums`} />
+            <input aria-label="GPS Latitude" placeholder="Lat" value={gps.lat} onChange={(e) => setGps((g) => ({ ...g, lat: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 font-mono text-xs tabular-nums`} />
+            <input aria-label="GPS Longitude" placeholder="Lng" value={gps.lng} onChange={(e) => setGps((g) => ({ ...g, lng: e.target.value }))} className={`${INPUT_CLS} h-8 min-w-0 font-mono text-xs tabular-nums`} />
           </div>
         </div>
 
@@ -279,9 +288,9 @@ export function FleetDispatchPanel({
           </div>
         </div>
 
-        <div className="sticky bottom-2 z-10 space-y-1.5 pt-1">
+        <div className="space-y-2 border-t border-border pt-3">
           {!activeVehicle ? (
-            <p className="text-center text-xs font-medium text-status-warning-text">
+            <p className="rounded-md border border-status-warning-border bg-status-warning-bg px-3 py-1.5 text-center text-xs font-medium text-status-warning-text">
               {locale === 'en' ? 'Select or register a vehicle first.' : 'Selecciona o registra un vehículo primero.'}
             </p>
           ) : null}

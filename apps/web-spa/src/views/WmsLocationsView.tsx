@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Copy, Lock, MapPin, Plus, Printer, Snowflake, Sparkles, Unlock } from 'lucide-react';
+import { ArrowRight, Copy, Lock, MapPin, Pencil, Plus, Printer, Snowflake, Sparkles, Unlock } from 'lucide-react';
 import { BarcodeSvg, EmptyState, PageHeader, StatusBadge } from '@shac/ui';
 import { useLocale } from '../lib/marketProfile';
 import { getWmsStrings } from '../lib/wmsLocale';
@@ -18,6 +18,7 @@ interface LocationItem {
   isActive: boolean;
   isColdChain?: boolean;
   targetTempC?: number | null;
+  capacityUnits?: number | null;
 }
 
 /** Stitch 5B WMS Physical Topology, Cold-Chain Zones, Code128 Bins & ASNs view. */
@@ -31,6 +32,9 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
   const [isColdChain, setIsColdChain] = useState(false);
   const [targetTempC, setTargetTempC] = useState('4');
   const [kindFilter, setKindFilter] = useState<FilterKind>('all');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCap, setEditCap] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -65,24 +69,22 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
-    onSuccess: () => {
-      setErrorMsg(null);
-      void queryClient.invalidateQueries({ queryKey: ['wms', 'locations'] });
-    },
+    onSuccess: () => { setErrorMsg(null); void queryClient.invalidateQueries({ queryKey: ['wms', 'locations'] }); },
     onError: (err: Error) => setErrorMsg(err.message),
   });
 
-  const toggleActiveMutation = useMutation({
-    mutationFn: async (loc: LocationItem) => {
+  const patchLocationMutation = useMutation({
+    mutationFn: async (vars: { id: string; body: Record<string, unknown> }) => {
       const res = await rpc.api.wms.locations[':id'].$patch(
-        { param: { id: loc.id } },
-        { init: { body: JSON.stringify({ isActive: !loc.isActive }), headers: { 'content-type': 'application/json' } } },
+        { param: { id: vars.id } },
+        { init: { body: JSON.stringify(vars.body), headers: { 'content-type': 'application/json' } } },
       );
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
     onSuccess: () => {
       setErrorMsg(null);
+      setEditingId(null);
       void queryClient.invalidateQueries({ queryKey: ['wms', 'locations'] });
     },
     onError: (err: Error) => setErrorMsg(err.message),
@@ -96,6 +98,21 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
     } catch {
       // errorMsg set by onError
     }
+  }
+
+  function startEdit(l: LocationItem) {
+    setEditingId(l.id);
+    setEditName(l.name);
+    setEditCap(l.capacityUnits != null ? String(l.capacityUnits) : '');
+  }
+
+  function saveEdit(l: LocationItem) {
+    const capNum = editCap.trim() === '' ? null : Number.parseInt(editCap.trim(), 10);
+    if (!editName.trim()) return;
+    patchLocationMutation.mutate({
+      id: l.id,
+      body: { name: editName.trim(), capacityUnits: capNum !== null && Number.isFinite(capNum) && capNum >= 0 ? capNum : null },
+    });
   }
 
   function copyToken(val: string) {
@@ -119,12 +136,9 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
 
   const activeCount = useMemo(() => items.filter((l) => l.isActive).length, [items]);
   const filterPills: ReadonlyArray<{ id: FilterKind; label: string }> = [
-    { id: 'all', label: s.locations.allKinds },
-    { id: 'warehouse', label: s.locations.warehouse },
-    { id: 'zone', label: s.locations.zone },
-    { id: 'bin', label: s.locations.bin },
-    { id: 'dock', label: s.locations.dock },
-    { id: 'asn', label: s.locations.asn },
+    { id: 'all', label: s.locations.allKinds }, { id: 'warehouse', label: s.locations.warehouse },
+    { id: 'zone', label: s.locations.zone }, { id: 'bin', label: s.locations.bin },
+    { id: 'dock', label: s.locations.dock }, { id: 'asn', label: s.locations.asn },
     { id: 'cold', label: locale === 'en' ? 'Cold' : 'Frío' },
   ];
 
@@ -175,14 +189,14 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
           <span className="font-medium text-muted-foreground">{s.locations.name}</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={s.locations.name} className={`${INPUT_CLS} w-full`} />
         </label>
-        <div className="flex min-w-0 items-center gap-2 md:col-span-3">
+        <div className="flex min-w-0 items-end gap-2 md:col-span-3">
           <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium">
             <input type="checkbox" checked={isColdChain} onChange={(e) => setIsColdChain(e.target.checked)} className="size-3.5 accent-primary" />
             <Snowflake className="size-3.5 text-status-info-icon" /><span className="whitespace-nowrap">{s.locations.coldChain}</span>
           </label>
           <label className="shrink-0 space-y-1 text-xs">
-            <span className="sr-only">{s.locations.targetTempC}</span>
-            <input name="targetTempC" type="number" min={-40} max={40} step={1} value={targetTempC} onChange={(e) => setTargetTempC(e.target.value)} aria-label={s.locations.targetTempC} placeholder="4°C" className={`${INPUT_CLS} w-16 shrink-0 px-2 text-center font-mono text-xs tabular-nums`} />
+            <span className="block font-medium text-muted-foreground">Temp (°C)</span>
+            <input name="targetTempC" type="number" min={-40} max={40} step={1} value={targetTempC} onChange={(e) => setTargetTempC(e.target.value)} aria-label="Temp (°C)" placeholder="4°C" className={`${INPUT_CLS} w-16 shrink-0 px-2 text-center font-mono text-xs tabular-nums`} />
           </label>
         </div>
         <button type="submit" disabled={createMutation.isPending} className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-50 md:col-span-2">
@@ -218,25 +232,44 @@ export function WmsLocationsView({ rpc }: Phase2ViewProps) {
             {filteredItems.map((l) => (
               <article key={l.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background p-3.5 shadow-xs">
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="font-mono text-sm font-semibold text-foreground">{l.code}</p>
-                    <p className="truncate text-xs text-muted-foreground">{l.name}</p>
-                  </div>
+                  {editingId === l.id ? (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="min-w-36 flex-1 space-y-1 text-xs">
+                        <span className="font-medium text-muted-foreground">{s.locations.name}</span>
+                        <input value={editName} onChange={(e) => setEditName(e.target.value)} className={`${INPUT_CLS} h-8 w-full text-xs`} />
+                      </label>
+                      <label className="w-24 space-y-1 text-xs">
+                        <span className="font-medium text-muted-foreground">{locale === 'en' ? 'Capacity' : 'Capacidad'}</span>
+                        <input type="number" min={0} value={editCap} onChange={(e) => setEditCap(e.target.value)} placeholder="500" className={`${INPUT_CLS} h-8 w-full font-mono text-xs`} />
+                      </label>
+                      <button type="button" disabled={patchLocationMutation.isPending} onClick={() => saveEdit(l)} className="h-8 rounded bg-primary px-2.5 text-xs font-medium text-primary-foreground">{locale === 'en' ? 'Save' : 'Guardar'}</button>
+                      <button type="button" onClick={() => setEditingId(null)} className="h-8 rounded border border-border px-2 text-xs">{locale === 'en' ? 'Cancel' : 'Cancelar'}</button>
+                    </div>
+                  ) : (
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-mono text-sm font-semibold text-foreground">{l.code}</p>
+                      <p className="truncate text-xs text-muted-foreground">{l.name}</p>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge label={l.locationKind.toUpperCase()} tone="neutral" />
                     {l.isColdChain ? (
                       <StatusBadge label={`${s.locations.coldChain}${l.targetTempC != null ? ` · ${l.targetTempC}°C` : ''}`} tone="info" icon={<Snowflake className="size-3" />} />
                     ) : null}
+                    {l.capacityUnits != null ? <StatusBadge label={`Cap: ${l.capacityUnits}`} tone="neutral" /> : null}
                     <StatusBadge label={l.isActive ? s.locations.operational : s.locations.blocked} tone={l.isActive ? 'success' : 'error'} appearance="dot" />
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <BarcodeSvg value={l.code} height={32} className="px-2 py-1" />
                   <div className="flex flex-col gap-1.5 print:hidden">
+                    <button type="button" onClick={() => startEdit(l)} className="inline-flex h-7 items-center justify-center gap-1 rounded border border-border bg-card px-2 text-[11px] font-medium hover:bg-muted">
+                      <Pencil className="size-3" /><span>{locale === 'en' ? 'Edit' : 'Editar'}</span>
+                    </button>
                     <button type="button" onClick={() => copyToken(l.id)} title={l.id} className="inline-flex h-7 items-center justify-center gap-1 rounded border border-border bg-card px-2 font-mono text-[11px] text-muted-foreground hover:bg-muted">
                       <Copy className="size-3" /><span>{copiedId === l.id ? (locale === 'en' ? 'Copied' : 'Copiado') : l.id.slice(0, 8)}</span>
                     </button>
-                    <button type="button" disabled={toggleActiveMutation.isPending} onClick={() => toggleActiveMutation.mutate(l)} className={`inline-flex h-7 items-center justify-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${l.isActive ? 'border-status-warning-border bg-status-warning-bg text-status-warning-text' : 'border-status-success-border bg-status-success-bg text-status-success-text'}`}>
+                    <button type="button" disabled={patchLocationMutation.isPending} onClick={() => patchLocationMutation.mutate({ id: l.id, body: { isActive: !l.isActive } })} className={`inline-flex h-7 items-center justify-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors ${l.isActive ? 'border-status-warning-border bg-status-warning-bg text-status-warning-text' : 'border-status-success-border bg-status-success-bg text-status-success-text'}`}>
                       {l.isActive ? <Lock className="size-3" /> : <Unlock className="size-3" />}
                       <span>{l.isActive ? (locale === 'en' ? 'Block' : 'Bloquear') : (locale === 'en' ? 'Activate' : 'Activar')}</span>
                     </button>

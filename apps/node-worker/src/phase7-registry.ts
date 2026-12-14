@@ -43,6 +43,25 @@ export const PHASE7_COMMANDS: readonly CommandSpec<any, any, ShacD1Database>[] =
     ...modAutomationManifest.commands,
   ];
 
+function mergeClaimLinesNotes(rawJson: string | null | undefined, notes: string, serialNumber?: string): string {
+  let parsed: unknown = [];
+  try {
+    parsed = JSON.parse(rawJson || '[]');
+  } catch {
+    parsed = [];
+  }
+  const cleanSerial = serialNumber?.trim() || undefined;
+  if (Array.isArray(parsed)) {
+    const first = parsed[0] && typeof parsed[0] === 'object' ? (parsed[0] as Record<string, unknown>) : { sku: '', qty: 1, reason: notes };
+    const updatedFirst = { ...first, notes, ...(cleanSerial !== undefined ? { serialNumber: cleanSerial } : {}) };
+    return JSON.stringify([updatedFirst, ...parsed.slice(1)]);
+  }
+  if (parsed && typeof parsed === 'object') {
+    return JSON.stringify({ ...(parsed as Record<string, unknown>), notes, ...(cleanSerial !== undefined ? { serialNumber: cleanSerial } : {}) });
+  }
+  return JSON.stringify([{ sku: '', qty: 1, reason: notes, notes, ...(cleanSerial ? { serialNumber: cleanSerial } : {}) }]);
+}
+
 /** Mounts /api/services/* RPC routes with full Hono type inference. */
 export function createServicesRoutes(profileLoader: ProfileLoader) {
   return new Hono<HonoEnv>()
@@ -67,7 +86,7 @@ export function createServicesRoutes(profileLoader: ProfileLoader) {
       const id = c.req.param('id').trim();
       const parsed = z
         .object({
-          nextStatus: z.enum(['APPROVED', 'IN_PROGRESS', 'RECEIVED', 'COMPLETED', 'REJECTED']),
+          nextStatus: z.enum(['APPROVED', 'IN_PROGRESS', 'RECEIVED', 'COMPLETED', 'REJECTED', 'CANCELLED']),
           resolutionNote: z.string().max(400).optional(),
         })
         .safeParse(await c.req.json().catch(() => null));
@@ -92,6 +111,55 @@ export function createServicesRoutes(profileLoader: ProfileLoader) {
         throw new AppError('NOT_FOUND', 404, `Claim or work order '${id}' not found`);
       }
       return c.json({ ok: true, id, status: parsed.data.nextStatus }, 200);
+    })
+    .patch('/claims/:id/notes', async (c) => {
+      const auth = await authenticateWorkerActor(
+        c.env,
+        c.req.raw.headers,
+        profileLoader,
+        'services',
+        'services.claims.write',
+      );
+      const id = c.req.param('id').trim();
+      const parsed = z
+        .object({
+          notes: z.string().trim().max(2000),
+          serialNumber: z.string().trim().max(120).optional(),
+        })
+        .safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        throw new AppError('VALIDATION_ERROR', 400, 'Invalid notes payload', parsed.error.flatten());
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      const existingRma = await c.env.DB.prepare(
+        `SELECT lines_json FROM srv_warranty_claims_rma WHERE id = ?1 AND tenant_id = ?2 AND org_id = ?3 AND deleted_at IS NULL LIMIT 1`,
+      )
+        .bind(id, auth.actor.tenantId, auth.actor.orgId)
+        .first<{ lines_json: string }>();
+
+      if (existingRma) {
+        const nextLinesJson = mergeClaimLinesNotes(existingRma.lines_json, parsed.data.notes, parsed.data.serialNumber);
+        await c.env.DB.prepare(
+          `UPDATE srv_warranty_claims_rma SET lines_json = ?1, updated_at = ?2 WHERE id = ?3 AND tenant_id = ?4 AND org_id = ?5 AND deleted_at IS NULL`,
+        )
+          .bind(nextLinesJson, nowSec, id, auth.actor.tenantId, auth.actor.orgId)
+          .run();
+        return c.json({ ok: true, id, notes: parsed.data.notes, serialNumber: parsed.data.serialNumber ?? null }, 200);
+      }
+
+      const woRes = await c.env.DB.prepare(
+        `UPDATE srv_work_orders
+         SET initial_diagnosis = ?1,
+             device_serial_or_imei = COALESCE(?2, device_serial_or_imei),
+             updated_at = ?3
+         WHERE id = ?4 AND tenant_id = ?5 AND org_id = ?6 AND deleted_at IS NULL`,
+      )
+        .bind(parsed.data.notes, parsed.data.serialNumber ?? null, nowSec, id, auth.actor.tenantId, auth.actor.orgId)
+        .run();
+      if ((woRes.meta?.changes ?? 0) === 0) {
+        throw new AppError('NOT_FOUND', 404, `Claim or work order '${id}' not found`);
+      }
+      return c.json({ ok: true, id, notes: parsed.data.notes, serialNumber: parsed.data.serialNumber ?? null }, 200);
     });
 }
 

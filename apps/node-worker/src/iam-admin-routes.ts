@@ -7,6 +7,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { authenticateWorkerActor, type HonoEnv } from './command-registry.js';
+import { createIamAdminMutationRoutes, extractUserPerms } from './iam-admin-mutations.js';
 
 const CreateUserSchema = z.object({
   email: z.string().email(),
@@ -26,13 +27,14 @@ const CustomRecordSchema = z.object({
   data: z.record(z.unknown()).default({}),
 });
 
-/** Mounts IAM Users, API Keys, Audit Logs, and Custom Records endpoints. */
+/** Mounts IAM Users, Branches, API Keys, Audit Logs, and Custom Records endpoints. */
 export function createIamAdminRoutes(profileLoader: ProfileLoader) {
   return new Hono<HonoEnv>()
+    .route('/', createIamAdminMutationRoutes(profileLoader))
     .get('/iam/users', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'iam', 'iam.orgs.read');
       const res = await c.env.DB.prepare(
-        `SELECT id, default_org_id, realm, email, full_name, is_active, last_login_at, created_at
+        `SELECT id, default_org_id, realm, email, full_name, preferences_json, is_active, last_login_at, created_at
          FROM iam_users WHERE tenant_id = ?1 AND deleted_at IS NULL
          ORDER BY created_at DESC LIMIT 100`,
       )
@@ -43,6 +45,7 @@ export function createIamAdminRoutes(profileLoader: ProfileLoader) {
           realm: string;
           email: string;
           full_name: string;
+          preferences_json: string;
           is_active: number;
           last_login_at: number | null;
           created_at: number;
@@ -54,6 +57,7 @@ export function createIamAdminRoutes(profileLoader: ProfileLoader) {
           realm: u.realm,
           email: u.email,
           fullName: u.full_name,
+          perms: extractUserPerms(u.preferences_json),
           isActive: Boolean(u.is_active),
           lastLoginAt: u.last_login_at,
           createdAt: u.created_at,

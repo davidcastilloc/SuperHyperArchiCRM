@@ -2,6 +2,7 @@ import type { TenantMarketProfile } from '@shac/kernel';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, ReceiptText, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { EmptyState, KpiCard, StatusBadge, TimeSeriesChart } from '@shac/ui';
+import { formatInteractionKind, formatPartyRole, localizeVocabulary } from '../lib/humanLabels';
 import { useLocale, useMarketProfile } from '../lib/marketProfile';
 import type { UiLocale } from '../lib/posLocale';
 import { formatMinorUnits, readApiError, type Phase2ViewProps } from './phase2-format';
@@ -16,6 +17,7 @@ export function getPresetPrimaryAction(
 ): { label: string; href: string } {
   const mods = new Set(profile.activeModules);
   const en = locale === 'en';
+  const locVoc = localizeVocabulary(profile.vocabulary, locale);
   switch (profile.editionPreset) {
     case 'retail-pos':
       if (mods.has('pos')) return { label: en ? 'Open POS (F2)' : 'Abrir POS (F2)', href: '/pos' };
@@ -43,8 +45,8 @@ export function getPresetPrimaryAction(
       break;
   }
   if (mods.has('pos')) return { label: en ? 'Open POS (F2)' : 'Abrir POS (F2)', href: '/pos' };
-  if (mods.has('customers')) return { label: en ? `Go to ${profile.vocabulary.partyPlural}` : `Ir a ${profile.vocabulary.partyPlural}`, href: '/parties' };
-  return { label: en ? 'Customize' : 'Personalizar', href: '/app-store' };
+  if (mods.has('customers')) return { label: en ? `Go to ${locVoc.partyPlural}` : `Ir a ${locVoc.partyPlural}`, href: '/parties' };
+  return { label: en ? 'Modules' : 'Módulos', href: '/app-store' };
 }
 
 function formatEpochDate(epochSec: number, locale: UiLocale): string {
@@ -66,16 +68,25 @@ function outcomeTone(outcome: string): 'success' | 'warning' | 'error' | 'info' 
   return 'warning';
 }
 
+function formatDealOutcome(outcome: string, en: boolean): string {
+  if (outcome === 'won' || outcome === 'win') return en ? 'Won' : 'Ganada';
+  if (outcome === 'lost') return en ? 'Lost' : 'Perdida';
+  if (outcome === 'open') return en ? 'Open' : 'Abierta';
+  return outcome;
+}
+
 /** Open Mercato DS v3 3-column Dashboard: Customer Tasks | New Parties | New Deals. */
 export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProps) {
   const profile = useMarketProfile();
   const [locale] = useLocale();
   const en = locale === 'en';
+  const locVoc = localizeVocabulary(vocabulary, locale);
   const primaryAction = getPresetPrimaryAction({
     editionPreset: profile.editionPreset,
     activeModules: profile.activeModules,
     vocabulary,
   }, locale);
+
   const tasksQuery = useQuery({
     queryKey: ['dashboard', 'tasks'],
     queryFn: async () => {
@@ -115,18 +126,20 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
           <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
           <p className="text-sm text-muted-foreground">
             {en
-              ? `Organize and monitor active tasks, customers and deals in ${vocabulary.branchSingular}.`
-              : `Organiza y monitorea las tareas, clientes y oportunidades activas de ${vocabulary.branchSingular}.`}
+              ? `Organize and monitor active tasks, customers and deals in ${locVoc.branchSingular}.`
+              : `Organiza y monitorea las tareas, clientes y oportunidades activas de ${locVoc.branchSingular}.`}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
+            aria-label={en ? 'Customize modules' : 'Personalizar módulos'}
+            title={en ? 'Customize modules' : 'Personalizar módulos'}
             onClick={() => onNavigate('/app-store')}
             className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium shadow-xs transition-colors hover:bg-muted"
           >
             <SlidersHorizontal className="size-3.5 text-muted-foreground" />
-            <span>{en ? 'Customize' : 'Personalizar'}</span>
+            <span>{en ? 'Modules' : 'Módulos'}</span>
           </button>
           <button
             type="button"
@@ -147,7 +160,7 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
           comparisonLabel={en ? 'Interactions & reminders' : 'Interacciones y recordatorios'}
         />
         <KpiCard
-          title={en ? `${vocabulary.partyPlural} Total` : `Total ${vocabulary.partyPlural}`}
+          title={en ? `${locVoc.partyPlural} Total` : `Total ${locVoc.partyPlural}`}
           value={partiesQuery.data?.total ?? parties.length}
           loading={partiesQuery.isLoading}
           comparisonLabel={en ? 'Active branch directory' : 'Directorio activo en sucursal'}
@@ -162,10 +175,10 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
 
       <TimeSeriesChart
         title={en ? 'Operational Activity by Module' : 'Actividad Operativa por Módulo'}
-        subtitle={en ? `${vocabulary.partyPlural}, open deals and recorded tasks` : `${vocabulary.partyPlural}, oportunidades abiertas y tareas registradas`}
+        subtitle={en ? `${locVoc.partyPlural}, open deals and recorded tasks` : `${locVoc.partyPlural}, oportunidades abiertas y tareas registradas`}
         showTotalBadge={false}
         series={[
-          { label: vocabulary.partyPlural, value: partiesQuery.data?.total ?? parties.length },
+          { label: locVoc.partyPlural, value: partiesQuery.data?.total ?? parties.length },
           { label: en ? 'Tasks' : 'Tareas', value: tasksQuery.data?.summary.openCount ?? tasks.length },
           { label: 'Deals', value: deals.length },
         ]}
@@ -175,7 +188,7 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
         <div className="flex flex-col rounded-xl border border-border bg-card shadow-xs">
           <div className="flex items-start justify-between gap-2 border-b border-border/70 p-4">
             <div className="space-y-0.5">
-              <h2 className="text-sm font-semibold tracking-tight">{en ? `${vocabulary.partyPlural} Tasks` : `Tareas de ${vocabulary.partyPlural}`}</h2>
+              <h2 className="text-sm font-semibold tracking-tight">{en ? `${locVoc.partyPlural} Tasks` : `Tareas de ${locVoc.partyPlural}`}</h2>
               <p className="text-xs text-muted-foreground">
                 {en ? 'Review latest tasks linked to customers and jump straight to their record.' : 'Revisa las últimas tareas vinculadas a clientes y salta directo a su ficha.'}
               </p>
@@ -203,12 +216,8 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
                     <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{formatEpochDate(task.createdAt, locale)}</span>
                   </div>
                   <p className="text-xs text-foreground">{task.title}</p>
-                  <p className="font-mono text-[11px] text-muted-foreground">customers:{task.kind}</p>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('/tasks')}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline"
-                  >
+                  <p className="text-[11px] font-medium text-muted-foreground">{formatInteractionKind(task.kind, locale)}</p>
+                  <button type="button" onClick={() => onNavigate('/tasks')} className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline">
                     <span>{en ? 'View record' : 'Ver registro'}</span>
                     <ArrowUpRight className="size-3 text-muted-foreground" />
                   </button>
@@ -221,7 +230,7 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
         <div className="flex flex-col rounded-xl border border-border bg-card shadow-xs">
           <div className="flex items-start justify-between gap-2 border-b border-border/70 p-4">
             <div className="space-y-0.5">
-              <h2 className="text-sm font-semibold tracking-tight">{en ? `New ${vocabulary.partyPlural}` : `Nuevos ${vocabulary.partyPlural}`}</h2>
+              <h2 className="text-sm font-semibold tracking-tight">{en ? `New ${locVoc.partyPlural}` : `Nuevos ${locVoc.partyPlural}`}</h2>
               <p className="text-xs text-muted-foreground">
                 {en ? 'Latest added accounts for quick follow-up.' : 'Últimos clientes agregados para seguimiento rápido.'}
               </p>
@@ -232,7 +241,7 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
           </div>
 
           {parties.length === 0 ? (
-            <div className="p-4"><EmptyState size="sm" title={en ? `No ${vocabulary.partyPlural.toLowerCase()}` : `Sin ${vocabulary.partyPlural.toLowerCase()}`} actionLabel={en ? `Go to ${vocabulary.partyPlural}` : `Ir a ${vocabulary.partyPlural}`} onAction={() => onNavigate('/parties')} /></div>
+            <div className="p-4"><EmptyState size="sm" title={en ? `No ${locVoc.partyPlural.toLowerCase()}` : `Sin ${locVoc.partyPlural.toLowerCase()}`} actionLabel={en ? `Go to ${locVoc.partyPlural}` : `Ir a ${locVoc.partyPlural}`} onAction={() => onNavigate('/parties')} /></div>
           ) : (
             <div className="divide-y divide-border/70">
               {parties.map((party) => (
@@ -241,7 +250,7 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
                     <p className="truncate text-sm font-medium">{party.displayName}</p>
                     <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{formatEpochDate(party.createdAt, locale)}</span>
                   </div>
-                  <p className="text-xs text-muted-foreground">{party.rolesMask.join(', ')}</p>
+                  <p className="text-xs text-muted-foreground">{party.rolesMask.map((r) => formatPartyRole(r, locale)).join(', ')}</p>
                   <button type="button" onClick={() => onNavigate('/parties')} className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline">
                     <span>{en ? 'View record' : 'Ver registro'}</span><ArrowUpRight className="size-3 text-muted-foreground" />
                   </button>
@@ -273,7 +282,7 @@ export function DashboardView({ vocabulary, rpc, onNavigate }: DashboardViewProp
                     <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{formatEpochDate(deal.createdAt, locale)}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <StatusBadge label={deal.outcome} tone={outcomeTone(deal.outcome)} appearance="dot" />
+                    <StatusBadge label={formatDealOutcome(deal.outcome, en)} tone={outcomeTone(deal.outcome)} appearance="dot" />
                     <span className="font-mono text-xs font-medium tabular-nums">{formatMinorUnits(deal.valueMinor, deal.currency)}</span>
                   </div>
                   <button type="button" onClick={() => onNavigate('/deals')} className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline">

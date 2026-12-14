@@ -85,13 +85,24 @@ export function TimeSeriesChart({
           />
           {series.map((pt, idx) => {
             const xBase = idx * slotWidth + 10;
-            const h1 = Math.max(4, Math.round((pt.value / maxVal) * (chartHeight - 16)));
+            const barMaxH = chartHeight - 24;
+            const h1 = Math.max(4, Math.round((pt.value / maxVal) * barMaxH));
             const h2 =
               pt.secondaryValue !== undefined
-                ? Math.max(4, Math.round((pt.secondaryValue / maxVal) * (chartHeight - 16)))
+                ? Math.max(4, Math.round((pt.secondaryValue / maxVal) * barMaxH))
                 : 0;
+            const labelX = xBase + (pt.secondaryValue !== undefined ? 6.5 : 12);
+            const labelY = Math.max(11, chartHeight - h1 - 5);
             return (
               <g key={pt.label}>
+                <text
+                  x={labelX}
+                  y={labelY}
+                  textAnchor="middle"
+                  className="fill-foreground font-mono text-[10px] font-semibold tabular-nums"
+                >
+                  {`${valuePrefix}${pt.value.toLocaleString('en-US')}`}
+                </text>
                 <rect
                   x={xBase}
                   y={chartHeight - h1}
