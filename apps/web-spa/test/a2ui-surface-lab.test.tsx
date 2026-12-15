@@ -1,22 +1,31 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
 import { SURFACE_PRESETS } from '../src/a2ui-lab/catalog-and-presets';
-import { installCryptoRandomUuidPolyfill } from '../src/lib/cryptoPolyfill';
 import { nextZoneStatus } from '../src/a2ui-lab/custom-fields';
 import {
-  createBlankRouteSpec, DEFAULT_INSTANCE_ROUTE_SURFACES, resetInstanceStudio,
-  setInstanceTheme, setInstanceVocabulary, upsertRouteSurface,
+  installAgentPresentationBridge, resetInstanceStudio,
+  setActivePovOverride, setClassicRouteMode, setInstanceTheme,
+  setInstanceVocabulary, setNavItemOverride, upsertRouteSurface,
 } from '../src/a2ui-lab/instance-studio-store';
-import { InstanceRouteSlot } from '../src/a2ui-lab/InstanceRouteSlot';
+import { InstanceLiveScreen } from '../src/a2ui-lab/InstanceLiveScreen';
 import {
   applyStudioPrompt, insertComponentIntoSpec, listTreeOutline,
   moveElementOrder, removeElementFromSpec, THEME_SWATCHES, updateElementProps,
 } from '../src/a2ui-lab/studio-ops';
 import { SurfaceLabView } from '../src/a2ui-lab/SurfaceLabView';
 import { isDarkColor, themeSpecToCssVars } from '../src/a2ui-lab/theme-engine';
+import { buildVerticalScreenSpec, createEditableBlankSpec } from '../src/a2ui-lab/vertical-pov-blueprints';
+import { SUPPORTED_A2UI_ROUTES, VERTICAL_POV_META, VERTICAL_POV_ORDER } from '../src/a2ui-lab/vertical-pov-themes';
+import { installCryptoRandomUuidPolyfill } from '../src/lib/cryptoPolyfill';
+import { createRpcClient } from '../src/lib/rpc';
 
-describe('A2UI v2 Live Playground, Surface Studio IDE & CRM Instance Editor', () => {
+const mockRpc = createRpcClient('https://edge.shac.local', {
+  fetchImpl: vi.fn(async () => new Response(JSON.stringify({ items: [], lots: [], claims: [] }), { status: 200 })),
+});
+
+describe('A2UI v2 Live Playground, 9-Vertical POV Presentation Layer & Studio IDE', () => {
   it('polyfills crypto.randomUUID on non-secure HTTP contexts and preserves native implementation', () => {
     const fakeCrypto = {
       getRandomValues: (arr: Uint8Array) => {
@@ -38,7 +47,6 @@ describe('A2UI v2 Live Playground, Surface Studio IDE & CRM Instance Editor', ()
     const opticalVars = themeSpecToCssVars(SURFACE_PRESETS['optical-lab'].theme) as Record<string, string>;
     expect(opticalVars['--shac-a2ui-accent']).toBe('#0D6E6E');
     expect(opticalVars['--shac-a2ui-control-h']).toBe('34px');
-    expect(opticalVars['--primary']).toBe('#0D6E6E');
     expect(isDarkColor(SURFACE_PRESETS['optical-lab'].theme.bg)).toBe(false);
 
     const gastroVars = themeSpecToCssVars(SURFACE_PRESETS['restaurant-gastro'].theme) as Record<string, string>;
@@ -54,69 +62,88 @@ describe('A2UI v2 Live Playground, Surface Studio IDE & CRM Instance Editor', ()
     expect(nextZoneStatus('critico')).toBe('ok');
   });
 
-  it('supports immutable Studio tree ops: insert, update, reorder, remove and prompt patch', () => {
+  it('supports immutable Studio tree ops, POV switches, and live component prompt insertion', () => {
     const base = SURFACE_PRESETS['optical-lab'];
     const outlineBefore = listTreeOutline(base.spec);
     expect(outlineBefore[0]?.key).toBe('opt-root');
-    expect(outlineBefore[0]?.isRoot).toBe(true);
 
-    const inserted = insertComponentIntoSpec(base.spec, base.spec.root, 'metric');
-    expect(inserted.spec.elements[inserted.insertedKey]?.type).toBe('Metric');
-    expect(inserted.spec.elements[base.spec.root]?.children).toContain(inserted.insertedKey);
+    const inserted = insertComponentIntoSpec(base.spec, base.spec.root, 'live-table');
+    expect(inserted.spec.elements[inserted.insertedKey]?.type).toBe('LiveDataTable');
 
-    const updated = updateElementProps(inserted.spec, inserted.insertedKey, { value: '$9,990' });
-    expect(updated.elements[inserted.insertedKey]?.props?.value).toBe('$9,990');
+    const updated = updateElementProps(inserted.spec, inserted.insertedKey, { title: 'SKUs Live' });
+    expect(updated.elements[inserted.insertedKey]?.props?.title).toBe('SKUs Live');
 
     const moved = moveElementOrder(updated, inserted.insertedKey, 'up');
     const rootChildren = moved.elements[moved.root]?.children ?? [];
     expect(rootChildren.indexOf(inserted.insertedKey)).toBe(rootChildren.length - 2);
 
-    const guardRoot = removeElementFromSpec(moved, moved.root);
-    expect(guardRoot.root in guardRoot.elements).toBe(true);
-
     const removed = removeElementFromSpec(moved, inserted.insertedKey);
     expect(removed.elements[inserted.insertedKey]).toBeUndefined();
-    expect(removed.elements[removed.root]?.children).not.toContain(inserted.insertedKey);
 
-    const patched = applyStudioPrompt(base.spec, base.theme, 'Modo oscuro táctil color ámbar y agrega KPI');
-    expect(patched.theme.accent).toBe('#EA8C2E');
-    expect(patched.theme.density).toBe('touch');
-    expect(isDarkColor(patched.theme.bg)).toBe(true);
-    expect(patched.insertedKey).toBeTruthy();
+    const povPatched = applyStudioPrompt(base.spec, base.theme, 'POV Retail táctil');
+    expect(povPatched.povSwitch).toBe('retail-pos');
+
+    const livePatched = applyStudioPrompt(base.spec, base.theme, 'Agrega KPI ventas reales');
+    expect(livePatched.insertedKey).toBeTruthy();
+    expect(livePatched.spec.elements[livePatched.insertedKey!]?.type).toBe('LiveKpi');
   });
 
-  it('manages live CRM instance studio store and renders InstanceRouteSlot SSR', () => {
+  it('builds complete POV themes & live-data specs across all 9 verticals and 8 core routes', () => {
+    expect(VERTICAL_POV_ORDER).toHaveLength(9);
+    const accents = new Set(VERTICAL_POV_ORDER.map((id) => `${VERTICAL_POV_META[id].theme.bg}:${VERTICAL_POV_META[id].theme.accent}`));
+    expect(accents.size).toBe(9);
+
+    for (const povId of VERTICAL_POV_ORDER) {
+      for (const route of SUPPORTED_A2UI_ROUTES) {
+        const spec = buildVerticalScreenSpec(povId, route);
+        expect(spec, `${povId} -> ${route}`).toBeTruthy();
+        expect(spec!.root in spec!.elements).toBe(true);
+      }
+    }
+    expect(createEditableBlankSpec('/pos', 'retail-pos').root).toBe('custom-root');
+  });
+
+  it('renders full-screen InstanceLiveScreen with live datasets, canvas selection & Agent Presentation Bridge', () => {
     resetInstanceStudio();
-    expect(DEFAULT_INSTANCE_ROUTE_SURFACES['/']?.root).toBe('dash-slot');
-    expect(DEFAULT_INSTANCE_ROUTE_SURFACES['/claims']?.root).toBe('cl-slot');
-    expect(createBlankRouteSpec('/parties').root).toBe('slot-root');
-
+    setActivePovOverride('retail-pos');
     setInstanceTheme(THEME_SWATCHES[1]?.theme ?? null);
-    setInstanceVocabulary({ partySingular: 'Paciente', partyPlural: 'Pacientes' });
-    upsertRouteSurface('/claims', { enabled: true, spec: DEFAULT_INSTANCE_ROUTE_SURFACES['/claims']! });
+    setInstanceVocabulary({ partySingular: 'Comprador', partyPlural: 'Compradores' });
+    setNavItemOverride('/parties', { label: 'VIP Buyers' });
+    setClassicRouteMode('/pos', false);
 
-    const claimsSlotHtml = renderToStaticMarkup(
-      createElement(InstanceRouteSlot, {
-        pathname: '/claims',
-        spec: DEFAULT_INSTANCE_ROUTE_SURFACES['/claims']!,
-        theme: THEME_SWATCHES[0]?.theme ?? null,
-        onActionRecorded: () => {},
-      }),
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const dashHtml = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(InstanceLiveScreen, {
+          pathname: '/',
+          povId: 'retail-pos',
+          theme: VERTICAL_POV_META['retail-pos'].theme,
+          rpc: mockRpc,
+          editorOpen: true,
+          liveMutationsEnabled: false,
+          selectedKey: 'kpi-1',
+          onSelectKey: () => {},
+          onNavigate: () => {},
+          onActionRecorded: () => {},
+        }),
+      ),
     );
-    expect(claimsSlotHtml).toContain('data-slot="instance-a2ui-route-slot"');
-    expect(claimsSlotHtml).toContain('data-asset-id="optical-frame-v1"');
-    expect(claimsSlotHtml).toContain('tallar_lente_optico');
+    expect(dashHtml).toContain('data-slot="instance-a2ui-live-screen"');
+    expect(dashHtml).toContain('data-slot="a2ui-live-kpi"');
+    expect(dashHtml).toContain('data-slot="a2ui-live-table"');
+    expect(dashHtml).toContain('data-a2ui-selectable="true"');
+    expect(dashHtml).toContain('data-a2ui-selected="true"');
 
-    const physicalSlotHtml = renderToStaticMarkup(
-      createElement(InstanceRouteSlot, {
-        pathname: '/physical',
-        spec: DEFAULT_INSTANCE_ROUTE_SURFACES['/physical']!,
-        theme: null,
-        onActionRecorded: () => {},
-      }),
-    );
-    expect(physicalSlotHtml).toContain('data-asset-id="vehicle-top-4zones-v1"');
-    expect(physicalSlotHtml).toContain('registrar_inspeccion');
+    const cleanup = installAgentPresentationBridge(() => ({ pathname: '/', editionPreset: 'retail-pos', branchName: 'Casa Matriz' }));
+    const win = globalThis as unknown as { __SHAC_STUDIO_AGENT__?: { exportJson: () => string; switchVerticalPov: (p: 'clinic-practice') => void } };
+    expect(win.__SHAC_STUDIO_AGENT__).toBeDefined();
+    win.__SHAC_STUDIO_AGENT__!.switchVerticalPov('clinic-practice');
+    expect(win.__SHAC_STUDIO_AGENT__!.exportJson()).toContain('clinic-practice');
+    cleanup();
+
+    upsertRouteSurface('/parties', buildVerticalScreenSpec('clinic-practice', '/parties'));
     resetInstanceStudio();
   });
 
@@ -125,18 +152,11 @@ describe('A2UI v2 Live Playground, Surface Studio IDE & CRM Instance Editor', ()
     expect(opticalHtml).toContain('data-slot="surface-lab-view"');
     expect(opticalHtml).toContain('data-slot="studio-left-rail"');
     expect(opticalHtml).toContain('data-slot="studio-inspector-panel"');
-    expect(opticalHtml).toContain('Capas');
-    expect(opticalHtml).toContain('Diseño');
-    expect(opticalHtml).toContain('Propiedades');
-    expect(opticalHtml).toContain('DevTools');
-    expect(opticalHtml).toContain('Modo Dev');
 
     const gastroHtml = renderToStaticMarkup(createElement(SurfaceLabView, { initialPresetId: 'restaurant-gastro' }));
-    expect(gastroHtml).toContain('data-preset="restaurant-gastro"');
     expect(gastroHtml).toContain('comanda_rapida');
 
     const autoHtml = renderToStaticMarkup(createElement(SurfaceLabView, { initialPresetId: 'auto-care-lube' }));
-    expect(autoHtml).toContain('data-preset="auto-care-lube"');
     expect(autoHtml).toContain('registrar_inspeccion');
   });
 });

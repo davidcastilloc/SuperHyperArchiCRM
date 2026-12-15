@@ -3,6 +3,8 @@ import { defineRegistry, schema } from '@json-render/react';
 import { shadcnComponentDefinitions, shadcnComponents } from '@json-render/shadcn';
 import { z } from 'zod';
 import { InteractiveSvgZoneField, MatrixField, MetricField } from './custom-fields';
+import { LiveDataTableField, LiveKpiField, LiveRecordFormField, NavActionBarField } from './live-data-components';
+import { LIVE_DATA_SOURCE_OPTIONS } from './live-data-engine';
 import type { ThemeSpec } from './theme-engine';
 
 export type SurfacePresetId = 'optical-lab' | 'restaurant-gastro' | 'auto-care-lube';
@@ -20,6 +22,9 @@ export interface SurfacePreset {
 const matrixColSchema = z.object({ id: z.string(), label: z.string(), step: z.number().nullable(), min: z.number().nullable(), max: z.number().nullable(), unit: z.string().nullable() });
 const matrixRowSchema = z.object({ id: z.string(), label: z.string() });
 const zoneMapSchema = z.record(z.string(), z.enum(['ok', 'observacion', 'critico'])).nullable();
+const liveSourceSchema = z.enum(LIVE_DATA_SOURCE_OPTIONS);
+const liveColSchema = z.object({ key: z.string(), label: z.string(), format: z.enum(['text', 'currencyMinor', 'badge', 'date']).nullable() });
+const liveFormFieldSchema = z.object({ name: z.string(), label: z.string(), type: z.enum(['text', 'email', 'number']).nullable(), placeholder: z.string().nullable(), required: z.boolean().nullable() });
 
 export const surfaceLabCatalog = defineCatalog(schema, {
   components: {
@@ -45,6 +50,22 @@ export const surfaceLabCatalog = defineCatalog(schema, {
       props: z.object({ label: z.string(), svgAssetId: z.enum(['optical-frame-v1', 'vehicle-top-4zones-v1']), statePath: z.string().nullable(), value: zoneMapSchema }),
       description: 'Clickable CAD SVG zone inspection field',
     },
+    LiveKpi: {
+      props: z.object({ label: z.string(), dataSource: liveSourceSchema, metricKey: z.string(), prefix: z.string().nullable(), suffix: z.string().nullable(), delta: z.string().nullable(), trend: z.enum(['positive', 'negative', 'neutral']).nullable(), navigateTo: z.string().nullable() }),
+      description: 'KPI card bound to live CRM RPC dataset',
+    },
+    LiveDataTable: {
+      props: z.object({ title: z.string(), description: z.string().nullable(), dataSource: liveSourceSchema, columns: z.array(liveColSchema), searchPlaceholder: z.string().nullable(), emptyText: z.string().nullable(), maxRows: z.number().nullable() }),
+      description: 'Filterable live RPC data table with editable columns',
+    },
+    LiveRecordForm: {
+      props: z.object({ title: z.string(), description: z.string().nullable(), actionId: z.string(), submitLabel: z.string(), fields: z.array(liveFormFieldSchema) }),
+      description: 'Live or dry-run mutation form bound to CRM RPC commands',
+    },
+    NavActionBar: {
+      props: z.object({ items: z.array(z.object({ label: z.string(), href: z.string(), variant: z.enum(['primary', 'secondary']).nullable() })) }),
+      description: 'Quick route action bar',
+    },
   },
   actions: {
     tallar_lente_optico: { params: z.object({ orderRef: z.string().optional(), material: z.string().optional() }), description: 'Enviar receta óptica OD/OS a laboratorio de tallado' },
@@ -59,6 +80,7 @@ const registryResult = defineRegistry(surfaceLabCatalog, {
     Heading: shadcnComponents.Heading, Text: shadcnComponents.Text, Badge: shadcnComponents.Badge, Button: shadcnComponents.Button,
     Input: shadcnComponents.Input, Select: shadcnComponents.Select,
     Metric: MetricField, MatrixField, InteractiveSvgZoneField,
+    LiveKpi: LiveKpiField, LiveDataTable: LiveDataTableField, LiveRecordForm: LiveRecordFormField, NavActionBar: NavActionBarField,
   },
   actions: { tallar_lente_optico: async () => {}, comanda_rapida: async () => {}, registrar_inspeccion: async () => {} },
 });
@@ -71,11 +93,8 @@ const MONO_FONT = '"JetBrains Mono", monospace';
 
 export const SURFACE_PRESETS: Record<SurfacePresetId, SurfacePreset> = {
   'optical-lab': {
-    id: 'optical-lab',
-    label: 'Óptica Clínica',
-    shortLabel: 'Óptica',
-    subtitle: 'Alabastro clínico · 2 columnas OD/OS + biselado',
-    primaryAction: 'tallar_lente_optico',
+    id: 'optical-lab', label: 'Óptica Clínica', shortLabel: 'Óptica',
+    subtitle: 'Alabastro clínico · 2 columnas OD/OS + biselado', primaryAction: 'tallar_lente_optico',
     theme: {
       bg: '#F8F9FA', surface: '#FFFFFF', surfaceElevated: '#F1F4F5', border: '#E4E7EC',
       text: '#101828', textMuted: '#475467', accent: '#0D6E6E', accentFg: '#FFFFFF',
@@ -114,11 +133,8 @@ export const SURFACE_PRESETS: Record<SurfacePresetId, SurfacePreset> = {
     },
   },
   'restaurant-gastro': {
-    id: 'restaurant-gastro',
-    label: 'Gastro-Bar / KDS',
-    shortLabel: 'Gastro KDS',
-    subtitle: 'Obsidiana mate · Touch 48px, tabs de sala & comanda',
-    primaryAction: 'comanda_rapida',
+    id: 'restaurant-gastro', label: 'Gastro-Bar / KDS', shortLabel: 'Gastro KDS',
+    subtitle: 'Obsidiana mate · Touch 48px, tabs de sala & comanda', primaryAction: 'comanda_rapida',
     theme: {
       bg: '#11100F', surface: '#191716', surfaceElevated: '#23201E', border: '#2E2A27',
       text: '#FAF8F5', textMuted: '#A8A29E', accent: '#EA8C2E', accentFg: '#11100F',
@@ -160,11 +176,8 @@ export const SURFACE_PRESETS: Record<SurfacePresetId, SurfacePreset> = {
     },
   },
   'auto-care-lube': {
-    id: 'auto-care-lube',
-    label: 'Taller / Detailing',
-    shortLabel: 'Auto-Care',
-    subtitle: 'Taller técnico · Bahías arriba + inspección 360° en split',
-    primaryAction: 'registrar_inspeccion',
+    id: 'auto-care-lube', label: 'Taller / Detailing', shortLabel: 'Auto-Care',
+    subtitle: 'Taller técnico · Bahías arriba + inspección 360° en split', primaryAction: 'registrar_inspeccion',
     theme: {
       bg: '#F3F4F6', surface: '#FFFFFF', surfaceElevated: '#E5E7EB', border: '#D1D5DB',
       text: '#111827', textMuted: '#4B5563', accent: '#1D4ED8', accentFg: '#FFFFFF',

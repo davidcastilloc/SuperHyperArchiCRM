@@ -3,10 +3,14 @@ import { Outlet } from '@tanstack/react-router';
 import { Bot, Code2, LogOut, UserRound } from 'lucide-react';
 import { ExternalPortalShell, ShacAppShell, ViewErrorBoundary } from '@shac/ui';
 import {
-  applyInstanceThemeToDocument, recordInstanceAction, useInstanceStudio,
+  applyInstanceThemeToDocument, installAgentPresentationBridge,
+  recordInstanceAction, useInstanceStudio,
 } from '../a2ui-lab/instance-studio-store';
 import { isDarkColor } from '../a2ui-lab/theme-engine';
-import { InstanceRouteSlot, InstanceStudioWorkbench } from '../lazyViews';
+import {
+  isSupportedA2uiRoute, resolveVerticalPovId, VERTICAL_POV_META,
+} from '../a2ui-lab/vertical-pov-themes';
+import { InstanceLiveScreen, InstanceStudioWorkbench } from '../lazyViews';
 import type { AuthSession } from '../lib/authSession';
 import { localizeVocabulary } from '../lib/humanLabels';
 import { HeaderLocaleSwitch, useLocale, type ActiveMarketProfile } from '../lib/marketProfile';
@@ -38,7 +42,7 @@ export interface RootShellFrameProps {
   onLogout: () => void;
 }
 
-/** Authenticated ShacAppShell / ExternalPortalShell wrapper with lazy Modo Editor & A2UI route slots. */
+/** Authenticated ShacAppShell / ExternalPortalShell wrapper with 100% editable A2UI POV presentation layer. */
 export function RootShellFrame({
   rpc, activeProfile, activeBranchId, activeBranchName, branches, pathname, isPublicPortalRoute,
   isExternalShell, session, syncStatus, pendingMutations, density, theme, toggleTheme,
@@ -47,10 +51,31 @@ export function RootShellFrame({
   const [locale] = useLocale();
   const studio = useInstanceStudio();
   const [editorOpen, setEditorOpen] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string>('none');
+
+  const effectivePovId = resolveVerticalPovId(activeProfile.editionPreset, studio.activePovOverride);
+  const povMeta = VERTICAL_POV_META[effectivePovId];
+  const effectiveThemeSpec = studio.theme ?? povMeta.theme;
 
   useEffect(() => {
-    applyInstanceThemeToDocument(studio.theme);
-  }, [studio.theme]);
+    setSelectedKey('none');
+  }, [pathname, effectivePovId]);
+
+  useEffect(() => {
+    if (!session || isExternalShell || pathname === '/surface-lab') {
+      applyInstanceThemeToDocument(null);
+      return;
+    }
+    applyInstanceThemeToDocument(effectiveThemeSpec);
+  }, [effectiveThemeSpec, isExternalShell, pathname, session]);
+
+  useEffect(() => {
+    return installAgentPresentationBridge(() => ({
+      pathname,
+      editionPreset: effectivePovId,
+      branchName: activeBranchName,
+    }));
+  }, [activeBranchName, effectivePovId, pathname]);
 
   useEffect(() => {
     if (isExternalShell) return undefined;
@@ -67,13 +92,30 @@ export function RootShellFrame({
   }, [editorOpen, isExternalShell]);
 
   const baseVoc = localizeVocabulary(activeProfile.vocabulary, locale);
-  const mergedVoc = { ...baseVoc, ...studio.vocabulary };
-  const shellProfile = { ...activeProfile, vocabulary: mergedVoc };
-  const activeRouteSurface = studio.routeSurfaces[pathname];
-  const effectiveTheme = studio.theme ? (isDarkColor(studio.theme.bg) ? 'dark' : 'light') : theme;
-  const effectiveDensity = studio.theme?.density === 'touch' ? 'touch' : studio.theme ? 'compact' : density;
+  const mergedVoc = { ...baseVoc, ...povMeta.vocabulary, ...studio.vocabulary };
+  const shellProfile = { ...activeProfile, editionPreset: effectivePovId, vocabulary: mergedVoc };
 
-  const content = (
+  const rawNavItems = buildNavItems(shellProfile, locale);
+  const effectiveNavItems = rawNavItems
+    .filter((item) => !studio.navOverrides[item.href]?.hidden)
+    .map((item) => {
+      const ovLabel = studio.navOverrides[item.href]?.label;
+      return ovLabel ? { ...item, label: ovLabel } : item;
+    });
+
+  const effectiveTheme = session ? (isDarkColor(effectiveThemeSpec.bg) ? 'dark' : 'light') : theme;
+  const effectiveDensity = session ? (effectiveThemeSpec.density === 'touch' ? 'touch' : 'compact') : density;
+
+  const customRouteSpec = studio.routeSurfaces[pathname] ?? null;
+  const useA2uiScreen = Boolean(
+    session &&
+    pathname !== '/auth' &&
+    !isPublicPortalRoute &&
+    (Boolean(customRouteSpec) || isSupportedA2uiRoute(pathname)) &&
+    !studio.classicRoutes[pathname],
+  );
+
+  const classicContent = (
     <Suspense fallback={<RouteLoadingFallback />}>
       {session || pathname === '/auth' || isPublicPortalRoute ? (
         <Outlet />
@@ -84,7 +126,7 @@ export function RootShellFrame({
   );
 
   if (pathname === '/surface-lab') {
-    return <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>{content}</ViewErrorBoundary>;
+    return <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>{classicContent}</ViewErrorBoundary>;
   }
 
   if (isExternalShell) {
@@ -96,7 +138,7 @@ export function RootShellFrame({
         onToggleTheme={toggleTheme}
         density={density}
       >
-        <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>{content}</ViewErrorBoundary>
+        <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>{classicContent}</ViewErrorBoundary>
       </ExternalPortalShell>
     );
   }
@@ -108,8 +150,8 @@ export function RootShellFrame({
       activeBranchId={activeBranchId}
       branches={branches}
       onSwitchBranch={onSwitchBranch}
-      navItems={buildNavItems(shellProfile, locale)}
-      defaultCollapsedGroups={getDefaultCollapsedGroups(activeProfile.editionPreset)}
+      navItems={effectiveNavItems}
+      defaultCollapsedGroups={getDefaultCollapsedGroups(effectivePovId)}
       activeHref={pathname}
       onNavigate={onNavigate}
       syncState={{ status: syncStatus, pendingMutations }}
@@ -136,12 +178,23 @@ export function RootShellFrame({
       }
     >
       <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>
-        {activeRouteSurface?.enabled ? (
-          <Suspense fallback={null}>
-            <InstanceRouteSlot pathname={pathname} spec={activeRouteSurface.spec} theme={studio.theme} onActionRecorded={recordInstanceAction} />
+        {useA2uiScreen ? (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <InstanceLiveScreen
+              pathname={pathname}
+              povId={effectivePovId}
+              spec={customRouteSpec}
+              theme={effectiveThemeSpec}
+              rpc={rpc}
+              editorOpen={editorOpen}
+              liveMutationsEnabled={studio.liveMutationsEnabled}
+              selectedKey={selectedKey}
+              onSelectKey={setSelectedKey}
+              onNavigate={onNavigate}
+              onActionRecorded={recordInstanceAction}
+            />
           </Suspense>
-        ) : null}
-        {content}
+        ) : classicContent}
       </ViewErrorBoundary>
       <AiAssistantDrawer open={aiOpen} onClose={() => setAiOpen(() => false)} rpc={rpc} />
     </ShacAppShell>
@@ -150,7 +203,17 @@ export function RootShellFrame({
   if (editorOpen) {
     return (
       <Suspense fallback={shellNode}>
-        <InstanceStudioWorkbench pathname={pathname} activeProfile={shellProfile} activeBranchName={activeBranchName} onClose={() => setEditorOpen(false)}>
+        <InstanceStudioWorkbench
+          pathname={pathname}
+          povId={effectivePovId}
+          activeProfile={shellProfile}
+          activeBranchName={activeBranchName}
+          navItems={rawNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))}
+          effectiveTheme={effectiveThemeSpec}
+          selectedKey={selectedKey}
+          onSelectKey={setSelectedKey}
+          onClose={() => setEditorOpen(false)}
+        >
           {shellNode}
         </InstanceStudioWorkbench>
       </Suspense>
