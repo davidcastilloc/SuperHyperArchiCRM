@@ -110,7 +110,7 @@ const ES_STRINGS: PosStrings = {
   header: { languageLabel: 'Idioma', switchToEs: 'ES', switchToEn: 'EN', regionBadgeLabel: 'Región', appStoreNavLabel: 'App Store & Región' },
   toolbar: {
     openShiftTitle: 'Apertura de Turno POS', registerLabel: 'Caja', cashierLabel: 'Cajero', openingBaseLabel: 'Fondo Inicial',
-    openShiftBtn: 'Abrir Turno', searchPlaceholder: 'Buscar producto, SKU o código [F2]...',
+    openShiftBtn: 'Abrir Turno', searchPlaceholder: 'Buscar SKU / código [F2]',
     scanBtn: 'Escanear', cameraBtn: 'Cámara', quickProductBtn: 'Producto Rápido', holdOrdersBtn: 'En Espera',
     closeShiftBtn: 'Cierre Z', rateLabel: 'Tasa', lockRate: 'Bloquear tasa', unlockRate: 'Desbloquear tasa',
     shiftOpenBadge: 'Turno Abierto', shiftClosedBadge: 'Turno Cerrado',
@@ -153,7 +153,7 @@ const EN_STRINGS: PosStrings = {
   header: { languageLabel: 'Language', switchToEs: 'ES', switchToEn: 'EN', regionBadgeLabel: 'Region', appStoreNavLabel: 'App Store & Region' },
   toolbar: {
     openShiftTitle: 'Open POS Shift', registerLabel: 'Register', cashierLabel: 'Cashier', openingBaseLabel: 'Opening Cash',
-    openShiftBtn: 'Open Shift', searchPlaceholder: 'Search product, SKU or barcode [F2]...',
+    openShiftBtn: 'Open Shift', searchPlaceholder: 'Search SKU / barcode [F2]',
     scanBtn: 'Scan', cameraBtn: 'Camera', quickProductBtn: 'Quick Item', holdOrdersBtn: 'On Hold',
     closeShiftBtn: 'Z-Report', rateLabel: 'FX Rate', lockRate: 'Lock rate', unlockRate: 'Unlock rate',
     shiftOpenBadge: 'Shift Open', shiftClosedBadge: 'Shift Closed',

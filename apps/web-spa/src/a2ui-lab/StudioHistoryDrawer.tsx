@@ -6,6 +6,7 @@ import type { InstanceStudioState } from './instance-studio-store';
 export interface StudioHistoryDrawerProps {
   studio: InstanceStudioState;
   canPublish: boolean;
+  defaultPresetLabel?: string;
   history: StudioBlueprintRevision[];
   onPublish: (note?: string) => Promise<void>;
   onRollback: (targetRevisionId: string | null, note?: string) => Promise<void>;
@@ -21,6 +22,7 @@ function formatIsoShort(iso: string): string {
 export function StudioHistoryDrawer({
   studio,
   canPublish,
+  defaultPresetLabel,
   history,
   onPublish,
   onRollback,
@@ -66,7 +68,7 @@ export function StudioHistoryDrawer({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-950 px-2.5 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-zinc-100">
-            {rev ? `Publicado: v${rev.version}` : 'Sin publicar (defaults de vertical)'}
+            {rev ? `Publicado: v${rev.version}` : (defaultPresetLabel ? `Sin publicar (defaults: ${defaultPresetLabel})` : 'Sin publicar (defaults de vertical)')}
           </span>
           {rev ? (
             <span className="text-zinc-500">

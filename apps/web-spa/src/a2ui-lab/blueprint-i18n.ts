@@ -179,6 +179,20 @@ const EN_MAP: Record<string, string> = {
   'Agregar al Catálogo': 'Add to Catalog', 'Nombre Comercial': 'Display Name', 'Precio Base USD': 'Base Price USD',
   'Total Tickets / Órdenes': 'Total Tickets / Orders', 'Facturación Total': 'Total Revenue',
   'Neto recaudado': 'Net collected', 'Cuentas atendidas': 'Accounts served',
+  'Abrir POS (F2)': 'Open POS (F2)',
+  'Corporación MultiAndina': 'MultiAndina Corp',
+  'Distribuidora Centro Occidente': 'Centro Occidente Wholesale',
+  'Estudio Creativo Pixel': 'Pixel Creative Studio',
+  'Grupo Financiero Orinoco': 'Orinoco Financial Group',
+  'Transporte Los Llanos · A81AA4K': 'Los Llanos Freight · A81AA4K',
+  'Apto A-12B · Familia Briceño': 'Apt A-12B · Briceño Family',
+  'Servicio Corporativo': 'Corporate Service',
+  'Torre A · Bomba #2': 'Tower A · Pump #2',
+  'Plomería / Eléctrica / Ascensor': 'Plumbing / Electrical / Elevator',
+  'Detalle de la incidencia': 'Incident details',
+  'Incluye cargador, sin video': 'Includes charger, no display',
+  'Directo / Booking / Airbnb': 'Direct / Booking / Airbnb',
+  'contacto@dominio.com': 'contact@domain.com',
 };
 
 function tr(text: string | undefined): string {
@@ -187,6 +201,7 @@ function tr(text: string | undefined): string {
   if (direct) return direct;
   if (text.startsWith('Total ')) return `Total ${tr(text.slice(6))}`;
   if (text.startsWith('Listado de ')) return `${tr(text.slice(11))} Directory`;
+  if (text.startsWith('Ej. ')) return `e.g. ${tr(text.slice(4))}`;
   if (text.startsWith('Vista ')) return `View ${text.slice(6)}`;
   if (text.includes(' · ')) {
     const idx = text.indexOf(' · ');
@@ -243,7 +258,7 @@ function localizeProps(type: string, props: Record<string, unknown>): Record<str
     if (Array.isArray(next.fields)) {
       next.fields = next.fields.map((f) => {
         const fld = f as { name: string; label: string; type: string; placeholder?: string; required?: boolean };
-        return { ...fld, label: tr(fld.label) };
+        return { ...fld, label: tr(fld.label), ...(typeof fld.placeholder === 'string' ? { placeholder: tr(fld.placeholder) } : {}) };
       });
     }
   } else if (type === 'MatrixField') {

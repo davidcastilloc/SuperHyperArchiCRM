@@ -22,7 +22,7 @@ import { StudioInspectorPanel } from './StudioInspectorPanel';
 import { StudioLeftRail, type EditableNavItem } from './StudioLeftRail';
 import type { ThemeSpec } from './theme-engine';
 import { buildVerticalScreenSpec, createEditableBlankSpec } from './vertical-pov-blueprints';
-import { VERTICAL_POV_META, VERTICAL_POV_ORDER } from './vertical-pov-themes';
+import { resolveVerticalPovId, VERTICAL_POV_META, VERTICAL_POV_ORDER } from './vertical-pov-themes';
 
 type DevDrawerTab = 'prompt' | 'json' | 'data' | 'console' | 'publish';
 
@@ -265,7 +265,7 @@ export function InstanceStudioWorkbench({
                     <pre className="font-mono text-[11px] text-zinc-300">{studio.actionLog.length ? JSON.stringify(studio.actionLog, null, 2) : '// Ejecuta un formulario o botón en pantalla para ver el payload aquí.'}</pre>
                   </div>
                 ) : null}
-                {drawerTab === 'publish' ? <StudioHistoryDrawer studio={studio} canPublish={canPublish} history={history} onPublish={handleRemotePublish} onRollback={handleRemoteRollback} /> : null}
+                {drawerTab === 'publish' ? <StudioHistoryDrawer studio={studio} canPublish={canPublish} defaultPresetLabel={VERTICAL_POV_META[resolveVerticalPovId(activeProfile.editionPreset, null)].label} history={history} onPublish={handleRemotePublish} onRollback={handleRemoteRollback} /> : null}
               </div>
             </section>
           ) : null}
