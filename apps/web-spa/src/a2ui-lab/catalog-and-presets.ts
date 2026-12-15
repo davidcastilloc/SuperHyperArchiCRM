@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { InteractiveSvgZoneField, MatrixField, MetricField } from './custom-fields';
 import { LiveDataTableField, LiveKpiField, LiveRecordFormField, NavActionBarField } from './live-data-components';
 import { LIVE_DATA_SOURCE_OPTIONS } from './live-data-engine';
+import { ResponsiveGridField, ResponsiveStackField } from './live-layout-components';
 import type { ThemeSpec } from './theme-engine';
 
 export type SurfacePresetId = 'optical-lab' | 'restaurant-gastro' | 'auto-care-lube';
@@ -76,7 +77,7 @@ export const surfaceLabCatalog = defineCatalog(schema, {
 
 const registryResult = defineRegistry(surfaceLabCatalog, {
   components: {
-    Card: shadcnComponents.Card, Stack: shadcnComponents.Stack, Grid: shadcnComponents.Grid, Tabs: shadcnComponents.Tabs,
+    Card: shadcnComponents.Card, Stack: ResponsiveStackField, Grid: ResponsiveGridField, Tabs: shadcnComponents.Tabs,
     Heading: shadcnComponents.Heading, Text: shadcnComponents.Text, Badge: shadcnComponents.Badge, Button: shadcnComponents.Button,
     Input: shadcnComponents.Input, Select: shadcnComponents.Select,
     Metric: MetricField, MatrixField, InteractiveSvgZoneField,

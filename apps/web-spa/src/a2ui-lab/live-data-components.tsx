@@ -6,6 +6,26 @@ import {
   type LiveDataSourceId,
 } from './live-data-engine';
 
+const BADGE_LABELS: Record<string, string> = {
+  PAID: 'PAGADO', OPEN: 'ABIERTO', REFUND_PARTIAL: 'DEV. PARCIAL', DISPATCHED: 'DESPACHADO',
+  PICKING: 'EN PICKING', CONFIRMED: 'CONFIRMADO', INVOICED: 'FACTURADO', PENDING: 'PENDIENTE',
+  IN_PROGRESS: 'EN PROCESO', APPROVED: 'APROBADO', COMPLETED: 'COMPLETADO', CHECKED_IN: 'CHECK-IN',
+  OCCUPIED: 'OCUPADA', CLEAN: 'LIMPIA', DIRTY: 'SUCIA', ACTIVE: 'ACTIVO', CLOSED: 'CERRADO',
+  HIGH: 'ALTA', MEDIUM: 'MEDIA', LOW: 'BAJA', CRITICAL: 'CRÍTICA', ONLINE: 'EN LÍNEA',
+  LOCKED: 'BLOQUEADA', NORMAL: 'NORMAL', AUTHORIZED: 'AUTORIZADO', INSPECTION: 'INSPECCIÓN',
+  EXITED: 'SALIDA', FLAGGED: 'ALERTA', BILLED: 'FACTURADO', READY: 'LISTO',
+  WAITING_PARTS: 'ESP. REPUESTO', PENDING_INSURANCE: 'PEND. SEGURO', TRUST_APPLIED: 'TRUST APLICADO',
+  IN_REVIEW: 'EN REVISIÓN', DRAFT: 'BORRADOR', OVERDUE: 'VENCIDO', PARTIAL: 'PARCIAL', ISSUED: 'EMITIDO',
+  customer: 'Cliente', vip: 'VIP', patient: 'Paciente', insurer: 'Aseguradora',
+  guest: 'Huésped', corporate: 'Corporativo', client: 'Representado', owner: 'Propietario',
+  tenant: 'Inquilino', commercial: 'Comercial', carrier: 'Transportista', contractor: 'Contratista',
+  enterprise: 'Corporación', subsidiary: 'Filial', property: 'Condominio',
+};
+
+export function localizeBadgeValue(raw: string): string {
+  return BADGE_LABELS[raw] ?? BADGE_LABELS[raw.toUpperCase()] ?? raw;
+}
+
 export interface LiveKpiProps {
   label: string;
   dataSource: LiveDataSourceId;
@@ -35,19 +55,21 @@ export function LiveKpiField({ props }: BaseComponentProps<LiveKpiProps>) {
     <div
       style={style}
       onClick={clickable ? () => ctx.onNavigate?.(props.navigateTo!) : undefined}
-      className={clickable ? 'flex cursor-pointer flex-col justify-between gap-1 transition-colors hover:border-[var(--shac-a2ui-accent)]' : 'flex flex-col justify-between gap-1'}
+      className={clickable ? 'flex min-w-0 cursor-pointer flex-col justify-between gap-1 overflow-hidden transition-colors hover:border-[var(--shac-a2ui-accent)]' : 'flex min-w-0 flex-col justify-between gap-1 overflow-hidden'}
       data-slot="a2ui-live-kpi"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.label}</span>
-        {props.navigateTo ? <ArrowUpRight className="size-3.5" style={{ color: 'var(--shac-a2ui-text-muted)' }} /> : null}
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <span className="truncate text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.label}</span>
+        {props.navigateTo ? <ArrowUpRight className="size-3.5 shrink-0" style={{ color: 'var(--shac-a2ui-text-muted)' }} /> : null}
       </div>
-      <span className="text-2xl font-semibold tracking-tight tabular-nums" style={{ fontFamily: 'var(--shac-a2ui-font-mono)', color: 'var(--shac-a2ui-text)' }}>
+      <span className="truncate text-xl font-semibold tracking-tight tabular-nums sm:text-2xl" style={{ fontFamily: 'var(--shac-a2ui-font-mono)', color: 'var(--shac-a2ui-text)' }}>
         {display}
       </span>
-      <span className="text-[11px] font-medium" style={{ color: snap.error ? '#EF4444' : deltaColor }}>
-        {snap.error ? `Módulo inactivo (${snap.error})` : (props.delta ?? `Fuente: ${props.dataSource}`)}
-      </span>
+      {snap.error ? (
+        <span className="truncate text-[11px] font-medium text-red-500">Sin datos disponibles</span>
+      ) : props.delta ? (
+        <span className="truncate text-[11px] font-medium" style={{ color: deltaColor }}>{props.delta}</span>
+      ) : null}
     </div>
   );
 }
@@ -70,7 +92,8 @@ export interface LiveDataTableProps {
 
 function formatCellValue(val: unknown, format?: LiveDataColumn['format']): string {
   if (val === null || val === undefined || val === '') return '—';
-  if (Array.isArray(val)) return val.map((v) => String(v)).join(', ');
+  if (Array.isArray(val)) return val.map((v) => localizeBadgeValue(String(v))).join(', ');
+  if (format === 'badge') return localizeBadgeValue(String(val));
   if (format === 'currencyMinor') {
     const n = Number(val);
     return Number.isFinite(n) ? `$${(n / 100).toFixed(2)}` : String(val);
@@ -102,13 +125,13 @@ export function LiveDataTableField({ props }: BaseComponentProps<LiveDataTablePr
   };
 
   return (
-    <div style={cardStyle} className="overflow-hidden" data-slot="a2ui-live-table">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3" style={{ borderColor: 'var(--shac-a2ui-border)' }}>
-        <div>
-          <h3 className="text-sm font-semibold" style={{ color: 'var(--shac-a2ui-text)' }}>{props.title}</h3>
-          {props.description ? <p className="text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.description}</p> : null}
+    <div style={cardStyle} className="w-full min-w-0 overflow-hidden" data-slot="a2ui-live-table">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4 sm:py-3" style={{ borderColor: 'var(--shac-a2ui-border)' }}>
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-semibold" style={{ color: 'var(--shac-a2ui-text)' }}>{props.title}</h3>
+          {props.description ? <p className="truncate text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.description}</p> : null}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <label className="relative flex items-center">
             <Search className="pointer-events-none absolute left-2.5 size-3.5" style={{ color: 'var(--shac-a2ui-text-muted)' }} />
             <input
@@ -116,7 +139,7 @@ export function LiveDataTableField({ props }: BaseComponentProps<LiveDataTablePr
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={props.searchPlaceholder ?? 'Filtrar...'}
-              className="h-8 w-44 rounded-md border pl-8 pr-2 text-xs outline-none"
+              className="h-8 w-32 rounded-md border pl-8 pr-2 text-xs outline-none sm:w-44"
               style={{ backgroundColor: 'var(--shac-a2ui-surface-elevated)', borderColor: 'var(--shac-a2ui-border)', color: 'var(--shac-a2ui-text)' }}
             />
           </label>
@@ -132,12 +155,16 @@ export function LiveDataTableField({ props }: BaseComponentProps<LiveDataTablePr
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
+      <div className="w-full max-w-full overflow-x-auto">
+        <table className="w-full table-auto text-left text-xs">
           <thead>
             <tr className="border-b" style={{ borderColor: 'var(--shac-a2ui-border)', backgroundColor: 'var(--shac-a2ui-surface-elevated)' }}>
-              {props.columns.map((col) => (
-                <th key={col.key} className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--shac-a2ui-text-muted)' }}>
+              {props.columns.map((col, idx) => (
+                <th
+                  key={col.key}
+                  className={idx >= 2 ? 'hidden px-3 py-2 text-[11px] font-semibold uppercase tracking-wider sm:table-cell sm:px-4' : 'px-3 py-2 text-[11px] font-semibold uppercase tracking-wider sm:px-4'}
+                  style={{ color: 'var(--shac-a2ui-text-muted)' }}
+                >
                   {col.label}
                 </th>
               ))}
@@ -145,23 +172,24 @@ export function LiveDataTableField({ props }: BaseComponentProps<LiveDataTablePr
           </thead>
           <tbody>
             {snap.isLoading ? (
-              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>Cargando registros en vivo...</td></tr>
+              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>Cargando registros...</td></tr>
             ) : filtered.length === 0 ? (
-              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.emptyText ?? 'Sin registros disponibles en esta instancia.'}</td></tr>
+              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.emptyText ?? 'Sin registros disponibles.'}</td></tr>
             ) : (
               filtered.map((row, idx) => (
                 <tr key={String(row.id ?? idx)} className="border-b last:border-b-0" style={{ borderColor: 'var(--shac-a2ui-border)' }}>
-                  {props.columns.map((col) => {
+                  {props.columns.map((col, colIdx) => {
                     const txt = formatCellValue(row[col.key], col.format);
+                    const cellCls = colIdx >= 2 ? 'hidden px-3 py-2 sm:table-cell sm:px-4 sm:py-2.5' : 'px-3 py-2 sm:px-4 sm:py-2.5';
                     return (
-                      <td key={col.key} className="px-4 py-2.5" style={{ color: 'var(--shac-a2ui-text)' }}>
+                      <td key={col.key} className={cellCls} style={{ color: 'var(--shac-a2ui-text)' }}>
                         {col.format === 'badge' ? (
-                          <span className="inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ backgroundColor: 'var(--shac-a2ui-surface-elevated)', border: '1px solid var(--shac-a2ui-border)' }}>
+                          <span className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap" style={{ backgroundColor: 'var(--shac-a2ui-surface-elevated)', border: '1px solid var(--shac-a2ui-border)' }}>
                             {txt}
                           </span>
                         ) : col.format === 'currencyMinor' ? (
-                          <span className="font-mono tabular-nums">{txt}</span>
-                        ) : txt}
+                          <span className="font-mono tabular-nums whitespace-nowrap">{txt}</span>
+                        ) : <span className="break-words">{txt}</span>}
                       </td>
                     );
                   })}
@@ -206,7 +234,7 @@ export function LiveRecordFormField({ props }: BaseComponentProps<LiveRecordForm
       setStatus(res.message);
       if (res.mode === 'live') setValues({});
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : 'Error ejecutando comando');
+      setStatus(err instanceof Error ? err.message : 'Error ejecutando operación');
     } finally {
       setBusy(false);
     }
@@ -216,10 +244,10 @@ export function LiveRecordFormField({ props }: BaseComponentProps<LiveRecordForm
     <form
       onSubmit={(e) => { void onSubmit(e); }}
       style={{ backgroundColor: 'var(--shac-a2ui-surface)', border: '1px solid var(--shac-a2ui-border)', borderRadius: 'var(--shac-a2ui-radius)', padding: 'var(--shac-a2ui-pad)' }}
-      className="flex flex-col gap-3"
+      className="flex w-full min-w-0 flex-col gap-3"
       data-slot="a2ui-live-form"
     >
-      <div>
+      <div className="min-w-0">
         <h3 className="text-sm font-semibold" style={{ color: 'var(--shac-a2ui-text)' }}>{props.title}</h3>
         {props.description ? <p className="text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.description}</p> : null}
       </div>
@@ -232,7 +260,7 @@ export function LiveRecordFormField({ props }: BaseComponentProps<LiveRecordForm
             placeholder={f.placeholder ?? ''}
             value={values[f.name] ?? ''}
             onChange={(e) => setValues((prev) => ({ ...prev, [f.name]: e.target.value }))}
-            className="rounded-md border px-3 text-xs outline-none"
+            className="w-full rounded-md border px-3 text-xs outline-none"
             style={{ height: 'var(--shac-a2ui-control-h)', backgroundColor: 'var(--shac-a2ui-bg)', borderColor: 'var(--shac-a2ui-border)', color: 'var(--shac-a2ui-text)' }}
           />
         </label>

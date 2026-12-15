@@ -135,7 +135,7 @@ export const VERTICAL_POV_META: Record<VerticalPovId, VerticalPovMeta> = {
     theme: {
       bg: '#0C0E10', surface: '#14181C', surfaceElevated: '#1C2228', border: '#273038',
       text: '#F1F5F9', textMuted: '#94A3B8', accent: '#10B981', accentFg: '#052E16',
-      radius: '0.25rem', density: 'compact', fontDisplay: DISPLAY_FONT, fontMono: MONO_FONT,
+      radius: '0.25rem', density: 'touch', fontDisplay: DISPLAY_FONT, fontMono: MONO_FONT,
     },
     vocabulary: { partySingular: 'Transportista', partyPlural: 'Transportistas', orderSingular: 'Pase Garita', branchSingular: 'Garita' },
   },
@@ -156,4 +156,16 @@ export function resolveVerticalPovId(presetId: string, override: VerticalPovId |
   if (override && override in VERTICAL_POV_META) return override;
   if (presetId in VERTICAL_POV_META) return presetId as VerticalPovId;
   return 'omni-enterprise';
+}
+
+export function filterNavItemsForProfile<T extends { moduleId?: string; allowedPresets?: readonly string[] }>(
+  items: readonly T[],
+  activeModules: readonly string[],
+  presetId: string,
+): T[] {
+  return items.filter((item) => {
+    if (item.moduleId && !activeModules.includes(item.moduleId)) return false;
+    if (item.allowedPresets && !item.allowedPresets.includes(presetId)) return false;
+    return true;
+  });
 }

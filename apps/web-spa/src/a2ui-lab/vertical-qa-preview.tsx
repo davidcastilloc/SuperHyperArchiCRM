@@ -11,7 +11,7 @@ import { applyInstanceThemeToDocument, recordInstanceAction, resetInstanceStudio
 import { InstanceLiveScreen } from './InstanceLiveScreen';
 import { InstanceStudioWorkbench } from './InstanceStudioWorkbench';
 import { isDarkColor, themeSpecToCssVars } from './theme-engine';
-import { isSupportedA2uiRoute, VERTICAL_POV_META, type VerticalPovId } from './vertical-pov-themes';
+import { filterNavItemsForProfile, isSupportedA2uiRoute, VERTICAL_POV_META, type VerticalPovId } from './vertical-pov-themes';
 
 interface VerticalSeed {
   branchName: string; actorName: string; activeModules: TenantMarketProfile['activeModules'];
@@ -155,14 +155,21 @@ export function createVerticalQaRpc(povId: VerticalPovId) {
       }
       if (path.endsWith('/hospitality/overview')) {
         return json({
-          units: ['101', '102', '201', '204', '305', '401', '402', '403'].map((num, i) => ({ id: `rm_${i + 1}`, code: `HAB-${num}`, status: i % 3 === 0 ? 'OCCUPIED' : 'CLEAN' })),
-          bookings: s.parties.map(([guestName], i) => ({ id: `bk_${i + 1}`, guestName, status: i < 4 ? 'CHECKED_IN' : 'CONFIRMED' })),
+          units: ['101', '102', '201', '204', '305', '401', '402', '403'].map((num, i) => ({
+            id: `rm_${i + 1}`, code: `HAB-${num}`, floorLabel: `Piso ${num[0]}`, status: i % 3 === 0 ? 'OCCUPIED' : i === 4 ? 'DIRTY' : 'CLEAN', rateMinor: i >= 5 ? 24000 : 14500,
+          })),
+          bookings: s.parties.map(([guestName], i) => ({
+            id: `bk_${i + 1}`, confirmationCode: `CNF-${101 + i}`, guestName, unitNumber: `HAB-${['401', '204', '301', '305', '402'][i] ?? '101'}`, status: i < 4 ? 'CHECKED_IN' : 'CONFIRMED',
+          })),
         });
       }
       if (path.endsWith('/physical/overview')) {
         return json({
           lockdownState: { isLockdownActive: false },
-          devices: ['Barrera Carril N1', 'Cámara LPR N1', 'Barrera Salida S1', 'Cámara LPR S1', 'Báscula 80T LAN', 'Torniquete Peatonal'].map((name, i) => ({ id: `dev_${i + 1}`, name, status: 'ONLINE' })),
+          devices: [
+            ['Barrera Carril N1', 'BARRERA'], ['Cámara LPR N1', 'LPR_CAM'], ['Barrera Salida S1', 'BARRERA'],
+            ['Cámara LPR S1', 'LPR_CAM'], ['Báscula 80T LAN', 'BÁSCULA'], ['Torniquete Peatonal', 'TORNIQUETE'],
+          ].map(([name, kind], i) => ({ id: `dev_${i + 1}`, name, kind, status: 'ONLINE' })),
           passes: s.orders.map(([passCode, holderName, , status], i) => ({ id: `pas_${i + 1}`, passCode, holderName, status })),
         });
       }
@@ -217,7 +224,9 @@ function VerticalQaShellInner({ initialPovId, initialRoute, initialEditor }: { i
         headerActions={
           <div className="flex items-center gap-1.5">
             <HeaderLocaleSwitch />
-            <button type="button" aria-label="Modo Editor" onClick={() => setEditorOpen((v) => !v)} className={editorOpen ? 'hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-primary bg-primary/10 px-2 text-xs font-semibold text-primary shadow-xs' : 'hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground'}><Code2 className="size-3.5" /><span className="hidden lg:inline">Editor</span></button>
+            {!editorOpen ? (
+              <button type="button" aria-label="Modo Editor" onClick={() => setEditorOpen(true)} className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground"><Code2 className="size-3.5" /><span className="hidden lg:inline">Editor</span></button>
+            ) : null}
             <button type="button" aria-label="Abrir AI Chat" className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs"><Bot className="size-3.5" /><span className="hidden lg:inline">Chat IA</span></button>
             <span className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground xl:inline-flex"><UserRound className="size-3.5" /><span className="max-w-28 truncate">{seed.actorName}</span></span>
             <button type="button" aria-label="Salir" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 sm:px-2.5 text-xs font-medium text-muted-foreground shadow-xs"><LogOut className="size-3.5" /><span className="hidden sm:inline">Salir</span></button>
@@ -232,8 +241,9 @@ function VerticalQaShellInner({ initialPovId, initialRoute, initialEditor }: { i
   );
 
   if (!editorOpen) return shellNode;
+  const scopedNavItems = filterNavItemsForProfile(rawNavItems, shellProfile.activeModules, povId);
   return (
-    <InstanceStudioWorkbench pathname={pathname} povId={povId} activeProfile={shellProfile} activeBranchName={seed.branchName} navItems={rawNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))} effectiveTheme={effectiveThemeSpec} selectedKey={selectedKey} onSelectKey={setSelectedKey} onClose={() => setEditorOpen(false)}>
+    <InstanceStudioWorkbench pathname={pathname} povId={povId} activeProfile={shellProfile} activeBranchName={seed.branchName} navItems={scopedNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))} effectiveTheme={effectiveThemeSpec} selectedKey={selectedKey} onSelectKey={setSelectedKey} onClose={() => setEditorOpen(false)}>
       {shellNode}
     </InstanceStudioWorkbench>
   );

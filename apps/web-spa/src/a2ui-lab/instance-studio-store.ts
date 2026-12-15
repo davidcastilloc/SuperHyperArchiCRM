@@ -168,9 +168,11 @@ export function applyInstanceThemeToDocument(theme: ThemeSpec | null): void {
   if (!theme) {
     for (const k of MANAGED_CSS_KEYS) root.style.removeProperty(k);
     root.style.removeProperty('color-scheme');
+    root.removeAttribute('data-shac-pov-theme');
     root.classList.remove('dark');
     return;
   }
+  root.setAttribute('data-shac-pov-theme', 'active');
   const vars = themeSpecToCssVars(theme) as Record<string, string>;
   for (const [k, v] of Object.entries(vars)) {
     if (k.startsWith('--')) root.style.setProperty(k, v);

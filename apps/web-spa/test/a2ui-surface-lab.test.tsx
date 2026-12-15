@@ -10,6 +10,7 @@ import {
   setInstanceVocabulary, setNavItemOverride, upsertRouteSurface,
 } from '../src/a2ui-lab/instance-studio-store';
 import { InstanceLiveScreen } from '../src/a2ui-lab/InstanceLiveScreen';
+import { localizeBadgeValue } from '../src/a2ui-lab/live-data-components';
 import {
   applyStudioPrompt, insertComponentIntoSpec, listTreeOutline,
   moveElementOrder, removeElementFromSpec, THEME_SWATCHES, updateElementProps,
@@ -17,7 +18,9 @@ import {
 import { SurfaceLabView } from '../src/a2ui-lab/SurfaceLabView';
 import { isDarkColor, themeSpecToCssVars } from '../src/a2ui-lab/theme-engine';
 import { buildVerticalScreenSpec, createEditableBlankSpec } from '../src/a2ui-lab/vertical-pov-blueprints';
-import { SUPPORTED_A2UI_ROUTES, VERTICAL_POV_META, VERTICAL_POV_ORDER } from '../src/a2ui-lab/vertical-pov-themes';
+import {
+  filterNavItemsForProfile, SUPPORTED_A2UI_ROUTES, VERTICAL_POV_META, VERTICAL_POV_ORDER,
+} from '../src/a2ui-lab/vertical-pov-themes';
 import {
   createVerticalQaRpc, isVerticalQaSearch, parseVerticalQaParams, VerticalQaPreview,
 } from '../src/a2ui-lab/vertical-qa-preview';
@@ -212,6 +215,48 @@ describe('A2UI v2 Live Playground, 9-Vertical POV Presentation Layer & Studio ID
     const hospitalityHtml = renderToStaticMarkup(
       createElement(VerticalQaPreview, { search: '?qa=1&pov=hospitality-pms&route=/spaces&editor=0' }),
     );
-    expect(hospitalityHtml).toContain('Rack PMS &amp; Reservas');
+    expect(hospitalityHtml).toContain('Rack de Habitaciones');
+    expect(hospitalityHtml).toContain('Quick Check-In');
+  });
+
+  it('enforces vertical module contracts, eliminates optical/commercial leaks, localizes badges and filters nav', () => {
+    const legalDash = JSON.stringify(buildVerticalScreenSpec('legal-psa', '/'));
+    expect(legalDash).not.toContain('pos.orders');
+    expect(legalDash).toContain('crm.deals');
+    expect(legalDash).toContain('finance.ar');
+
+    const gateDash = JSON.stringify(buildVerticalScreenSpec('industrial-gate', '/'));
+    expect(gateDash).not.toContain('wms.balances');
+    expect(gateDash).not.toContain('/labels-fleet');
+    expect(gateDash).toContain('physical.passes');
+    expect(gateDash).toContain('physical.devices');
+
+    const techClaims = JSON.stringify(buildVerticalScreenSpec('tech-service', '/claims'));
+    const condoClaims = JSON.stringify(buildVerticalScreenSpec('property-condo', '/claims'));
+    expect(techClaims).not.toContain('optical-frame-v1');
+    expect(condoClaims).not.toContain('optical-frame-v1');
+
+    const clinicParties = JSON.stringify(buildVerticalScreenSpec('clinic-practice', '/parties'));
+    expect(clinicParties).not.toContain('Distribuidora Norte');
+    expect(clinicParties).not.toContain('creditLimitMinor');
+
+    const hospitalitySpaces = JSON.stringify(buildVerticalScreenSpec('hospitality-pms', '/spaces'));
+    expect(hospitalitySpaces).toContain('hospitality.units');
+    expect(hospitalitySpaces).toContain('hospitality.bookings');
+    expect(hospitalitySpaces).not.toContain('"dataSource":"crm.parties"');
+
+    expect(localizeBadgeValue('PAID')).toBe('PAGADO');
+    expect(localizeBadgeValue('OCCUPIED')).toBe('OCUPADA');
+
+    const filtered = filterNavItemsForProfile(
+      [
+        { href: '/', moduleId: 'core' },
+        { href: '/physical', moduleId: 'physical', allowedPresets: ['industrial-gate'] },
+        { href: '/clinical-ehr', moduleId: 'cases', allowedPresets: ['clinic-practice'] },
+      ],
+      ['core', 'physical'],
+      'industrial-gate',
+    );
+    expect(filtered.map((x) => x.href)).toEqual(['/', '/physical']);
   });
 });

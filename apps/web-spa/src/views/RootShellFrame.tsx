@@ -8,7 +8,7 @@ import {
 } from '../a2ui-lab/instance-studio-store';
 import { isDarkColor } from '../a2ui-lab/theme-engine';
 import {
-  isSupportedA2uiRoute, resolveVerticalPovId, VERTICAL_POV_META,
+  filterNavItemsForProfile, isSupportedA2uiRoute, resolveVerticalPovId, VERTICAL_POV_META,
 } from '../a2ui-lab/vertical-pov-themes';
 import { InstanceLiveScreen, InstanceStudioWorkbench } from '../lazyViews';
 import type { AuthSession } from '../lib/authSession';
@@ -162,9 +162,11 @@ export function RootShellFrame({
       headerActions={
         <div className="flex items-center gap-1.5">
           <HeaderLocaleSwitch />
-          <button type="button" aria-label="Modo Editor" onClick={() => setEditorOpen((v) => !v)} className={editorOpen ? 'hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-primary bg-primary/10 px-2 text-xs font-semibold text-primary shadow-xs' : 'hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground'}>
-            <Code2 className="size-3.5" /><span className="hidden lg:inline">Editor</span>
-          </button>
+          {!editorOpen ? (
+            <button type="button" aria-label="Modo Editor" onClick={() => setEditorOpen(true)} className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground">
+              <Code2 className="size-3.5" /><span className="hidden lg:inline">Editor</span>
+            </button>
+          ) : null}
           <button type="button" aria-label={locale === 'en' ? 'Open AI Chat' : 'Abrir AI Chat'} onClick={() => setAiOpen((prev) => !prev)} className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground">
             <Bot className="size-3.5" /><span className="hidden lg:inline">{locale === 'en' ? 'AI Chat' : 'Chat IA'}</span>
           </button>
@@ -200,6 +202,8 @@ export function RootShellFrame({
     </ShacAppShell>
   );
 
+  const scopedNavItems = filterNavItemsForProfile(rawNavItems, shellProfile.activeModules, effectivePovId);
+
   if (editorOpen) {
     return (
       <Suspense fallback={shellNode}>
@@ -208,7 +212,7 @@ export function RootShellFrame({
           povId={effectivePovId}
           activeProfile={shellProfile}
           activeBranchName={activeBranchName}
-          navItems={rawNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))}
+          navItems={scopedNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))}
           effectiveTheme={effectiveThemeSpec}
           selectedKey={selectedKey}
           onSelectKey={setSelectedKey}
