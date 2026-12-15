@@ -1,31 +1,14 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import type { BaseComponentProps } from '@json-render/react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
+import { useLocale } from '../lib/marketProfile';
+import type { UiLocale } from '../lib/posLocale';
+import { localizeBadgeValue } from './badge-i18n';
 import {
   useExecuteLiveAction, useLiveDataset, useLiveStudioContext,
   type LiveDataSourceId,
 } from './live-data-engine';
-
-const BADGE_LABELS: Record<string, string> = {
-  PAID: 'PAGADO', OPEN: 'ABIERTO', REFUND_PARTIAL: 'DEV. PARCIAL', DISPATCHED: 'DESPACHADO',
-  PICKING: 'EN PICKING', CONFIRMED: 'CONFIRMADO', INVOICED: 'FACTURADO', PENDING: 'PENDIENTE',
-  IN_PROGRESS: 'EN PROCESO', APPROVED: 'APROBADO', COMPLETED: 'COMPLETADO', CHECKED_IN: 'CHECK-IN',
-  OCCUPIED: 'OCUPADA', CLEAN: 'LIMPIA', DIRTY: 'SUCIA', ACTIVE: 'ACTIVO', CLOSED: 'CERRADO',
-  HIGH: 'ALTA', MEDIUM: 'MEDIA', LOW: 'BAJA', CRITICAL: 'CRÍTICA', ONLINE: 'EN LÍNEA',
-  LOCKED: 'BLOQUEADA', NORMAL: 'NORMAL', AUTHORIZED: 'AUTORIZADO', INSPECTION: 'INSPECCIÓN',
-  EXITED: 'SALIDA', FLAGGED: 'ALERTA', BILLED: 'FACTURADO', READY: 'LISTO',
-  WAITING_PARTS: 'ESP. REPUESTO', PENDING_INSURANCE: 'PEND. SEGURO', TRUST_APPLIED: 'TRUST APLICADO',
-  IN_REVIEW: 'EN REVISIÓN', DRAFT: 'BORRADOR', OVERDUE: 'VENCIDO', PARTIAL: 'PARCIAL', ISSUED: 'EMITIDO',
-  customer: 'Cliente', vip: 'VIP', patient: 'Paciente', insurer: 'Aseguradora',
-  guest: 'Huésped', corporate: 'Corporativo', client: 'Representado', owner: 'Propietario',
-  tenant: 'Inquilino', commercial: 'Comercial', carrier: 'Transportista', contractor: 'Contratista',
-  enterprise: 'Corporación', subsidiary: 'Filial', property: 'Condominio',
-  negotiation: 'En curso', closed_won: 'Cerrado', closed_lost: 'Perdido', proposal: 'Propuesta',
-};
-
-export function localizeBadgeValue(raw: string): string {
-  return BADGE_LABELS[raw] ?? BADGE_LABELS[raw.toUpperCase()] ?? raw;
-}
+import type { VerticalPovId } from './vertical-pov-themes';
 
 export interface LiveKpiProps {
   label: string;
@@ -40,9 +23,13 @@ export interface LiveKpiProps {
 
 export function LiveKpiField({ props }: BaseComponentProps<LiveKpiProps>) {
   const ctx = useLiveStudioContext();
+  const [locale] = useLocale();
   const snap = useLiveDataset(props.dataSource);
   const raw = snap.metrics[props.metricKey];
-  const display = snap.isLoading ? '...' : `${props.prefix ?? ''}${raw !== undefined ? String(raw) : '0'}${props.suffix ?? ''}`;
+  const formattedRaw = props.metricKey === 'lockdownStatus' && typeof raw === 'string'
+    ? localizeBadgeValue(raw, locale, ctx.povId)
+    : raw;
+  const display = snap.isLoading ? '...' : `${props.prefix ?? ''}${formattedRaw !== undefined ? String(formattedRaw) : '0'}${props.suffix ?? ''}`;
   const deltaColor = props.trend === 'positive' ? '#10B981' : props.trend === 'negative' ? '#EF4444' : 'var(--shac-a2ui-text-muted)';
   const style: CSSProperties = {
     backgroundColor: 'var(--shac-a2ui-surface)',
@@ -67,7 +54,7 @@ export function LiveKpiField({ props }: BaseComponentProps<LiveKpiProps>) {
         {display}
       </span>
       {snap.error ? (
-        <span className="truncate text-[11px] font-medium text-red-500">Sin datos disponibles</span>
+        <span className="truncate text-[11px] font-medium text-red-500">{locale === 'en' ? 'No data available' : 'Sin datos disponibles'}</span>
       ) : props.delta ? (
         <span className="truncate text-[11px] font-medium" style={{ color: deltaColor }}>{props.delta}</span>
       ) : null}
@@ -91,10 +78,10 @@ export interface LiveDataTableProps {
   maxRows?: number | null;
 }
 
-function formatCellValue(val: unknown, format?: LiveDataColumn['format']): string {
+function formatCellValue(val: unknown, format: LiveDataColumn['format'], locale: UiLocale, povId?: VerticalPovId): string {
   if (val === null || val === undefined || val === '') return '—';
-  if (Array.isArray(val)) return val.map((v) => localizeBadgeValue(String(v))).join(', ');
-  if (format === 'badge') return localizeBadgeValue(String(val));
+  if (Array.isArray(val)) return val.map((v) => localizeBadgeValue(String(v), locale, povId)).join(', ');
+  if (format === 'badge') return localizeBadgeValue(String(val), locale, povId);
   if (format === 'currencyMinor') {
     const n = Number(val);
     return Number.isFinite(n) ? `$${(n / 100).toFixed(2)}` : String(val);
@@ -112,11 +99,13 @@ function formatCellValue(val: unknown, format?: LiveDataColumn['format']): strin
 
 export function LiveDataTableField({ props }: BaseComponentProps<LiveDataTableProps>) {
   const [search, setSearch] = useState('');
+  const [locale] = useLocale();
+  const ctx = useLiveStudioContext();
   const snap = useLiveDataset(props.dataSource);
   const limit = props.maxRows ?? 12;
   const term = search.trim().toLowerCase();
   const filtered = snap.items
-    .filter((row) => !term || props.columns.some((c) => formatCellValue(row[c.key], c.format).toLowerCase().includes(term)))
+    .filter((row) => !term || props.columns.some((c) => formatCellValue(row[c.key], c.format, locale, ctx.povId).toLowerCase().includes(term)))
     .slice(0, limit);
 
   const cardStyle: CSSProperties = {
@@ -139,14 +128,14 @@ export function LiveDataTableField({ props }: BaseComponentProps<LiveDataTablePr
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={props.searchPlaceholder ?? 'Filtrar...'}
+              placeholder={props.searchPlaceholder ?? (locale === 'en' ? 'Filter...' : 'Filtrar...')}
               className="h-8 w-32 rounded-md border pl-8 pr-2 text-xs outline-none sm:w-44"
               style={{ backgroundColor: 'var(--shac-a2ui-surface-elevated)', borderColor: 'var(--shac-a2ui-border)', color: 'var(--shac-a2ui-text)' }}
             />
           </label>
           <button
             type="button"
-            aria-label="Actualizar datos"
+            aria-label={locale === 'en' ? 'Refresh data' : 'Actualizar datos'}
             onClick={snap.refetch}
             className="inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs"
             style={{ borderColor: 'var(--shac-a2ui-border)', color: 'var(--shac-a2ui-text-muted)' }}
@@ -173,14 +162,14 @@ export function LiveDataTableField({ props }: BaseComponentProps<LiveDataTablePr
           </thead>
           <tbody>
             {snap.isLoading ? (
-              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>Cargando registros...</td></tr>
+              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{locale === 'en' ? 'Loading records...' : 'Cargando registros...'}</td></tr>
             ) : filtered.length === 0 ? (
-              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.emptyText ?? 'Sin registros disponibles.'}</td></tr>
+              <tr><td colSpan={props.columns.length} className="px-4 py-6 text-center text-xs" style={{ color: 'var(--shac-a2ui-text-muted)' }}>{props.emptyText ?? (locale === 'en' ? 'No records available.' : 'Sin registros disponibles.')}</td></tr>
             ) : (
               filtered.map((row, idx) => (
                 <tr key={String(row.id ?? idx)} className="border-b last:border-b-0" style={{ borderColor: 'var(--shac-a2ui-border)' }}>
                   {props.columns.map((col, colIdx) => {
-                    const txt = formatCellValue(row[col.key], col.format);
+                    const txt = formatCellValue(row[col.key], col.format, locale, ctx.povId);
                     const cellCls = colIdx >= 2 ? 'hidden px-3 py-2 sm:table-cell sm:px-4 sm:py-2.5' : 'px-3 py-2 sm:px-4 sm:py-2.5';
                     return (
                       <td key={col.key} className={cellCls} style={{ color: 'var(--shac-a2ui-text)' }}>

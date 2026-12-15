@@ -9,10 +9,18 @@ export interface TableDef {
   columns: Array<{ key: string; label: string; format?: 'text' | 'currencyMinor' | 'badge' | 'date' }>;
 }
 
+export const DEFAULT_INDUSTRIAL_VEHICLE_ZONES = {
+  front_bumper: 'observacion', left_side: 'ok', roof: 'ok', right_side: 'critico', rear_bumper: 'ok',
+} as const;
+
 export const DOMAIN_TABLES = {
   partiesCommercial: {
     title: 'Directorio Comercial', description: 'Cuentas activas y límites autorizados', dataSource: 'crm.parties',
     columns: [{ key: 'displayName', label: 'Nombre' }, { key: 'rolesMask', label: 'Rol', format: 'badge' }, { key: 'primaryEmail', label: 'Correo' }, { key: 'creditLimitMinor', label: 'Crédito', format: 'currencyMinor' }],
+  } as TableDef,
+  partiesTech: {
+    title: 'Clientes & Propietarios de Equipos', description: 'Cuentas con órdenes técnicas y garantías', dataSource: 'crm.parties',
+    columns: [{ key: 'displayName', label: 'Cliente / Contacto' }, { key: 'rolesMask', label: 'Rol', format: 'badge' }, { key: 'primaryEmail', label: 'Correo' }, { key: 'creditLimitMinor', label: 'Crédito', format: 'currencyMinor' }],
   } as TableDef,
   partiesClinic: {
     title: 'Directorio de Pacientes', description: 'Expedientes y aseguradoras activas', dataSource: 'crm.parties',
@@ -33,6 +41,10 @@ export const DOMAIN_TABLES = {
   products: {
     title: 'Catálogo & Tarifas', description: 'SKUs, repuestos y servicios vigentes', dataSource: 'catalog.products',
     columns: [{ key: 'sku', label: 'SKU' }, { key: 'name', label: 'Concepto' }, { key: 'basePriceMinor', label: 'Precio', format: 'currencyMinor' }, { key: 'primaryCurrency', label: 'Moneda', format: 'badge' }],
+  } as TableDef,
+  productsClinic: {
+    title: 'Catálogo & Tarifas', description: 'Arancel de procedimientos, medicamentos y servicios', dataSource: 'catalog.products',
+    columns: [{ key: 'sku', label: 'Código' }, { key: 'name', label: 'Procedimiento / Servicio' }, { key: 'basePriceMinor', label: 'Tarifa', format: 'currencyMinor' }, { key: 'primaryCurrency', label: 'Moneda', format: 'badge' }],
   } as TableDef,
   orders: {
     title: 'Órdenes & Tickets', description: 'Transacciones y despachos recientes', dataSource: 'pos.orders',
@@ -78,7 +90,7 @@ const PARTY_CFG: Record<VerticalPovId, PartyPovConfig> = {
   'clinic-practice': { table: DOMAIN_TABLES.partiesClinic, kpi3: { label: 'Citas / Notas', src: 'crm.interactions', key: 'total' }, formTitle: 'Admisión de Paciente', submit: 'Registrar Paciente', nameLabel: 'Nombre completo del Paciente', namePh: 'Ej. María Fernanda Pérez', docLabel: 'Cédula / N° Historia', docPh: 'V-18450920' },
   'legal-psa': { table: DOMAIN_TABLES.partiesLegal, kpi3: { label: 'Asuntos Abiertos', src: 'crm.deals', key: 'openCount' }, formTitle: 'Alta & Verificación de Conflicto', submit: 'Registrar Representado', nameLabel: 'Representado / Razón Social', namePh: 'Ej. Grupo Financiero Orinoco', docLabel: 'RIF / Contraparte', docPh: 'J-30194822-1' },
   'property-condo': { table: DOMAIN_TABLES.partiesCondo, kpi3: { label: 'Tickets Prediales', src: 'services.claims', key: 'openCount' }, formTitle: 'Registrar Residente o Local', submit: 'Guardar Residente', nameLabel: 'Propietario / Inquilino', namePh: 'Ej. Apto A-12B · Familia Briceño', docLabel: 'Torre / Unidad', docPh: 'Torre A · 12B' },
-  'tech-service': { table: DOMAIN_TABLES.partiesClinic, kpi3: { label: 'Órdenes Abiertas', src: 'services.claims', key: 'openCount' }, formTitle: 'Nuevo Cliente de Taller', submit: 'Registrar Cliente', nameLabel: 'Cliente / Empresa', namePh: 'Ej. Estudio Creativo Pixel', docLabel: 'Cédula / Teléfono', docPh: '0414-0000000' },
+  'tech-service': { table: DOMAIN_TABLES.partiesTech, kpi3: { label: 'Órdenes Abiertas', src: 'services.claims', key: 'openCount' }, formTitle: 'Nuevo Cliente de Taller', submit: 'Registrar Cliente', nameLabel: 'Cliente / Empresa', namePh: 'Ej. Estudio Creativo Pixel', docLabel: 'Cédula / Teléfono', docPh: '0414-0000000' },
   'industrial-gate': { table: DOMAIN_TABLES.partiesGate, kpi3: { label: 'Pases Activos', src: 'physical.passes', key: 'activePassesCount' }, formTitle: 'Alta de Transportista / Flota', submit: 'Autorizar Transportista', nameLabel: 'Empresa / Chofer', namePh: 'Ej. Transporte Los Llanos · A81AA4K', docLabel: 'Cédula / Licencia', docPh: 'V-16220190' },
   'distro-wms': { table: DOMAIN_TABLES.partiesCommercial, kpi3: { label: 'Línea de Crédito', src: 'crm.parties', key: 'totalCreditMajor' }, formTitle: 'Nuevo Mayorista B2B', submit: 'Crear Mayorista', nameLabel: 'Razón Social', namePh: 'Ej. Distribuidora Centro Occidente', docLabel: 'RIF Fiscal', docPh: 'J-40128910-4' },
   'retail-pos': { table: DOMAIN_TABLES.partiesCommercial, kpi3: { label: 'Crédito Tienda', src: 'crm.parties', key: 'totalCreditMajor' }, formTitle: 'Registro Cliente Mostrador', submit: 'Guardar Cliente', nameLabel: 'Nombre Completo', namePh: 'Ej. Ana Sofía Rodríguez', docLabel: 'Cédula / RIF', docPh: 'V-20445112' },
@@ -182,7 +194,7 @@ export function buildVerticalSubRouteSpec(povId: VerticalPovId, pathname: string
 
   if (pathname === '/physical') {
     return {
-      root: 'ph-root', state: { vehicleZones: { front_bumper: 'observacion', left_side: 'ok', roof: 'ok', right_side: 'critico', rear_bumper: 'ok' } },
+      root: 'ph-root', state: { vehicleZones: { ...DEFAULT_INDUSTRIAL_VEHICLE_ZONES } },
       elements: {
         'ph-root': { type: 'Stack', props: { direction: 'vertical', gap: 'md' }, children: ['ph-h1', 'ph-kpis', 'ph-split'] },
         'ph-h1': { type: 'Heading', props: { text: `Control Garita & LPR · ${meta.label}`, level: 'h2' }, children: [] },
@@ -236,7 +248,7 @@ export function buildVerticalSubRouteSpec(povId: VerticalPovId, pathname: string
         'ck-2': { type: 'LiveKpi', props: { label: 'Activos', dataSource: 'catalog.products', metricKey: 'activeCount', delta: 'Disponibles a la venta', trend: 'positive' }, children: [] },
         'ck-3': { type: 'LiveKpi', props: { label: 'Unidades WMS', dataSource: 'wms.balances', metricKey: 'totalUnits', delta: 'Existencia consolidada', trend: 'neutral' }, children: [] },
         'cat-split': { type: 'Grid', props: { columns: 2, gap: 'md' }, children: ['cat-tbl', 'cat-form'] },
-        'cat-tbl': { type: 'LiveDataTable', props: { ...DOMAIN_TABLES.products, maxRows: 15 }, children: [] },
+        'cat-tbl': { type: 'LiveDataTable', props: { ...(povId === 'clinic-practice' ? DOMAIN_TABLES.productsClinic : DOMAIN_TABLES.products), maxRows: 15 }, children: [] },
         'cat-form': {
           type: 'LiveRecordForm',
           props: {

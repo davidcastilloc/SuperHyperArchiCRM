@@ -1,6 +1,6 @@
 import type { Spec, UIElement } from '@json-render/core';
 import type { LiveDataSourceId } from './live-data-engine';
-import { buildVerticalSubRouteSpec, DOMAIN_TABLES, type TableDef } from './vertical-pov-subroutes';
+import { buildVerticalSubRouteSpec, DEFAULT_INDUSTRIAL_VEHICLE_ZONES, DOMAIN_TABLES, type TableDef } from './vertical-pov-subroutes';
 import { isSupportedA2uiRoute, VERTICAL_POV_META, type VerticalPovId } from './vertical-pov-themes';
 
 interface KpiDef { label: string; dataSource: LiveDataSourceId; metricKey: string; delta: string; navigateTo: string }
@@ -47,7 +47,7 @@ const DASH_MAP: Record<VerticalPovId, DashBlueprint> = {
       { label: 'Repuestos', dataSource: 'catalog.products', metricKey: 'total', delta: 'Partes y servicios', navigateTo: '/catalog' },
       { label: 'Clientes', dataSource: 'crm.parties', metricKey: 'total', delta: 'Propietarios', navigateTo: '/parties' },
     ],
-    leftTable: DOMAIN_TABLES.claims, rightTable: DOMAIN_TABLES.partiesClinic,
+    leftTable: DOMAIN_TABLES.claims, rightTable: DOMAIN_TABLES.partiesTech,
   },
   'hospitality-pms': {
     title: 'Recepción Hotelera PMS, Habitaciones & KDS', subtitle: 'Rack de ocupación en vivo, check-ins y consumos de huéspedes', badge: 'HOSPITALITY · PMS',
@@ -69,7 +69,7 @@ const DASH_MAP: Record<VerticalPovId, DashBlueprint> = {
       { label: 'Procedimientos', dataSource: 'catalog.products', metricKey: 'total', delta: 'Arancel clínico', navigateTo: '/catalog' },
       { label: 'Facturación CxC', dataSource: 'finance.ar', metricKey: 'arCount', delta: 'Seguros y copagos', navigateTo: '/finance' },
     ],
-    leftTable: DOMAIN_TABLES.partiesClinic, rightTable: DOMAIN_TABLES.products, widget: 'matrix-vitals',
+    leftTable: DOMAIN_TABLES.partiesClinic, rightTable: DOMAIN_TABLES.productsClinic, widget: 'matrix-vitals',
   },
   'legal-psa': {
     title: 'Práctica Jurídica, Expedientes & Trust IOLTA', subtitle: 'Representados verificados, asuntos activos y minutas fiduciarias', badge: 'LEGAL · IOLTA',
@@ -134,12 +134,12 @@ function makeDashSpec(povId: VerticalPovId): Spec {
     'kpi-3': { type: 'LiveKpi', props: { ...d.kpis[2], trend: 'neutral' }, children: [] },
     'kpi-4': { type: 'LiveKpi', props: { ...d.kpis[3], trend: 'neutral' }, children: [] },
     'dash-split': { type: 'Grid', props: { columns: 2, gap: 'md' }, children: ['tbl-left', 'tbl-right'] },
-    'tbl-left': { type: 'LiveDataTable', props: { ...d.leftTable, maxRows: 8 }, children: [] },
-    'tbl-right': { type: 'LiveDataTable', props: { ...d.rightTable, maxRows: 8 }, children: [] },
+    'tbl-left': { type: 'LiveDataTable', props: { ...d.leftTable, maxRows: 15 }, children: [] },
+    'tbl-right': { type: 'LiveDataTable', props: { ...d.rightTable, maxRows: 15 }, children: [] },
   };
   const state: Record<string, unknown> = {};
   if (d.widget === 'cad-vehicle') {
-    state.vehicleZones = { front_bumper: 'observacion', left_side: 'ok', roof: 'ok', right_side: 'ok', rear_bumper: 'ok' };
+    state.vehicleZones = { ...DEFAULT_INDUSTRIAL_VEHICLE_ZONES };
     elements['dash-widget'] = { type: 'InteractiveSvgZoneField', props: { label: 'Inspección Rápida de Garita (CAD)', svgAssetId: 'vehicle-top-4zones-v1', statePath: '/vehicleZones' }, children: [] };
   } else if (d.widget === 'matrix-vitals') {
     state.vitalsMatrix = { actual: { pas: 118, pad: 76, fc: 72, spo2: 98 }, basal: { pas: 120, pad: 80, fc: 70, spo2: 98 } };

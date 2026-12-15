@@ -201,13 +201,27 @@ function VerticalQaShellInner({ initialPovId, initialRoute, initialEditor }: { i
   useEffect(() => { setPathname(initialRoute); setEditorOpen(initialEditor); }, [initialEditor, initialRoute]);
   useEffect(() => { resetInstanceStudio(); }, [initialPovId]);
   useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === 'KeyE' || e.key.toLowerCase() === 'e')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setEditorOpen((v) => !v);
+      } else if (e.key === 'Escape' && editorOpen) {
+        setEditorOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [editorOpen]);
+  useEffect(() => {
     let active = true;
     applyInstanceThemeToDocument(effectiveThemeSpec);
     const timer = setTimeout(() => { if (active) applyInstanceThemeToDocument(effectiveThemeSpec); }, 0);
     return () => { active = false; clearTimeout(timer); applyInstanceThemeToDocument(null); };
   }, [effectiveThemeSpec]);
 
-  const shellProfile = buildQaProfile(povId, { ...localizeVocabulary(toVocab(seed.vocab), locale), ...povMeta.vocabulary, ...studio.vocabulary });
+  const mergedQaVoc = { ...localizeVocabulary({ ...toVocab(seed.vocab), ...povMeta.vocabulary }, locale), ...studio.vocabulary };
+  const shellProfile = buildQaProfile(povId, mergedQaVoc);
   const rawNavItems = buildNavItems(shellProfile, locale);
   const effectiveNavItems = rawNavItems
     .filter((i) => !studio.navOverrides[i.href]?.hidden)
@@ -222,16 +236,16 @@ function VerticalQaShellInner({ initialPovId, initialRoute, initialEditor }: { i
         navItems={effectiveNavItems} defaultCollapsedGroups={getDefaultCollapsedGroups(povId)} activeHref={pathname} onNavigate={navigateQa}
         syncState={{ status: 'online', pendingMutations: 0 }} density={effectiveThemeSpec.density === 'touch' ? 'touch' : 'compact'} locale={locale} theme={dark ? 'dark' : 'light'}
         headerActions={
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <HeaderLocaleSwitch />
             {!editorOpen ? (
-              <button type="button" aria-label="Modo Editor" onClick={() => setEditorOpen(true)} className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground"><Code2 className="size-3.5" /><span className="hidden lg:inline">Editor</span></button>
+              <button type="button" aria-label="Modo Editor" onClick={() => setEditorOpen(true)} className="hidden sm:inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground"><Code2 className="size-3.5" /><span className="hidden xl:inline">Editor</span></button>
             ) : null}
-            <button type="button" aria-label="Abrir AI Chat" className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs"><Bot className="size-3.5" /><span className="hidden lg:inline">Chat IA</span></button>
+            <button type="button" aria-label="Abrir AI Chat" className={editorOpen ? 'hidden sm:inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs' : 'hidden sm:inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs'}><Bot className="size-3.5" />{!editorOpen ? <span className="hidden xl:inline">Chat IA</span> : null}</button>
             {!editorOpen ? (
-              <span className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground xl:inline-flex"><UserRound className="size-3.5" /><span className="max-w-28 truncate">{seed.actorName}</span></span>
+              <span className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground 2xl:inline-flex"><UserRound className="size-3.5" /><span className="max-w-28 truncate">{seed.actorName}</span></span>
             ) : null}
-            <button type="button" aria-label="Salir" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 sm:px-2.5 text-xs font-medium text-muted-foreground shadow-xs"><LogOut className="size-3.5" /><span className="hidden sm:inline">Salir</span></button>
+            <button type="button" aria-label="Salir" className={editorOpen ? 'inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs' : 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 sm:px-2.5 text-xs font-medium text-muted-foreground shadow-xs'}><LogOut className="size-3.5" />{!editorOpen ? <span className="hidden md:inline">Salir</span> : null}</button>
           </div>
         }
       >

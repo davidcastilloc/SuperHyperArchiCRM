@@ -160,6 +160,43 @@ const POV_PATTERNS: Array<[RegExp, VerticalPovId]> = [
   [/pov\s+omni|omni-enterprise/i, 'omni-enterprise'],
 ];
 
+const DOMAIN_KPI_INTENTS: Array<[RegExp, Record<string, unknown>]> = [
+  [/ventas|sales|facturaci[óo]n|ingresos|revenue/i, { label: 'Ventas Reales', dataSource: 'pos.orders', metricKey: 'revenueMajor', delta: 'Facturación en vivo', trend: 'positive', navigateTo: '/orders' }],
+  [/stock|inventario|unidades|lotes|wms/i, { label: 'Unidades en Stock', dataSource: 'wms.balances', metricKey: 'totalUnits', delta: 'Inventario FEFO', trend: 'positive', navigateTo: '/wms' }],
+  [/tickets|casos|reclamos|rma/i, { label: 'Casos Abiertos', dataSource: 'services.claims', metricKey: 'openCount', delta: 'Cola operativa', trend: 'neutral', navigateTo: '/claims' }],
+  [/productos|cat[áa]logo|sku/i, { label: 'SKUs Activos', dataSource: 'catalog.products', metricKey: 'activeCount', delta: 'Catálogo maestro', trend: 'positive', navigateTo: '/catalog' }],
+  [/clientes|cuentas|pacientes/i, { label: 'Cuentas Activas', dataSource: 'crm.parties', metricKey: 'total', delta: 'En tiempo real', trend: 'positive', navigateTo: '/parties' }],
+];
+
+function resolvePromptKpiPatch(prompt: string): Record<string, unknown> | null {
+  for (const [re, patch] of DOMAIN_KPI_INTENTS) {
+    if (re.test(prompt)) return patch;
+  }
+  return null;
+}
+
+function resolvePromptTablePatch(prompt: string): Record<string, unknown> | null {
+  if (/ventas|[óo]rdenes|tickets/i.test(prompt)) {
+    return {
+      title: 'Órdenes & Ventas en Vivo', dataSource: 'pos.orders',
+      columns: [{ key: 'orderNumber', label: 'N° Orden' }, { key: 'partyName', label: 'Cuenta' }, { key: 'grandTotalMinor', label: 'Total', format: 'currencyMinor' }, { key: 'status', label: 'Estado', format: 'badge' }],
+    };
+  }
+  if (/clientes|cuentas|pacientes/i.test(prompt)) {
+    return {
+      title: 'Clientes Activos', dataSource: 'crm.parties',
+      columns: [{ key: 'displayName', label: 'Nombre' }, { key: 'rolesMask', label: 'Rol', format: 'badge' }, { key: 'primaryEmail', label: 'Correo' }],
+    };
+  }
+  if (/stock|inventario|lotes/i.test(prompt)) {
+    return {
+      title: 'Inventario & Lotes FEFO', dataSource: 'wms.balances',
+      columns: [{ key: 'sku', label: 'SKU' }, { key: 'lotCode', label: 'Lote' }, { key: 'availableUnits', label: 'Disp.' }, { key: 'fefoStatus', label: 'FEFO', format: 'badge' }],
+    };
+  }
+  return null;
+}
+
 export function applyStudioPrompt(
   spec: Spec,
   theme: ThemeSpec,
@@ -188,10 +225,12 @@ export function applyStudioPrompt(
   for (const [re, c] of COLOR_MAP) {
     if (re.test(q)) { nextTheme = { ...nextTheme, accent: c.accent, accentFg: c.accentFg }; notes.push(`Acento ${c.label}`); break; }
   }
+  const kpiPatch = resolvePromptKpiPatch(q);
+  const useLiveKpi = Boolean(kpiPatch) || /real|vivo|live/i.test(q);
   const addMatch: Array<[RegExp, string, string]> = [
     [/tabla/i, 'live-table', 'Tabla en vivo agregada'],
     [/formulario|form\b/i, 'live-form', 'Formulario RPC agregado'],
-    [/kpi|m[ée]trica|ventas/i, /real|vivo|live|cliente/i.test(q) ? 'live-kpi' : 'metric', 'KPI agregado'],
+    [/kpi|m[ée]trica|ventas|stock|tickets/i, useLiveKpi ? 'live-kpi' : 'metric', 'KPI agregado'],
     [/matriz|grilla/i, 'matrix', 'Matriz agregada'],
     [/veh[íi]culo|montura|svg|zona|mapa/i, 'svg', 'Esquema CAD agregado'],
     [/bot[óo]n|acci[óo]n/i, 'button', 'Botón agregado'],
@@ -202,6 +241,11 @@ export function applyStudioPrompt(
       const res = insertComponentIntoSpec(nextSpec, nextSpec.root, bpId);
       nextSpec = res.spec;
       insertedKey = res.insertedKey;
+      if (bpId === 'live-kpi' && kpiPatch) nextSpec = updateElementProps(nextSpec, insertedKey, kpiPatch);
+      else if (bpId === 'live-table') {
+        const tblPatch = resolvePromptTablePatch(q);
+        if (tblPatch) nextSpec = updateElementProps(nextSpec, insertedKey, tblPatch);
+      }
       notes.push(label);
       break;
     }

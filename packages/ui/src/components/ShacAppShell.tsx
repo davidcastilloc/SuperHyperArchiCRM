@@ -226,8 +226,8 @@ export function ShacAppShell({
       />
 
       <div className="flex-1 min-w-0 flex flex-col bg-background">
-        <header data-slot="app-shell-header" className="h-14 shrink-0 px-3 sm:px-4 border-b border-border bg-card flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <header data-slot="app-shell-header" className="h-14 shrink-0 px-3 sm:px-4 border-b border-border bg-card flex items-center justify-between gap-2 overflow-hidden">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <button type="button" aria-label={en ? 'Open menu' : 'Abrir menú'} onClick={() => setMobileMenuOpen(true)} className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground lg:hidden">
               <Menu className="size-4" />
             </button>
@@ -242,9 +242,9 @@ export function ShacAppShell({
             ) : null}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button type="button" onClick={() => setPaletteOpen(true)} className="hidden md:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-              <Search className="size-3.5" /><span className="hidden xl:inline">{en ? 'Search' : 'Buscar'}</span>
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button type="button" data-slot="header-search-btn" onClick={() => setPaletteOpen(true)} className="hidden md:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Search className="size-3.5" /><span className="hidden 2xl:inline">{en ? 'Search' : 'Buscar'}</span>
               <kbd className="rounded border border-border bg-muted/60 px-1 py-0.5 font-mono text-[10px]">⌘K</kbd>
             </button>
 
@@ -264,17 +264,17 @@ export function ShacAppShell({
               ) : null}
             </div>
 
-            <button type="button" aria-label={en ? 'Modules' : 'Módulos'} onClick={() => onNavigate?.('/app-store')} className="hidden xl:inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+            <button type="button" data-slot="header-modules-btn" aria-label={en ? 'Modules' : 'Módulos'} onClick={() => onNavigate?.('/app-store')} className="hidden 2xl:inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
               <Plug className="size-4" />
             </button>
 
             <NotificationBell syncState={syncState} editionPreset={profile.editionPreset} branchName={branchName} onNavigate={onNavigate} />
-            <SyncStatusPill syncState={syncState} locale={locale} className="hidden sm:inline-flex" />
+            <SyncStatusPill syncState={syncState} locale={locale} className="hidden xl:inline-flex" />
 
             {onToggleTheme ? (
-              <button type="button" data-slot="theme-toggle" onClick={onToggleTheme} className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50', density === 'touch' ? 'min-h-11 px-3' : 'h-8')}>
+              <button type="button" data-slot="theme-toggle" onClick={onToggleTheme} aria-label={theme === 'dark' ? (en ? 'Light' : 'Claro') : (en ? 'Dark' : 'Oscuro')} className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50', density === 'touch' ? 'min-h-11 px-3' : 'h-8')}>
                 {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-                <span className="hidden xl:inline">{theme === 'dark' ? (en ? 'Light' : 'Claro') : (en ? 'Dark' : 'Oscuro')}</span>
+                <span className="hidden 2xl:inline">{theme === 'dark' ? (en ? 'Light' : 'Claro') : (en ? 'Dark' : 'Oscuro')}</span>
               </button>
             ) : null}
 

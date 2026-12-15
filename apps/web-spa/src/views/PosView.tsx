@@ -255,9 +255,9 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[62fr_38fr]">
         <div className="flex min-h-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-xs">
           <div className="flex shrink-0 items-center gap-2">
-            <div className="relative flex-1">
-              <ScanBarcode className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-primary" />
-              <input id="pos-sku-input" aria-label={strings.toolbar.searchPlaceholder} ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) { e.preventDefault(); handleScanCode(search); } }} placeholder={strings.toolbar.searchPlaceholder} className="h-11 w-full rounded-lg border-2 border-primary/40 bg-background pl-9 pr-8 text-sm font-medium focus:border-primary focus:outline-none" />
+            <div className="relative min-w-0 flex-1">
+              <ScanBarcode className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-primary" />
+              <input id="pos-sku-input" aria-label={strings.toolbar.searchPlaceholder} ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) { e.preventDefault(); handleScanCode(search); } }} placeholder={strings.toolbar.searchPlaceholder} className="h-11 w-full rounded-lg border-2 border-primary/40 bg-background pl-8 pr-7 text-xs font-medium focus:border-primary focus:outline-none sm:text-sm" />
               {search ? <button type="button" aria-label={strings.receipt.clearBtn} onClick={() => { setSearch(''); focusScannerInput(); }} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted"><X className="size-3.5" /></button> : null}
             </div>
             <button type="button" onClick={() => setQuickProductCode(search.trim() || '')} title={strings.toolbar.quickProductBtn} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold hover:bg-muted"><PackagePlus className="size-4 text-primary" /><span>+ SKU</span></button>

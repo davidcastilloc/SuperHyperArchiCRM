@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { createRpcClient } from '../lib/rpc';
+import type { VerticalPovId } from './vertical-pov-themes';
 
 export type RpcClient = ReturnType<typeof createRpcClient>;
 
@@ -36,6 +37,7 @@ export interface LiveDatasetSnapshot {
 export interface LiveStudioContextValue {
   rpc?: RpcClient;
   pathname: string;
+  povId?: VerticalPovId;
   editorOpen: boolean;
   liveMutationsEnabled: boolean;
   selectedKey: string;
@@ -61,14 +63,31 @@ function asRecords(val: unknown): Array<Record<string, unknown>> {
   return Array.isArray(val) ? (val as Array<Record<string, unknown>>) : [];
 }
 
-function isExpiringSoon(expiry: unknown): boolean {
-  if (typeof expiry !== 'string' || !expiry.trim()) return false;
-  const ts = Date.parse(expiry);
-  if (!Number.isFinite(ts)) return false;
-  return ts - Date.now() <= 30 * 86_400_000;
+function toExpiryEpochMs(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+    return val < 10_000_000_000 ? val * 1000 : val;
+  }
+  if (typeof val === 'string' && val.trim()) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 10_000) return num < 10_000_000_000 ? num * 1000 : num;
+    const ts = Date.parse(val);
+    return Number.isFinite(ts) ? ts : null;
+  }
+  return null;
 }
 
-function normalizeDataset(sourceId: LiveDataSourceId, raw: Record<string, unknown> | undefined): {
+function formatExpiryIsoDate(val: unknown): string | null {
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val.trim())) return val.trim().slice(0, 10);
+  const ms = toExpiryEpochMs(val);
+  return ms !== null ? new Date(ms).toISOString().slice(0, 10) : null;
+}
+
+function isExpiringSoon(expiry: unknown): boolean {
+  const ts = toExpiryEpochMs(expiry);
+  return ts !== null && ts - Date.now() <= 30 * 86_400_000;
+}
+
+export function normalizeDataset(sourceId: LiveDataSourceId, raw: Record<string, unknown> | undefined): {
   items: Array<Record<string, unknown>>;
   metrics: Record<string, string | number>;
 } {
@@ -100,11 +119,22 @@ function normalizeDataset(sourceId: LiveDataSourceId, raw: Record<string, unknow
       return { items, metrics: { total: items.length, revenueMajor: `$${(totalMinor / 100).toFixed(2)}` } };
     }
     case 'wms.balances': {
-      const items: Array<Record<string, unknown>> = asRecords(raw.lots).map((lot) => ({
-        ...lot,
-        fefoStatus: isExpiringSoon(lot.expiryDate) ? 'VENCE <30D' : 'OK',
-      }));
-      const totalUnits = items.reduce((s, l) => s + Number(l.availableUnits ?? l.quantity ?? 0), 0);
+      const skuMap = (raw.productSkuById as Record<string, string> | undefined) ?? {};
+      const items: Array<Record<string, unknown>> = asRecords(raw.lots).map((lot) => {
+        const rawExpiry = lot.expiryDate ?? lot.expiresAt ?? lot.expiryEpochMs;
+        const availableUnits = Number(lot.availableQty ?? lot.qtyAvailable ?? lot.availableUnits ?? lot.onHandQty ?? lot.quantity ?? 0);
+        const productId = String(lot.productId ?? '');
+        const sku = lot.sku ?? lot.productSku ?? lot.productCode ?? (productId ? skuMap[productId] : undefined) ?? (productId || null);
+        return {
+          ...lot,
+          sku,
+          lotCode: lot.lotCode ?? lot.lotNumber ?? lot.code,
+          availableUnits,
+          expiryDate: formatExpiryIsoDate(rawExpiry),
+          fefoStatus: isExpiringSoon(rawExpiry) ? 'VENCE <30D' : 'OK',
+        };
+      });
+      const totalUnits = items.reduce((s, l) => s + Number(l.availableUnits ?? 0), 0);
       return { items, metrics: { total: items.length, totalLots: items.length, totalUnits } };
     }
     case 'wms.locations': {
@@ -120,10 +150,16 @@ function normalizeDataset(sourceId: LiveDataSourceId, raw: Record<string, unknow
     }
     case 'finance.overview':
     case 'finance.ar': {
-      const arInvoices = asRecords(raw.arInvoices);
+      const arInvoices = asRecords(raw.arInvoices).map((r) => ({
+        ...r,
+        invoiceNumber: r.invoiceNumber ?? r.documentNumber ?? r.invoice_no ?? r.document_no ?? r.id,
+        partyName: r.partyName ?? r.customerName ?? r.party_name ?? r.customer_name ?? 'General',
+        amountMinor: Number(r.balance_due_minor ?? r.balanceMinor ?? r.total_minor ?? r.amountMinor ?? r.totalMinor ?? 0),
+        status: String(r.status ?? 'OPEN'),
+      }));
       const apBills = asRecords(raw.apBills);
       const accounts = asRecords(raw.accounts);
-      const arMinor = arInvoices.reduce((s, r) => s + Number(r.total_minor ?? r.amountMinor ?? 0), 0);
+      const arMinor = arInvoices.reduce((s, r) => s + Number(r.amountMinor ?? 0), 0);
       return {
         items: arInvoices,
         metrics: { total: arInvoices.length, arCount: arInvoices.length, apCount: apBills.length, accountsCount: accounts.length, arTotalMajor: `$${(arMinor / 100).toFixed(2)}` },
@@ -159,6 +195,14 @@ function normalizeDataset(sourceId: LiveDataSourceId, raw: Record<string, unknow
   }
 }
 
+export function countLiveDatasetRecords(sourceId: string, raw: Record<string, unknown> | undefined): number {
+  if (!raw) return 0;
+  if ((LIVE_DATA_SOURCE_OPTIONS as readonly string[]).includes(sourceId)) {
+    return normalizeDataset(sourceId as LiveDataSourceId, raw).items.length;
+  }
+  return asRecords(raw.items).length;
+}
+
 interface MinimalJsonResponse { ok: boolean; status: number; json: () => Promise<unknown> }
 
 async function fetchDataset(rpc: RpcClient, sourceId: LiveDataSourceId): Promise<Record<string, unknown>> {
@@ -169,7 +213,20 @@ async function fetchDataset(rpc: RpcClient, sourceId: LiveDataSourceId): Promise
     case 'crm.interactions': res = await rpc.api.customers.interactions.$get({ query: { limit: '25' } }); break;
     case 'catalog.products': res = await rpc.api.catalog.products.$get({ query: { limit: '100' } }); break;
     case 'pos.orders': res = await rpc.api.pos.orders.$get({ query: { limit: '50' } }); break;
-    case 'wms.balances': res = await rpc.api.branch.inventory.balances.$get({ query: {} }); break;
+    case 'wms.balances': {
+      const [balRes, prodRes] = await Promise.all([
+        rpc.api.branch.inventory.balances.$get({ query: {} }),
+        rpc.api.catalog.products.$get({ query: { limit: '100' } }).catch(() => null),
+      ]);
+      if (!balRes.ok) throw new Error(`HTTP ${balRes.status}`);
+      const balJson = (await balRes.json()) as Record<string, unknown>;
+      const prodJson = prodRes && prodRes.ok ? ((await prodRes.json()) as { items?: Array<{ id?: string; sku?: string }> }) : null;
+      const productSkuById: Record<string, string> = {};
+      for (const p of prodJson?.items ?? []) {
+        if (p.id && p.sku) productSkuById[p.id] = p.sku;
+      }
+      return { ...balJson, productSkuById };
+    }
     case 'wms.locations': res = await rpc.api.wms.locations.$get(); break;
     case 'services.claims': res = await rpc.api.services.claims.$get({ query: { limit: '50' } }); break;
     case 'finance.overview':

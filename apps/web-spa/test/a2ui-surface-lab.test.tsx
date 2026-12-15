@@ -10,7 +10,7 @@ import {
   setInstanceVocabulary, setNavItemOverride, upsertRouteSurface,
 } from '../src/a2ui-lab/instance-studio-store';
 import { InstanceLiveScreen } from '../src/a2ui-lab/InstanceLiveScreen';
-import { localizeBadgeValue } from '../src/a2ui-lab/live-data-components';
+import { localizeBadgeValue } from '../src/a2ui-lab/badge-i18n';
 import {
   applyStudioPrompt, insertComponentIntoSpec, listTreeOutline,
   moveElementOrder, removeElementFromSpec, THEME_SWATCHES, updateElementProps,

@@ -12,6 +12,7 @@ import {
   setLiveMutationsEnabled, setNavItemOverride, upsertRouteSurface, useInstanceStudio,
   type EditableVocabKey, type VerticalPovId,
 } from './instance-studio-store';
+import { countLiveDatasetRecords } from './live-data-engine';
 import { applyStudioPrompt } from './studio-ops';
 import { StudioInspectorPanel } from './StudioInspectorPanel';
 import { StudioLeftRail, type EditableNavItem } from './StudioLeftRail';
@@ -121,9 +122,9 @@ export function InstanceStudioWorkbench({
   }
 
   const liveQueries = queryClient.getQueryCache().findAll({ queryKey: ['a2ui-live'] }).map((q) => {
+    const source = String(q.queryKey[1] ?? '');
     const data = q.state.data as Record<string, unknown> | undefined;
-    const count = Array.isArray(data?.items) ? data.items.length : Array.isArray(data?.lots) ? data.lots.length : Array.isArray(data?.claims) ? data.claims.length : 0;
-    return { source: String(q.queryKey[1] ?? ''), status: q.state.status, records: count };
+    return { source, status: q.state.status, records: countLiveDatasetRecords(source, data) };
   });
 
   return (

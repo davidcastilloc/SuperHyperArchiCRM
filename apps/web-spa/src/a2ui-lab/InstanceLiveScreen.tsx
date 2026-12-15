@@ -123,6 +123,7 @@ export function InstanceLiveScreen({
         value={{
           rpc,
           pathname,
+          povId,
           editorOpen,
           liveMutationsEnabled,
           selectedKey,

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { TenantMarketProfile } from '@shac/kernel';
 import { Boxes, ChevronUp, CircleDot, Search, X } from 'lucide-react';
 import { cn } from '../lib/cn.js';
@@ -51,6 +51,12 @@ export function ShacSidebar({
   onCloseMobile,
 }: ShacSidebarProps) {
   const en = locale === 'en';
+  const [tooltipItemId, setTooltipItemId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTooltipItemId(null);
+  }, [activeHref, collapsed]);
+
   return (
     <>
       {mobileOpen ? (
@@ -131,6 +137,7 @@ export function ShacSidebar({
         <nav
           data-slot="app-shell-nav"
           aria-label={en ? 'Main navigation' : 'Navegación principal'}
+          onMouseLeave={() => setTooltipItemId(null)}
           className={cn('pb-4 flex-1 space-y-3 overflow-y-auto', collapsed ? 'px-2' : 'px-3')}
         >
           {loading ? (
@@ -169,14 +176,20 @@ export function ShacSidebar({
                   {!isGroupCollapsed
                     ? items.map((item) => {
                         const isActive = activeHref === item.href;
+                        const showTooltip = collapsed && tooltipItemId === item.id;
                         return (
                           <button
                             key={item.id}
                             type="button"
-                            title={item.label}
+                            aria-label={collapsed ? item.label : undefined}
                             data-slot="app-shell-nav-item"
                             data-active={isActive ? 'true' : 'false'}
+                            onMouseEnter={collapsed ? () => setTooltipItemId(item.id) : undefined}
+                            onMouseLeave={() => setTooltipItemId((prev) => (prev === item.id ? null : prev))}
+                            onFocus={collapsed ? () => setTooltipItemId(item.id) : undefined}
+                            onBlur={() => setTooltipItemId((prev) => (prev === item.id ? null : prev))}
                             onClick={() => {
+                              setTooltipItemId(null);
                               onNavigate?.(item.href);
                               onCloseMobile?.();
                             }}
@@ -203,6 +216,15 @@ export function ShacSidebar({
                               <kbd className="ml-1 shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                                 {item.shortcut}
                               </kbd>
+                            ) : null}
+                            {showTooltip ? (
+                              <span
+                                role="tooltip"
+                                data-slot="sidebar-nav-tooltip"
+                                className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md"
+                              >
+                                {item.label}
+                              </span>
                             ) : null}
                           </button>
                         );

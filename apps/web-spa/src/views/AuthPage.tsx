@@ -1,11 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_PIN_LENGTH, resolveEffectiveBranchCommerce } from '@shac/kernel';
-import { AuthBranchGate } from '@shac/ui';
+import { DEFAULT_PIN_LENGTH, resolveEffectiveBranchCommerce, type MarketVocabulary } from '@shac/kernel';
+import { AuthBranchGate, type BranchOption } from '@shac/ui';
 import { setAuthSession, type AuthSession } from '../lib/authSession';
 import type { createRpcClient } from '../lib/rpc';
 import { DEFAULT_BRANCHES, DEFAULT_PROFILE } from '../nav';
 import { SetupOnboardingCard } from './SetupOnboardingCard';
+
+const AUTH_BOOTSTRAP_CACHE_KEY = 'shac.auth.bootstrap.cache.v1';
+
+interface CachedAuthBootstrap {
+  vocabulary: MarketVocabulary;
+  branches: BranchOption[];
+}
+
+function readCachedAuthBootstrap(): CachedAuthBootstrap | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage?.getItem(AUTH_BOOTSTRAP_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedAuthBootstrap>;
+    if (!parsed.vocabulary || !Array.isArray(parsed.branches)) return null;
+    return { vocabulary: parsed.vocabulary, branches: parsed.branches };
+  } catch {
+    return null;
+  }
+}
 
 interface AuthPageProps {
   rpc: ReturnType<typeof createRpcClient>;
@@ -15,6 +35,7 @@ interface AuthPageProps {
 /** Branch authentication gate page wired to /api/auth/{bootstrap,login,pin}. */
 export function AuthPage({ rpc, onAuthenticated }: AuthPageProps) {
   const queryClient = useQueryClient();
+  const [cachedBootstrap] = useState<CachedAuthBootstrap | null>(() => readCachedAuthBootstrap());
   const bootstrapQuery = useQuery({
     queryKey: ['auth', 'bootstrap'],
     queryFn: async () => {
@@ -23,8 +44,24 @@ export function AuthPage({ rpc, onAuthenticated }: AuthPageProps) {
       return res.json();
     },
   });
-  const branches = bootstrapQuery.isLoading ? [] : (bootstrapQuery.data?.branches ?? DEFAULT_BRANCHES);
-  const vocabulary = bootstrapQuery.data?.vocabulary ?? DEFAULT_PROFILE.vocabulary;
+
+  useEffect(() => {
+    const data = bootstrapQuery.data;
+    if (!data || typeof window === 'undefined') return;
+    if ('vocabulary' in data && Array.isArray(data.branches)) {
+      try {
+        window.localStorage?.setItem(
+          AUTH_BOOTSTRAP_CACHE_KEY,
+          JSON.stringify({ vocabulary: data.vocabulary, branches: data.branches }),
+        );
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [bootstrapQuery.data]);
+
+  const branches = bootstrapQuery.data?.branches ?? cachedBootstrap?.branches ?? (bootstrapQuery.isLoading ? [] : DEFAULT_BRANCHES);
+  const vocabulary = bootstrapQuery.data?.vocabulary ?? cachedBootstrap?.vocabulary ?? DEFAULT_PROFILE.vocabulary;
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +116,32 @@ export function AuthPage({ rpc, onAuthenticated }: AuthPageProps) {
     } finally {
       setLoading(false);
     }
+  }
+
+  if (bootstrapQuery.isLoading && !cachedBootstrap) {
+    return (
+      <div className="py-2">
+        <div
+          data-slot="auth-bootstrap-skeleton"
+          className="mx-auto grid w-full max-w-4xl grid-cols-1 gap-6 rounded-xl border border-border bg-card p-6 md:grid-cols-2"
+        >
+          <div className="space-y-4">
+            <div className="h-6 w-48 animate-pulse rounded bg-muted" />
+            <div className="h-11 w-full animate-pulse rounded bg-muted" />
+            <div className="h-11 w-full animate-pulse rounded bg-muted" />
+            <div className="h-11 w-full animate-pulse rounded bg-muted" />
+          </div>
+          <div className="space-y-4">
+            <div className="h-6 w-40 animate-pulse rounded bg-muted" />
+            <div className="grid grid-cols-3 gap-2">
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="h-14 animate-pulse rounded-xl bg-muted" />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (bootstrapQuery.data && 'needsSetup' in bootstrapQuery.data && bootstrapQuery.data.needsSetup) {

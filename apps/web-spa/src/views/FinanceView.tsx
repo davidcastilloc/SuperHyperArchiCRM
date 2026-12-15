@@ -168,6 +168,7 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
       <SegmentedTabs
         activeId={resolvedTab}
         onSelect={(id) => setTab(id as FinanceTab)}
+        className="w-full flex-wrap"
         tabs={[
           ...(showTrust ? [{ id: 'trust', label: trustLabel, count: trustLedgers.length, icon: <Landmark className="size-3.5" /> }] : []),
           { id: 'ar', label: 'Cuentas por Cobrar', count: arInvoices.length, icon: <Wallet className="size-3.5" /> },
@@ -212,11 +213,11 @@ export function FinanceView({ rpc, vocabulary }: Phase2ViewProps) {
             </label>
             <label className="min-w-0 space-y-1 text-xs lg:col-span-3">
               <span className="font-medium text-muted-foreground">{isLegal ? 'Cuenta Bancaria IOLTA' : 'Cuenta Bancaria'}</span>
-              <select value={bankId} onChange={(e) => setBankId(e.target.value)} className={`${INPUT_CLS} w-full font-mono text-xs`}>
+              <select value={bankId} onChange={(e) => setBankId(e.target.value)} className={`${INPUT_CLS} w-full text-xs`}>
                 {isLegal ? (
-                  <option value="acc_trust_iolta">acc_trust_iolta · Cuenta Fiduciaria IOLTA</option>
+                  <option value="acc_trust_iolta">Cuenta Fiduciaria IOLTA (USD)</option>
                 ) : (
-                  <option value="acc_usd_cash">acc_usd_cash · Caja/Banco USD</option>
+                  <option value="acc_usd_cash">Caja / Banco Operativo (USD)</option>
                 )}
                 {finAccounts.filter((fa) => !isLegal || fa.code.toLowerCase().includes('trust') || fa.name.toLowerCase().includes('iolta')).map((fa) => (
                   <option key={fa.id} value={fa.id}>{fa.code} · {fa.name}</option>
