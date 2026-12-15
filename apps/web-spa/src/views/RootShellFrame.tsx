@@ -54,6 +54,10 @@ export function RootShellFrame({
     </Suspense>
   );
 
+  if (pathname === '/surface-lab') {
+    return <ViewErrorBoundary viewId={pathname} key={pathname} locale={locale} onGoHome={() => onNavigate('/')}>{content}</ViewErrorBoundary>;
+  }
+
   if (isExternalShell) {
     return (
       <ExternalPortalShell

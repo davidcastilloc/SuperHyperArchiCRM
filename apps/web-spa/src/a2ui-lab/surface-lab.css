@@ -1,0 +1,27 @@
+[data-slot="a2ui-theme-surface"] {
+  border-color: var(--shac-a2ui-border);
+  font-family: var(--shac-a2ui-font-display);
+}
+[data-slot="a2ui-theme-surface"] .bg-secondary {
+  background-color: var(--secondary);
+}
+[data-slot="a2ui-theme-surface"] .text-secondary-foreground {
+  color: var(--secondary-foreground);
+}
+[data-slot="a2ui-theme-surface"] .w-fit {
+  width: fit-content;
+}
+[data-slot="a2ui-theme-surface"] .min-w-\[8rem\] {
+  min-width: 8rem;
+}
+[data-slot="a2ui-theme-surface"] [role="tab"][data-state="active"] {
+  background-color: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+}
+[data-slot="a2ui-theme-surface"] input,
+[data-slot="a2ui-theme-surface"] [data-slot="select-trigger"],
+[data-slot="a2ui-theme-surface"] [data-slot="button"] {
+  min-height: var(--shac-a2ui-control-h);
+  border-radius: var(--shac-a2ui-radius);
+}
