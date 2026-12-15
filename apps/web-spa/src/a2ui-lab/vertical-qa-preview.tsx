@@ -228,7 +228,9 @@ function VerticalQaShellInner({ initialPovId, initialRoute, initialEditor }: { i
               <button type="button" aria-label="Modo Editor" onClick={() => setEditorOpen(true)} className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs hover:bg-muted hover:text-foreground"><Code2 className="size-3.5" /><span className="hidden lg:inline">Editor</span></button>
             ) : null}
             <button type="button" aria-label="Abrir AI Chat" className="hidden sm:inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground shadow-xs"><Bot className="size-3.5" /><span className="hidden lg:inline">Chat IA</span></button>
-            <span className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground xl:inline-flex"><UserRound className="size-3.5" /><span className="max-w-28 truncate">{seed.actorName}</span></span>
+            {!editorOpen ? (
+              <span className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground xl:inline-flex"><UserRound className="size-3.5" /><span className="max-w-28 truncate">{seed.actorName}</span></span>
+            ) : null}
             <button type="button" aria-label="Salir" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 sm:px-2.5 text-xs font-medium text-muted-foreground shadow-xs"><LogOut className="size-3.5" /><span className="hidden sm:inline">Salir</span></button>
           </div>
         }

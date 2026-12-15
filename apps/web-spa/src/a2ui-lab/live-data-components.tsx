@@ -20,6 +20,7 @@ const BADGE_LABELS: Record<string, string> = {
   guest: 'Huésped', corporate: 'Corporativo', client: 'Representado', owner: 'Propietario',
   tenant: 'Inquilino', commercial: 'Comercial', carrier: 'Transportista', contractor: 'Contratista',
   enterprise: 'Corporación', subsidiary: 'Filial', property: 'Condominio',
+  negotiation: 'En curso', closed_won: 'Cerrado', closed_lost: 'Perdido', proposal: 'Propuesta',
 };
 
 export function localizeBadgeValue(raw: string): string {
