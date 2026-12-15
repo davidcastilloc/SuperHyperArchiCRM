@@ -32,7 +32,7 @@ export interface StaffCodemodeActor {
 }
 export interface StaffCodemodeCommandSpec {
   readonly id: string; readonly moduleId: string; readonly method?: string; readonly summary?: string; readonly requiredPermission: string;
-  readonly mcp: { readonly expose: boolean; readonly readOnlyHint?: boolean; readonly description?: string }; readonly inputSchema: z.ZodTypeAny;
+  readonly mcp: { readonly expose: boolean; readonly readOnlyHint?: boolean; readonly description?: string }; readonly inputSchema?: z.ZodTypeAny; readonly inputJsonSchema?: Record<string, unknown>;
 }
 export interface ParsedCatalogPasteItem {
   readonly sku: string; readonly name: string; readonly basePriceMinor: number; readonly quantity: number; readonly primaryCurrency: string;
@@ -188,7 +188,11 @@ function stripEmptyArgs(val: unknown): unknown {
   return out;
 }
 
-function parseCommandInput(schema: z.ZodTypeAny, rawArgs: Record<string, unknown>, method?: string): Record<string, unknown> {
+function parseCommandInput(schema: z.ZodTypeAny | undefined, rawArgs: Record<string, unknown>, method?: string): Record<string, unknown> {
+  if (!schema) {
+    const cleaned = stripEmptyArgs(rawArgs) as Record<string, unknown>;
+    return method?.toUpperCase() !== 'GET' && cleaned.clientMutationId === undefined ? { ...cleaned, clientMutationId: 'prop_draft_' + crypto.randomUUID() } : cleaned;
+  }
   const needsMutation = method?.toUpperCase() !== 'GET';
   const withMut = (obj: Record<string, unknown>) =>
     needsMutation && obj.clientMutationId === undefined ? { ...obj, clientMutationId: `prop_draft_${crypto.randomUUID()}` } : obj;
@@ -234,10 +238,11 @@ export function buildStaffCodemodeToolset(opts: BuildStaffCodemodeToolsetOptions
     return { status: 'REQUIRES_HUMAN_APPROVAL' as const, proposalId, riskLevel: p.riskLevel, requiresDiffPreview: p.requiresDiffPreview, targetCommandId: p.targetCommandId };
   };
 
-  const registerTool = (name: string, description: string, schema: z.ZodTypeAny, fn: (args?: unknown) => Promise<unknown>) => {
+  const registerTool = (name: string, description: string, schema: z.ZodTypeAny | Record<string, unknown>, fn: (args?: unknown) => Promise<unknown>) => {
     const safeName = sanitizeToolName(name);
     if (fns[safeName]) return;
-    descriptors[safeName] = { description, inputSchema: zodToJsonSchema7(schema) };
+    const inputSchema = '_def' in schema ? zodToJsonSchema7(schema as z.ZodTypeAny) : (schema as JsonSchema7);
+    descriptors[safeName] = { description, inputSchema };
     fns[safeName] = fn;
   };
 
@@ -268,7 +273,7 @@ export function buildStaffCodemodeToolset(opts: BuildStaffCodemodeToolsetOptions
 
   for (const cmd of opts.commands) {
     if (!cmd.mcp.expose || !opts.profile.activeModules.includes(cmd.moduleId) || !hasPermission(opts.actor.perms, cmd.requiredPermission)) continue;
-    registerTool(cmd.id, cmd.mcp.description ?? cmd.summary ?? cmd.id, cmd.inputSchema, async (rawArgs) => {
+    registerTool(cmd.id, cmd.mcp.description ?? cmd.summary ?? cmd.id, cmd.inputSchema ?? cmd.inputJsonSchema ?? { type: 'object' }, async (rawArgs) => {
       const { targetOrgId, cleanRawArgs } = await enforceServerScope(opts, rawArgs);
       const cleanArgs = parseCommandInput(cmd.inputSchema, cleanRawArgs, cmd.method);
       const risk = classifyCommandRisk(cmd, cleanArgs);

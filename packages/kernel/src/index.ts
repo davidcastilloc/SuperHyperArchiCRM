@@ -102,3 +102,5 @@ export {
   type ResolvableBranchCommerceProfile,
   type ResolvedBranchCommerce,
 } from './commerce-defaults.js';
+
+export type * from './ai-worker-rpc.js';
