@@ -17,6 +17,7 @@ export interface PreparedPayment {
   currency: string;
   methodCode: string;
   amountMinor: number;
+  netAmountMinor: number;
   exchangeRateMicros: number;
   rateDirection?: 'order_to_payment' | 'payment_to_order';
   referenceNumber?: string;
@@ -64,6 +65,7 @@ export function preparePaymentsAndSettleTender(params: {
       currency: p.currency,
       methodCode: p.methodCode,
       amountMinor: p.amountMinor,
+      netAmountMinor: p.amountMinor,
       exchangeRateMicros: effectiveRate,
       rateDirection: p.rateDirection,
       referenceNumber: p.referenceNumber,
@@ -111,6 +113,7 @@ export function preparePaymentsAndSettleTender(params: {
       ) ?? preparedPayments.find((p) => p.currency === params.orderCurrency);
 
     if (changePay) {
+      changePay.netAmountMinor = Math.max(0, changePay.amountMinor - tender.changeDueMinor);
       accountDeltas.set(
         changePay.financialAccountId,
         (accountDeltas.get(changePay.financialAccountId) ?? 0n) -

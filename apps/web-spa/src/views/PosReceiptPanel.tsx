@@ -63,6 +63,8 @@ export interface PosReceiptPanelProps {
   baseCurrency?: string;
   secondaryCurrency?: string | null;
   isDualCurrency?: boolean;
+  stockByProduct?: ReadonlyMap<string, number>;
+  wmsActive?: boolean;
 }
 
 /** Right-hand 38% adaptive single-/dual-currency receipt panel with custom %/$ line discounts & 2-step checkout. */
@@ -72,7 +74,7 @@ export function PosReceiptPanel({
   onOpenConfirmReceipt, onPrintLastReceipt, onSelectCustomerClick, hasLastReceipt = false, paymentProcessed = false,
   customerLabel, onClearCart, onSubmit, submitting, couponCode, couponDiscountBps = 0, onApplyCoupon,
   taxRates, isTaxExempt = false, onToggleTaxExempt, tipMinor = 0, tenderSurchargeMinor = 0,
-  baseCurrency, secondaryCurrency, isDualCurrency,
+  baseCurrency, secondaryCurrency, isDualCurrency, stockByProduct, wmsActive = false,
 }: PosReceiptPanelProps) {
   const effective = useEffectiveCommerce();
   const [locale] = useLocale();
@@ -163,6 +165,8 @@ export function PosReceiptPanel({
             {cart.map((line) => {
               const lineFinalMinor = applyLineDiscountMinor(line.unitPriceMinor * line.qty, line.discountBps ?? 0);
               const lineTaxBadge = isTaxExempt || !line.taxRateBps ? (isSeniat ? 'EXENTO' : 'EXEMPT') : `${isSeniat ? 'IVA' : 'TAX'} ${formatBpsLabel(line.taxRateBps)}%`;
+              const availQty = stockByProduct?.get(line.productId) ?? 0;
+              const zeroStockWarn = wmsActive && Boolean(stockByProduct) && availQty < line.qty;
               return (
                 <li key={line.productId} className="space-y-1.5 rounded-lg border border-border bg-background p-2 text-xs">
                   <div className="flex items-center justify-between gap-1.5">
@@ -171,6 +175,7 @@ export function PosReceiptPanel({
                         <p className="truncate font-semibold text-foreground">{line.name}</p>
                         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-bold text-muted-foreground">{lineTaxBadge}</span>
                         {line.discountBps ? <span className="shrink-0 rounded bg-status-success-bg px-1.5 py-0.5 font-mono text-[11px] font-bold text-status-success-text">-{formatBpsLabel(line.discountBps)}%</span> : null}
+                        {zeroStockWarn ? <span className="shrink-0 rounded border border-status-error-border bg-status-error-bg px-1.5 py-0.5 font-mono text-[10px] font-bold text-status-error-text">{availQty <= 0 ? (locale === 'en' ? 'Out of stock (0 u)' : 'Sin stock (0 u)') : `Stock: ${availQty} u`}</span> : null}
                       </div>
                       <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                         {fmtPrimary(line.unitPriceMinor)} × {line.qty} = <span className="font-bold text-foreground">{fmtPrimary(lineFinalMinor)}</span>

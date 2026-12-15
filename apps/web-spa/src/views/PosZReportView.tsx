@@ -42,6 +42,13 @@ function resolveMethodCurrency(
   configured: ReadonlyMap<string, { label: string; currency: string }>,
   fallbackCurrency: string,
 ): { label: string; currency: string } {
+  const colonIdx = methodKey.indexOf(':');
+  if (colonIdx > 0) {
+    const ccy = methodKey.slice(0, colonIdx);
+    const code = methodKey.slice(colonIdx + 1);
+    const match = configured.get(code) ?? configured.get(methodKey);
+    return { label: `${match ? match.label : code.replace(/_/g, ' ')} (${ccy})`, currency: ccy };
+  }
   const match = configured.get(methodKey);
   if (match) return match;
   if (methodKey.endsWith('_VES') || methodKey === 'PAGO_MOVIL') return { label: methodKey.replace(/_/g, ' '), currency: 'VES' };

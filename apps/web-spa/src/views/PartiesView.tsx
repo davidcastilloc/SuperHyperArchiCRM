@@ -4,6 +4,7 @@ import { Building2, CheckCircle2, Copy, CreditCard, FileText, Mail, Pencil, Plus
 import { DataTable, FilterBar, KpiCard, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
 import { formatPartyRole, localizeVocabulary } from '../lib/humanLabels';
 import { useLocale, useMarketProfile } from '../lib/marketProfile';
+import { invalidatePartyQueries } from '../lib/posStockGuard';
 import { getAllowedPartyRoles, supportsConflictsAudit, supportsDealsPanel } from '../lib/verticalProfiles';
 import { CrmDealsAndConflictsPanel, type CrmPanelTab } from './CrmDealsAndConflictsPanel';
 import {
@@ -90,7 +91,7 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
       setEditingValues(null);
       setSelectedPartyId(created.id);
       setFeedback(`${locVoc.partySingular} "${created.displayName}" ${en ? 'saved' : 'guardado'}`);
-      void queryClient.invalidateQueries({ queryKey: ['customers', 'parties'] });
+      invalidatePartyQueries(queryClient);
     },
     onError: (err) => setFeedback(err.message),
   });

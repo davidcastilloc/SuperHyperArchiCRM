@@ -246,6 +246,7 @@ export function usePosShiftAndCheckout({
         ...(taxLineLabel ? { taxLineLabel } : {}),
       }));
       void queryClient.invalidateQueries({ queryKey: ['pos', 'offlineQueue'] });
+      void queryClient.invalidateQueries({ queryKey: ['wms', 'balances'] });
       setCart([]);
       setUsdInput('0.00');
       setVesInput('0.00');

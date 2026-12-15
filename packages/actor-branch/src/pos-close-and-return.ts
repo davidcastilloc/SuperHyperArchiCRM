@@ -88,6 +88,36 @@ function parsePettyExpensesBigInt(rawJson: string): Map<string, bigint> {
  * Closes an OPEN POS shift, reconciles expected vs counted balances per currency in BigInt,
  * and emits POS_SHIFT_CLOSED into hot_outbox.
  */
+function reconcileMethodMapToNetSales(
+  salesMap: ReadonlyMap<string, bigint>,
+  methodMap: Map<string, bigint>,
+): void {
+  const currencies = new Set<string>();
+  for (const key of methodMap.keys()) {
+    const idx = key.indexOf(':');
+    if (idx > 0) currencies.add(key.slice(0, idx));
+  }
+  for (const ccy of currencies) {
+    const keys = [...methodMap.keys()].filter((k) => k.startsWith(`${ccy}:`));
+    const sum = keys.reduce((acc, k) => acc + (methodMap.get(k) ?? 0n), 0n);
+    const net = salesMap.get(ccy) ?? 0n;
+    let excess = sum - net;
+    if (excess <= 0n) continue;
+    const ordered = [
+      ...keys.filter((k) => k.toUpperCase().includes('CASH')),
+      ...keys.filter((k) => !k.toUpperCase().includes('CASH')),
+    ];
+    for (const k of ordered) {
+      if (excess <= 0n) break;
+      const cur = methodMap.get(k) ?? 0n;
+      if (cur <= 0n) continue;
+      const take = cur < excess ? cur : excess;
+      methodMap.set(k, cur - take);
+      excess -= take;
+    }
+  }
+}
+
 export function closePosShiftInTx(
   sql: SqlStorage,
   rawInput: ClosePosShiftInput,
@@ -169,6 +199,7 @@ export function closePosShiftInTx(
 
   const initialBalancesMinor = bigIntMapToSafeRecord(initialMap);
   const salesByCurrencyMinor = bigIntMapToSafeRecord(salesMap);
+  reconcileMethodMapToNetSales(salesMap, methodMap);
   const salesByMethodMinor = bigIntMapToSafeRecord(methodMap);
   const expensesByCurrencyMinor = bigIntMapToSafeRecord(expensesMap);
   const expectedBalancesMinor = bigIntMapToSafeRecord(expectedMap);

@@ -2,6 +2,7 @@ import { AppError, type ProfileLoader } from '@shac/kernel';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { authenticateWorkerActor, type HonoEnv } from './command-registry.js';
+import { executePerimeterLockdown, LockdownBodySchema, readLockdownState } from './physical-lockdown-helpers.js';
 
 const UpsertDeviceSchema = z.object({
   deviceCode: z.string().min(1).max(64),
@@ -90,6 +91,7 @@ export function createPhysicalHeliosRoutes(profileLoader: ProfileLoader) {
         c.env.DB.prepare(`SELECT id, item_kind, unit_id, title, body_or_details_json, status, created_at FROM condo_community_hub WHERE tenant_id = ?1 AND item_kind IN ('visitor_pass', 'package_delivery') AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 40`).bind(tid),
       ]);
       const lprGates = ((gateRes?.results ?? []) as Array<Record<string, unknown>>).map((g) => ({ ...g, meta: parseMeta(g.custom_fields as string) }));
+      const lockdownState = await readLockdownState(c.env.DB, tid, auth.actor.orgId);
       const condoItems = (condoRes?.results ?? []) as Array<Record<string, unknown>>;
       return c.json({
         devices: devRes?.results ?? [],
@@ -102,6 +104,7 @@ export function createPhysicalHeliosRoutes(profileLoader: ProfileLoader) {
         tamperAlerts: tamperRes?.results ?? [],
         condoPasses: condoItems.filter((i) => i.item_kind === 'visitor_pass'),
         condoPackages: condoItems.filter((i) => i.item_kind === 'package_delivery'),
+        lockdownState,
       });
     })
     .post('/physical/devices/upsert-or-toggle', async (c) => {
@@ -139,11 +142,10 @@ export function createPhysicalHeliosRoutes(profileLoader: ProfileLoader) {
     })
     .post('/physical/devices/lockdown', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'physical', 'physical.passes.write');
-      const nowSec = Math.floor(Date.now() / 1000);
-      const res = await c.env.DB.prepare(
-        `UPDATE phy_devices_and_locks SET lock_state = 'LOCKED', updated_at = ?1 WHERE tenant_id = ?2 AND org_id = ?3 AND deleted_at IS NULL`,
-      ).bind(nowSec, auth.actor.tenantId, auth.actor.orgId).run();
-      return c.json({ ok: true, lockedCount: res.meta?.changes ?? 0 }, 200);
+      const parsed = LockdownBodySchema.safeParse(await c.req.json().catch(() => ({})));
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid lockdown payload', parsed.error.flatten());
+      const res = await executePerimeterLockdown(c.env, auth.actor, parsed.data.mode, parsed.data.reason);
+      return c.json(res, 200);
     })
     .post('/physical/gate-events', async (c) => {
       const auth = await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'physical', 'physical.passes.write');

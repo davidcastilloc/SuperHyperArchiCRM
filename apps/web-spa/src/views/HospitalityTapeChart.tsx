@@ -5,34 +5,74 @@ export interface TapeChartUnit {
 }
 
 export interface TapeChartBooking {
-  id: string;
-  confirmation_code: string;
-  unit_id: string | null;
+  id?: string;
+  confirmation_code?: string;
+  unit_id?: string | null;
   guestName?: string | null;
   source_channel?: string;
+  checkInDate?: string | null;
+  checkOutDate?: string | null;
   scheduled_start: number;
   scheduled_end?: number;
   status: string;
+}
+
+const EXCLUDED_TAPE_STATUSES = new Set(['CANCELLED', 'CHECKED_OUT', 'NO_SHOW']);
+
+export function localTodayIso(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function toCalendarDateIso(epochOrIso: number | string): string {
+  if (typeof epochOrIso === 'string') {
+    const clean = epochOrIso.trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  }
+  const num = Number(epochOrIso);
+  if (!Number.isFinite(num)) return localTodayIso();
+  const ms = num >= 1e12 ? num : num * 1000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function addDaysUtcIso(baseIso: string, offsetDays: number): string {
+  const ms = Date.parse(`${baseIso}T00:00:00Z`) + offsetDays * 86_400_000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** Standard hotel semi-open interval occupancy: checkInIso <= dayIso < checkOutIso. */
+export function isNightOccupied(booking: TapeChartBooking, dayIso: string): boolean {
+  const status = (booking.status ?? '').trim().toUpperCase();
+  if (EXCLUDED_TAPE_STATUSES.has(status)) return false;
+  const checkInIso = booking.checkInDate?.slice(0, 10) || toCalendarDateIso(booking.scheduled_start);
+  const rawOutIso =
+    booking.checkOutDate?.slice(0, 10) ||
+    (booking.scheduled_end ? toCalendarDateIso(booking.scheduled_end) : addDaysUtcIso(checkInIso, 1));
+  const checkOutIso = rawOutIso <= checkInIso ? addDaysUtcIso(checkInIso, 1) : rawOutIso;
+  return checkInIso <= dayIso && dayIso < checkOutIso;
 }
 
 /** 7-day Horizontal Tape Chart (Habitaciones × Fechas) for Hospitality PMS Rack Visual. */
 export function HospitalityTapeChart({
   units,
   bookings,
+  startDateIso,
   onQuickReserve,
 }: {
   units: readonly TapeChartUnit[];
   bookings: readonly TapeChartBooking[];
+  startDateIso?: string;
   onQuickReserve: () => void;
 }) {
+  const originIso = startDateIso && /^\d{4}-\d{2}-\d{2}$/.test(startDateIso) ? startDateIso : localTodayIso();
   const days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(Date.now() + i * 86_400_000);
-    d.setUTCHours(0, 0, 0, 0);
+    const iso = addDaysUtcIso(originIso, i);
+    const utcDate = new Date(`${iso}T00:00:00Z`);
     return {
-      iso: d.toISOString().slice(0, 10),
-      label: d.toLocaleDateString('es', { weekday: 'short', day: 'numeric' }),
-      startSec: Math.floor(d.getTime() / 1000),
-      endSec: Math.floor(d.getTime() / 1000) + 86_400,
+      iso,
+      label: utcDate.toLocaleDateString('es', { weekday: 'short', day: 'numeric', timeZone: 'UTC' }),
     };
   });
 
@@ -57,15 +97,12 @@ export function HospitalityTapeChart({
               <tr key={u.id}>
                 <td className="py-1.5 pr-2 font-mono font-semibold text-foreground">{u.unit_number}</td>
                 {days.map((day) => {
-                  const hit = bookings.find(
-                    (b) => b.unit_id === u.id && b.status !== 'cancelled' && b.status !== 'checked_out'
-                      && b.scheduled_start < day.endSec && (b.scheduled_end ?? b.scheduled_start + 86_400) > day.startSec,
-                  );
+                  const hit = bookings.find((b) => b.unit_id === u.id && isNightOccupied(b, day.iso));
                   return (
-                    <td key={day.iso} className="p-1 text-center">
+                    <td key={day.iso} data-date={day.iso} data-occupied={hit ? 'true' : 'false'} className="p-1 text-center">
                       {hit ? (
-                        <span title={`${hit.confirmation_code} · ${hit.guestName ?? 'Huésped'}`} className="block truncate rounded bg-primary/15 px-1 py-1 font-mono text-[10px] font-semibold text-primary">
-                          {hit.guestName?.split(' ')[0] ?? hit.confirmation_code.slice(-4)}
+                        <span title={`${hit.confirmation_code ?? ''} · ${hit.guestName ?? 'Huésped'}`} className="block truncate rounded bg-primary/15 px-1 py-1 font-mono text-[10px] font-semibold text-primary">
+                          {hit.guestName?.split(' ')[0] ?? (hit.confirmation_code ? hit.confirmation_code.slice(-4) : 'Ocup.')}
                         </span>
                       ) : (
                         <span className="block rounded border border-dashed border-border/70 py-1 text-[10px] text-muted-foreground/60">Libre</span>

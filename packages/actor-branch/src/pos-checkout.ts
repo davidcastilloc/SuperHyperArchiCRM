@@ -19,6 +19,23 @@ import {
   requireOpenPosShiftRow,
 } from './pos-shift.js';
 
+function resolveChangeMethodKey(
+  payments: CheckoutPosSaleInput['payments'],
+  salesByMethodMap: ReadonlyMap<string, bigint>,
+  currency: string,
+): string {
+  const cashPay = payments.find(
+    (p) => p.paymentCurrency === currency && p.methodCode.toUpperCase().includes('CASH'),
+  );
+  if (cashPay) return `${currency}:${cashPay.methodCode}`;
+  if (salesByMethodMap.has(`${currency}:CASH`)) return `${currency}:CASH`;
+  for (const key of salesByMethodMap.keys()) {
+    if (key.startsWith(`${currency}:`) && key.toUpperCase().includes('CASH')) return key;
+  }
+  const anyPay = payments.find((p) => p.paymentCurrency === currency);
+  return anyPay ? `${currency}:${anyPay.methodCode}` : `${currency}:CASH`;
+}
+
 function addBigIntEntry(
   map: Map<string, bigint>,
   key: string,
@@ -114,7 +131,10 @@ export function checkoutPosSaleInTx(
     for (const [currency, changeMinor] of Object.entries(
       input.changeByCurrencyMinor,
     )) {
-      addBigIntEntry(salesByCurrencyMap, currency, -BigInt(changeMinor));
+      const delta = -BigInt(changeMinor);
+      addBigIntEntry(salesByCurrencyMap, currency, delta);
+      const methodKey = resolveChangeMethodKey(input.payments, salesByMethodMap, currency);
+      addBigIntEntry(salesByMethodMap, methodKey, delta);
     }
   }
 

@@ -137,7 +137,7 @@ export async function persistCheckoutBatch(params: {
       financialAccountId: p.financialAccountId,
       methodCode: p.methodCode,
       currency: p.currency,
-      amountMinor: p.amountMinor,
+      amountMinor: p.netAmountMinor,
       exchangeRateMicros: p.exchangeRateMicros,
       referenceNumber: p.referenceNumber ?? null,
       externalGatewayTxId: p.externalGatewayTxId ?? null,

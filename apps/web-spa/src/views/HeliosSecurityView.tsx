@@ -22,6 +22,7 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
   const [cargoManifest, setCargoManifest] = useState('');
   const [lprScanPlate, setLprScanPlate] = useState('');
   const [pulseCountdowns, setPulseCountdowns] = useState<Record<string, number>>({});
+  const [lockdownConfirmOpen, setLockdownConfirmOpen] = useState(false);
   const [issuedPass, setIssuedPass] = useState<{ visitorName: string; secretPin: string } | null>(null);
   const [deviceModalOpen, setDeviceModalOpen] = useState(false);
   const [validateModalOpen, setValidateModalOpen] = useState(false);
@@ -48,12 +49,16 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
   });
 
   const lockdownMutation = useMutation({
-    mutationFn: async () => {
-      const res = await rpc.api.physical.devices.lockdown.$post({}, { init: { body: '{}', headers: { 'content-type': 'application/json' } } });
+    mutationFn: async (vars: { mode: 'ACTIVATE' | 'RELEASE'; reason?: string }) => {
+      const res = await rpc.api.physical.devices.lockdown.$post({}, { init: { body: JSON.stringify(vars), headers: { 'content-type': 'application/json' } } });
       if (!res.ok) throw await readApiError(res);
-      return (await res.json()) as { lockedCount: number };
+      return (await res.json()) as { mode: 'ACTIVATE' | 'RELEASE'; lockedCount: number; unlockedCount: number; isLockdownActive: boolean };
     },
-    onSuccess: (d) => { setErrorMsg(null); setPulseCountdowns({}); void queryClient.invalidateQueries({ queryKey: ['physical', 'overview'] }); setStatusMsg(`LOCKDOWN PERIMETRAL ACTIVO: ${d.lockedCount} puerta(s) bloqueadas.`); },
+    onSuccess: (d) => {
+      setErrorMsg(null); setLockdownConfirmOpen(false); setPulseCountdowns({});
+      void queryClient.invalidateQueries({ queryKey: ['physical', 'overview'] });
+      setStatusMsg(d.mode === 'ACTIVATE' ? `LOCKDOWN PERIMETRAL ACTIVO: ${d.lockedCount} puerta(s) bloqueadas.` : `Lockdown levantado: operación normal restaurada (${d.unlockedCount} puerta(s) liberadas).`);
+    },
     onError: (err: Error) => setErrorMsg(err.message),
   });
 
@@ -152,6 +157,7 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
   const tamperAlerts = (dataRec?.tamperAlerts ?? []) as Array<{ id: string; device_id: string; alert_kind: string; severity: string; description: string }>;
   const condoPasses = (dataRec?.condoPasses ?? []) as Array<{ id: string; unit_id?: string | null; title: string; status: string }>;
   const condoPackages = (dataRec?.condoPackages ?? []) as Array<{ id: string; unit_id?: string | null; title: string; status: string }>;
+  const lockdownState = (dataRec?.lockdownState ?? { isLockdownActive: false, lockdownActivatedAt: null, lockdownActivatedBy: null, lockdownReason: null }) as { isLockdownActive: boolean; lockdownActivatedAt: number | null; lockdownActivatedBy: string | null; lockdownReason: string | null };
 
   return (
     <section className="space-y-4" data-slot="helios-security-view">
@@ -163,11 +169,33 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => setValidateModalOpen(true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-muted"><QrCode className="size-3.5" /><span>Validar QR/PIN</span></button>
             <button type="button" onClick={() => setDeviceModalOpen(true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-muted"><Plus className="size-3.5" /><span>Dispositivo</span></button>
-            <button type="button" disabled={lockdownMutation.isPending} onClick={() => lockdownMutation.mutate()} className="inline-flex min-h-11 items-center gap-1.5 rounded-md bg-destructive px-3.5 text-xs font-semibold text-destructive-foreground shadow-xs"><Lock className="size-3.5" /><span>Lockdown Perimetral</span></button>
+            {lockdownState.isLockdownActive ? (
+              <button type="button" disabled={lockdownMutation.isPending} onClick={() => lockdownMutation.mutate({ mode: 'RELEASE' })} className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-status-success-border bg-status-success-bg px-3.5 text-xs font-semibold text-status-success-text shadow-xs"><LockOpen className="size-3.5" /><span>Levantar Lockdown / Restaurar Normal</span></button>
+            ) : (
+              <button type="button" disabled={lockdownMutation.isPending} onClick={() => setLockdownConfirmOpen((v) => !v)} className="inline-flex min-h-11 items-center gap-1.5 rounded-md bg-destructive px-3.5 text-xs font-semibold text-destructive-foreground shadow-xs"><Lock className="size-3.5" /><span>Activar Lockdown Perimetral</span></button>
+            )}
           </div>
         }
       />
 
+{lockdownState.isLockdownActive ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive bg-destructive/10 px-4 py-3 text-xs text-destructive">
+          <div className="space-y-0.5">
+            <p className="font-bold tracking-wide">LOCKDOWN PERIMETRAL ACTIVO</p>
+            <p className="text-foreground">{lockdownState.lockdownReason ?? 'Todos los accesos perimetrales permanecen bloqueados.'}{lockdownState.lockdownActivatedBy ? ` · Por: ${lockdownState.lockdownActivatedBy}` : ''}{lockdownState.lockdownActivatedAt ? ` · ${formatGateTimestamp(lockdownState.lockdownActivatedAt)}` : ''}</p>
+          </div>
+          <button type="button" disabled={lockdownMutation.isPending} onClick={() => lockdownMutation.mutate({ mode: 'RELEASE' })} className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-background px-3 font-semibold text-foreground shadow-xs hover:bg-muted"><LockOpen className="size-3.5" /><span>Levantar Lockdown / Restaurar Normal</span></button>
+        </div>
+      ) : null}
+      {lockdownConfirmOpen && !lockdownState.isLockdownActive ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-card px-3.5 py-2.5 text-xs">
+          <span className="font-medium text-foreground">¿Confirmar bloqueo perimetral inmediato de todas las puertas elegibles?</span>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setLockdownConfirmOpen(false)} className="h-8 rounded border border-border px-2.5">Cancelar</button>
+            <button type="button" disabled={lockdownMutation.isPending} onClick={() => lockdownMutation.mutate({ mode: 'ACTIVATE' })} className="h-8 rounded bg-destructive px-3 font-semibold text-destructive-foreground">Confirmar Lockdown</button>
+          </div>
+        </div>
+      ) : null}
       <AiCopilotBanner title="Centinela Helios IA" summary="Correlaciona alertas de tamper, accesos LPR denegados y permanencia vehicular." prompts={['Resumir alertas de tamper y accesos LPR', 'Verificar estado de dispositivos IoT']} onRunPrompt={(p) => aiMutation.mutate(p)} reply={aiReply} onClearReply={() => setAiReply(null)} loading={aiMutation.isPending} />
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">

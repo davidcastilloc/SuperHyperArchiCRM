@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, UserCheck, X } from 'lucide-react';
 import type { CommerceLocalizationConfig } from '@shac/kernel';
 import { buildDefaultPosCustomer, type PosSelectedCustomer } from '../lib/posCheckoutHelpers';
+import { PARTIES_PICKER_QUERY_KEY, POS_CUSTOMER_PICKER_STALE_TIME } from '../lib/posStockGuard';
 import type { UiLocale } from '../lib/posLocale';
 import { INPUT_CLS, type Phase2ViewProps } from './phase2-format';
 
@@ -27,8 +28,10 @@ export function PosCustomerPickerModal({
   const en = locale === 'en';
 
   const partiesQuery = useQuery({
-    queryKey: ['customers', 'parties', 'pos-cart-picker', search],
+    queryKey: [PARTIES_PICKER_QUERY_KEY[0], PARTIES_PICKER_QUERY_KEY[1], 'pos-cart-picker', search],
     enabled: open,
+    staleTime: POS_CUSTOMER_PICKER_STALE_TIME,
+    refetchOnMount: 'always',
     queryFn: async () => {
       const res = await rpc.api.customers.parties.$get({
         query: { limit: '20', ...(search.trim() ? { search: search.trim() } : {}) },
@@ -36,6 +39,10 @@ export function PosCustomerPickerModal({
       return res.ok ? res.json() : { items: [] };
     },
   });
+
+  useEffect(() => {
+    if (open) void partiesQuery.refetch();
+  }, [open, partiesQuery.refetch]);
 
   if (!open) return null;
   const items = partiesQuery.data?.items ?? [];
