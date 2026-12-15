@@ -10,16 +10,16 @@ import {
 import { SurfaceLabView } from '../src/a2ui-lab/SurfaceLabView';
 import { isDarkColor, themeSpecToCssVars } from '../src/a2ui-lab/theme-engine';
 
-describe('A2UI v2 Live Playground & Developer Studio (/surface-lab)', () => {
+describe('A2UI v2 Live Playground & Surface Studio IDE (/surface-lab)', () => {
   it('generates CSS custom properties and dark/light flags from ThemeSpec', () => {
     const opticalVars = themeSpecToCssVars(SURFACE_PRESETS['optical-lab'].theme) as Record<string, string>;
-    expect(opticalVars['--shac-a2ui-accent']).toBe('#0F766E');
+    expect(opticalVars['--shac-a2ui-accent']).toBe('#0D6E6E');
     expect(opticalVars['--shac-a2ui-control-h']).toBe('34px');
-    expect(opticalVars['--primary']).toBe('#0F766E');
+    expect(opticalVars['--primary']).toBe('#0D6E6E');
     expect(isDarkColor(SURFACE_PRESETS['optical-lab'].theme.bg)).toBe(false);
 
     const gastroVars = themeSpecToCssVars(SURFACE_PRESETS['restaurant-gastro'].theme) as Record<string, string>;
-    expect(gastroVars['--shac-a2ui-accent']).toBe('#F59E0B');
+    expect(gastroVars['--shac-a2ui-accent']).toBe('#EA8C2E');
     expect(gastroVars['--shac-a2ui-control-h']).toBe('48px');
     expect(isDarkColor(SURFACE_PRESETS['restaurant-gastro'].theme.bg)).toBe(true);
   });
@@ -56,42 +56,42 @@ describe('A2UI v2 Live Playground & Developer Studio (/surface-lab)', () => {
     expect(removed.elements[removed.root]?.children).not.toContain(inserted.insertedKey);
 
     const patched = applyStudioPrompt(base.spec, base.theme, 'Modo oscuro táctil color ámbar y agrega KPI');
-    expect(patched.theme.accent).toBe('#F59E0B');
+    expect(patched.theme.accent).toBe('#EA8C2E');
     expect(patched.theme.density).toBe('touch');
     expect(isDarkColor(patched.theme.bg)).toBe(true);
     expect(patched.insertedKey).toBeTruthy();
   });
 
-  it('renders all 3 vertical presets + Developer Mode Studio tools without errors', () => {
+  it('renders all 3 vertical presets inside the 3-pane Surface Studio IDE without errors', () => {
     const opticalHtml = renderToStaticMarkup(createElement(SurfaceLabView, { initialPresetId: 'optical-lab' }));
     expect(opticalHtml).toContain('data-slot="surface-lab-view"');
+    expect(opticalHtml).toContain('data-slot="studio-left-rail"');
     expect(opticalHtml).toContain('data-slot="studio-inspector-panel"');
+    expect(opticalHtml).toContain('Capas');
+    expect(opticalHtml).toContain('Diseño');
+    expect(opticalHtml).toContain('Propiedades');
+    expect(opticalHtml).toContain('DevTools');
     expect(opticalHtml).toContain('Modo Dev');
-    expect(opticalHtml).toContain('Tema');
-    expect(opticalHtml).toContain('Bloques');
-    expect(opticalHtml).toContain('Prompt IA');
-    expect(opticalHtml).toContain('JSON');
     expect(opticalHtml).toContain('Desktop');
     expect(opticalHtml).toContain('Tablet');
     expect(opticalHtml).toContain('Mobile');
     expect(opticalHtml).toContain('data-preset="optical-lab"');
-    expect(opticalHtml).toContain('Esfera');
     expect(opticalHtml).toContain('data-asset-id="optical-frame-v1"');
     expect(opticalHtml).toContain('tallar_lente_optico');
-    expect(opticalHtml).toContain('#0F766E');
+    expect(opticalHtml).toContain('#0D6E6E');
 
     const gastroHtml = renderToStaticMarkup(createElement(SurfaceLabView, { initialPresetId: 'restaurant-gastro' }));
     expect(gastroHtml).toContain('data-preset="restaurant-gastro"');
     expect(gastroHtml).toContain('data-density="touch"');
     expect(gastroHtml).toContain('Mesas Activas');
     expect(gastroHtml).toContain('comanda_rapida');
-    expect(gastroHtml).toContain('#F59E0B');
+    expect(gastroHtml).toContain('#EA8C2E');
 
     const autoHtml = renderToStaticMarkup(createElement(SurfaceLabView, { initialPresetId: 'auto-care-lube' }));
     expect(autoHtml).toContain('data-preset="auto-care-lube"');
     expect(autoHtml).toContain('data-asset-id="vehicle-top-4zones-v1"');
     expect(autoHtml).toContain('Bahía 02');
     expect(autoHtml).toContain('registrar_inspeccion');
-    expect(autoHtml).toContain('#2563EB');
+    expect(autoHtml).toContain('#1D4ED8');
   });
 });
