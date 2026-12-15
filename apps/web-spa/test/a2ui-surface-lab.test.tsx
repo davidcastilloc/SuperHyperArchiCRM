@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SURFACE_PRESETS } from '../src/a2ui-lab/catalog-and-presets';
+import { installCryptoRandomUuidPolyfill } from '../src/lib/cryptoPolyfill';
 import { nextZoneStatus } from '../src/a2ui-lab/custom-fields';
 import {
   createBlankRouteSpec, DEFAULT_INSTANCE_ROUTE_SURFACES, resetInstanceStudio,
@@ -16,6 +17,23 @@ import { SurfaceLabView } from '../src/a2ui-lab/SurfaceLabView';
 import { isDarkColor, themeSpecToCssVars } from '../src/a2ui-lab/theme-engine';
 
 describe('A2UI v2 Live Playground, Surface Studio IDE & CRM Instance Editor', () => {
+  it('polyfills crypto.randomUUID on non-secure HTTP contexts and preserves native implementation', () => {
+    const fakeCrypto = {
+      getRandomValues: (arr: Uint8Array) => {
+        for (let i = 0; i < arr.length; i += 1) arr[i] = (i * 17 + 5) & 0xff;
+        return arr;
+      },
+    } as unknown as Crypto;
+    installCryptoRandomUuidPolyfill(fakeCrypto);
+    expect(typeof fakeCrypto.randomUUID).toBe('function');
+    expect(fakeCrypto.randomUUID()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+    const nativeFn = () => '00000000-0000-4000-8000-000000000000' as const;
+    const nativeCrypto = { randomUUID: nativeFn, getRandomValues: fakeCrypto.getRandomValues } as unknown as Crypto;
+    installCryptoRandomUuidPolyfill(nativeCrypto);
+    expect(nativeCrypto.randomUUID).toBe(nativeFn);
+  });
+
   it('generates CSS custom properties and dark/light flags from ThemeSpec', () => {
     const opticalVars = themeSpecToCssVars(SURFACE_PRESETS['optical-lab'].theme) as Record<string, string>;
     expect(opticalVars['--shac-a2ui-accent']).toBe('#0D6E6E');

@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-router';
 import { clearAuthSession, setAuthSession, useAuthSession, type AuthSession } from './lib/authSession';
 import { installVitePreloadErrorRecovery } from './lib/chunkRecovery';
+import { installCryptoRandomUuidPolyfill } from './lib/cryptoPolyfill';
 import {
   buildStableActiveProfile, MarketProfileProvider, resolveRouteDensity,
   useMarketVocabulary, useNetworkOnline, usePersistedTheme, type ActiveMarketProfile,
@@ -266,6 +267,7 @@ declare module '@tanstack/react-router' {
   }
 }
 
+installCryptoRandomUuidPolyfill();
 if (typeof window !== 'undefined') installVitePreloadErrorRecovery();
 const rootElement = typeof document !== 'undefined' ? document.getElementById('root') : null;
 if (rootElement) {
