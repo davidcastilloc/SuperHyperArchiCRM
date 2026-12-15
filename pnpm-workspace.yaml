@@ -6,6 +6,7 @@ packages:
 allowBuilds:
   core-js-pure: false
   esbuild: true
+  lefthook: false
   workerd: true
 minimumReleaseAgeExclude:
   - '@cloudflare/vitest-plugin@1.8.3'

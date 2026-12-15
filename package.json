@@ -11,10 +11,14 @@
     "test:run": "pnpm -r test:run",
     "cloudflare:build": "node scripts/cloudflare-build.mjs",
     "cloudflare:deploy": "node scripts/cloudflare-deploy.mjs",
-    "qa:preflight": "node scripts/qa-preflight.mjs"
+    "qa:preflight": "node scripts/qa-preflight.mjs",
+    "prepare": "lefthook install",
+    "check:loc": "node scripts/check-loc-ratchet.mjs",
+    "check:boundaries": "node scripts/check-module-boundaries.mjs"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
+    "lefthook": "^2.3.2",
     "turbo": "^2.11.14",
     "typescript": "^5.8.2",
     "vitest": "^4.1.0"

@@ -1,0 +1,14 @@
+pre-commit:
+  parallel: true
+  commands:
+    gitleaks:
+      run: node scripts/check-gitleaks.mjs
+    loc-ratchet:
+      glob: "*.{ts,tsx}"
+      run: node scripts/check-loc-ratchet.mjs {staged_files}
+    module-boundaries:
+      glob: "*.{ts,tsx}"
+      run: node scripts/check-module-boundaries.mjs {staged_files}
+    frozen-v1-guard:
+      glob: "{apps/web-spa/**,packages/ui/**}"
+      run: pnpm --filter @shac/web-spa exec vitest run test/ui-freeze-guard.test.ts test/ui-freeze-screens-8-9-10.test.ts
