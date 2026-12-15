@@ -1,0 +1,96 @@
+name: PR Risk Guard & Solo-Dev CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  ci-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: node scripts/check-loc-ratchet.mjs
+      - run: node scripts/check-module-boundaries.mjs
+      - run: pnpm turbo run typecheck
+      - run: pnpm dlx knip --strict
+      - run: pnpm -r test:run
+
+  risk-and-automerge:
+    needs: [ci-gate]
+    if: ${{ !github.event.pull_request.head.repo.fork }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            const prNodeId = context.payload.pull_request.node_id;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number, per_page: 100,
+            });
+            const names = files.map((f) => f.filename);
+            const FROZEN_BASENAMES = new Set([
+              'ShacAppShell.tsx', 'RootShellFrame.tsx', 'DashboardView.tsx', 'nav.ts', 'globals.css',
+              'AuthPage.tsx', 'AuthBranchGate.tsx', 'CatalogView.tsx', 'CatalogSkuInspectorCard.tsx',
+              'CatalogProductFormPanel.tsx', 'catalogTableColumns.tsx', 'CatalogStructureView.tsx',
+              'CatalogPromotionsPanel.tsx', 'PromotionsView.tsx', 'CustomFieldsView.tsx',
+              'CustomFieldsSection.tsx', 'catalogHelpers.ts', 'catalogLocale.ts', 'PosView.tsx',
+              'PosTipAndHeaderStrip.tsx', 'PosReceiptPanel.tsx', 'PosTenderModal.tsx',
+              'PosConfirmReceiptModal.tsx', 'PosLineQtyAndQuickProductModals.tsx', 'PosHoldOrdersModal.tsx',
+              'PosProModals.tsx', 'PosBlindDenominationGrid.tsx', 'PosVarianceGateCard.tsx',
+              'PosZReportView.tsx', 'PosCashClosingModal.tsx', 'WmsView.tsx', 'WmsFefoInspectorCard.tsx',
+              'WmsPickingWorkbench.tsx', 'WmsLocationsView.tsx', 'FleetDispatchPanel.tsx',
+              'LabelsAndFleetView.tsx', 'wmsLocale.ts', 'AppStoreView.tsx',
+              'RegionalCommerceSettingsPanel.tsx', 'IntegrationsHubView.tsx',
+              'B2bReorderEvaluatorCard.tsx', 'QuotesView.tsx', 'QuoteInspectorCard.tsx',
+              'SalesOrdersView.tsx', 'OrderInspectorCard.tsx', 'b2bMeshHelpers.ts', 'b2bMeshLocale.ts',
+              'HospitalityPmsView.tsx', 'SpaceBookingAndFolioModal.tsx', 'CondoResidentHubView.tsx',
+              'SplitRentLeaseModal.tsx', 'ClinicalEhrView.tsx', 'ClinicalAiScribeModal.tsx',
+              'ClinicalLabsRcmPanel.tsx', 'LegalPracticeView.tsx', 'LegalEdiscoveryAndEthicsPanel.tsx',
+              'ClaimsAndServicesView.tsx', 'HeliosSecurityView.tsx', 'HeliosPassAndLprModal.tsx',
+              'SmartCheckKioskView.tsx',
+            ]);
+            const isCritical = (f) =>
+              f.startsWith('packages/db-d1/migrations/') ||
+              f === 'packages/kernel/src/money.ts' ||
+              f.startsWith('packages/actor-branch/') ||
+              f.startsWith('packages/modules/finance/') ||
+              /(?:^|\/)wrangler\.jsonc$/.test(f) ||
+              FROZEN_BASENAMES.has(f.split('/').pop());
+            const isSafe = (f) =>
+              f.startsWith('docs/superpowers/') ||
+              f.startsWith('packages/testing/') ||
+              /\.test\.(ts|tsx)$/.test(f);
+            const criticalHits = names.filter(isCritical);
+            const allSafe = names.length > 0 && criticalHits.length === 0 && names.every(isSafe);
+            if (criticalHits.length > 0) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: pull_number, labels: ['needs-human-merge'] });
+              core.info(`Critical paths detected: ${criticalHits.join(', ')}`);
+              return;
+            }
+            if (allSafe) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: pull_number, labels: ['auto-merge-safe'] });
+              await github.graphql(
+                `mutation($id: ID!#) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { pullRequest { number } } `,
+                { id: prNodeId },
+              );
+              core.info('Enabled squash auto-merge for safe PR paths.');
+            } else {
+              core.info('Mixed or standard PR paths: CI passed, manual merge allowed without auto-merge.');
+            }
