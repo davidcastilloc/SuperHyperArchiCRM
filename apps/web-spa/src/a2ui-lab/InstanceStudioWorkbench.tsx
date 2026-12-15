@@ -16,7 +16,7 @@ import {
 } from './instance-studio-store';
 import { countLiveDatasetRecords } from './live-data-engine';
 import { applyStudioPrompt } from './studio-ops';
-import { extractBlueprintPayload, publishTenantStudioBlueprint, rollbackTenantStudioBlueprint } from './studio-remote-sync';
+import { extractBlueprintPayload, publishTenantStudioBlueprint, resolveStudioRollbackAction, rollbackTenantStudioBlueprint } from './studio-remote-sync';
 import { StudioHistoryDrawer } from './StudioHistoryDrawer';
 import { StudioInspectorPanel } from './StudioInspectorPanel';
 import { StudioLeftRail, type EditableNavItem } from './StudioLeftRail';
@@ -45,6 +45,7 @@ const QUICK_PROMPTS = [
 export interface InstanceStudioWorkbenchProps {
   pathname: string;
   povId: VerticalPovId;
+  baseEditionPreset?: string;
   activeProfile: ActiveMarketProfile;
   activeBranchName: string;
   navItems: EditableNavItem[];
@@ -54,14 +55,14 @@ export interface InstanceStudioWorkbenchProps {
   rpc?: ReturnType<typeof createRpcClient>;
   canPublish?: boolean;
   history?: StudioBlueprintRevision[];
-  onBlueprintChanged?: () => void;
+  onBlueprintChanged?: (nextCurrent: StudioBlueprintRevision | null) => void;
   onClose: () => void;
   children: ReactNode;
 }
 
 /** 100% Editable CRM Presentation Studio with 9 vertical POVs, live data binding & direct canvas selection. */
 export function InstanceStudioWorkbench({
-  pathname, povId, activeProfile, activeBranchName, navItems, effectiveTheme,
+  pathname, povId, baseEditionPreset, activeProfile, activeBranchName, navItems, effectiveTheme,
   selectedKey, onSelectKey, rpc, canPublish = false, history = [], onBlueprintChanged, onClose, children,
 }: InstanceStudioWorkbenchProps) {
   const studio = useInstanceStudio();
@@ -90,13 +91,19 @@ export function InstanceStudioWorkbench({
     if (!rpc) throw new Error('RPC no disponible en vista preview');
     const res = await publishTenantStudioBlueprint(rpc, extractBlueprintPayload(getInstanceStudioSnapshot()), note);
     markBlueprintPublished(res.current);
-    onBlueprintChanged?.();
+    onBlueprintChanged?.(res.current);
   }
   async function handleRemoteRollback(targetRevisionId: string | null, note?: string) {
+    if (resolveStudioRollbackAction(getInstanceStudioSnapshot(), targetRevisionId) === 'local-reset') {
+      hydrateTenantBlueprint(null, true);
+      setPromptSummary(null);
+      return;
+    }
     if (!rpc) throw new Error('RPC no disponible en vista preview');
     const res = await rollbackTenantStudioBlueprint(rpc, targetRevisionId, note);
     hydrateTenantBlueprint(res.current, true);
-    onBlueprintChanged?.();
+    if (targetRevisionId === null) setPromptSummary(null);
+    onBlueprintChanged?.(res.current);
   }
   function convertClassicRoute() {
     const starter = createEditableBlankSpec(pathname, povId);
@@ -265,7 +272,7 @@ export function InstanceStudioWorkbench({
                     <pre className="font-mono text-[11px] text-zinc-300">{studio.actionLog.length ? JSON.stringify(studio.actionLog, null, 2) : '// Ejecuta un formulario o botón en pantalla para ver el payload aquí.'}</pre>
                   </div>
                 ) : null}
-                {drawerTab === 'publish' ? <StudioHistoryDrawer studio={studio} canPublish={canPublish} defaultPresetLabel={VERTICAL_POV_META[resolveVerticalPovId(activeProfile.editionPreset, null)].label} history={history} onPublish={handleRemotePublish} onRollback={handleRemoteRollback} /> : null}
+                {drawerTab === 'publish' ? <StudioHistoryDrawer studio={studio} canPublish={canPublish} defaultPresetLabel={VERTICAL_POV_META[resolveVerticalPovId(baseEditionPreset ?? activeProfile.editionPreset, null)].label} history={history} onPublish={handleRemotePublish} onRollback={handleRemoteRollback} /> : null}
               </div>
             </section>
           ) : null}

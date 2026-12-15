@@ -7,7 +7,7 @@ import {
   applyInstanceThemeToDocument, hydrateTenantBlueprint, installAgentPresentationBridge,
   recordInstanceAction, useInstanceStudio,
 } from '../a2ui-lab/instance-studio-store';
-import { fetchTenantStudioBlueprint } from '../a2ui-lab/studio-remote-sync';
+import { applyStudioBlueprintCacheUpdate, fetchTenantStudioBlueprint } from '../a2ui-lab/studio-remote-sync';
 import { isDarkColor } from '../a2ui-lab/theme-engine';
 import {
   filterNavItemsForProfile, isSupportedA2uiRoute, resolveVerticalPovId, VERTICAL_POV_META,
@@ -238,6 +238,7 @@ export function RootShellFrame({
         <InstanceStudioWorkbench
           pathname={pathname}
           povId={effectivePovId}
+          baseEditionPreset={activeProfile.editionPreset}
           activeProfile={shellProfile}
           activeBranchName={activeBranchName}
           navItems={scopedNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))}
@@ -247,7 +248,13 @@ export function RootShellFrame({
           rpc={rpc}
           canPublish={studioQuery.data?.canPublish ?? false}
           history={studioQuery.data?.history ?? []}
-          onBlueprintChanged={() => void queryClient.invalidateQueries({ queryKey: ['studio-blueprint'] })}
+          onBlueprintChanged={(nextCurrent) => {
+            queryClient.setQueryData(
+              ['studio-blueprint', session?.actor.tenantId ?? 'anon'],
+              (prev: Awaited<ReturnType<typeof fetchTenantStudioBlueprint>> | undefined) =>
+                applyStudioBlueprintCacheUpdate(prev, nextCurrent),
+            );
+          }}
           onClose={() => setEditorOpen(false)}
         >
           {shellNode}

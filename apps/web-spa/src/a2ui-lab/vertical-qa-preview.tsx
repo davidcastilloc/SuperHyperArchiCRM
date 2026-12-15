@@ -259,7 +259,7 @@ function VerticalQaShellInner({ initialPovId, initialRoute, initialEditor }: { i
   if (!editorOpen) return shellNode;
   const scopedNavItems = filterNavItemsForProfile(rawNavItems, shellProfile.activeModules, povId);
   return (
-    <InstanceStudioWorkbench pathname={pathname} povId={povId} activeProfile={shellProfile} activeBranchName={seed.branchName} navItems={scopedNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))} effectiveTheme={effectiveThemeSpec} selectedKey={selectedKey} onSelectKey={setSelectedKey} onClose={() => setEditorOpen(false)}>
+    <InstanceStudioWorkbench pathname={pathname} povId={povId} baseEditionPreset={initialPovId} activeProfile={shellProfile} activeBranchName={seed.branchName} navItems={scopedNavItems.map((i) => ({ id: i.id, href: i.href, label: i.label, group: i.group }))} effectiveTheme={effectiveThemeSpec} selectedKey={selectedKey} onSelectKey={setSelectedKey} onClose={() => setEditorOpen(false)}>
       {shellNode}
     </InstanceStudioWorkbench>
   );

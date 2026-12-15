@@ -2,6 +2,7 @@ import type {
   StudioBlueprintGetResult,
   StudioBlueprintMutateResult,
   StudioBlueprintPayload,
+  StudioBlueprintRevision,
 } from '@shac/kernel';
 import type { createRpcClient } from '../lib/rpc';
 import type { InstanceStudioState } from './instance-studio-store';
@@ -78,4 +79,25 @@ export async function rollbackTenantStudioBlueprint(
     throw new Error(await readErrorMessage(res, 'Error al restaurar revisión Studio'));
   }
   return (await res.json()) as StudioBlueprintMutateResult;
+}
+
+/** Returns 'local-reset' when factory-resetting an unpublished draft, else 'remote-rollback'. */
+export function resolveStudioRollbackAction(
+  studio: Pick<InstanceStudioState, 'publishedRevision'>,
+  targetRevisionId: string | null,
+): 'local-reset' | 'remote-rollback' {
+  return targetRevisionId === null && !studio.publishedRevision ? 'local-reset' : 'remote-rollback';
+}
+
+/** Updates the Studio query cache authoritatively after publish/rollback without stale KV reads. */
+export function applyStudioBlueprintCacheUpdate(
+  prev: StudioBlueprintGetResult | null | undefined,
+  nextCurrent: StudioBlueprintRevision | null,
+): StudioBlueprintGetResult | null | undefined {
+  if (!prev) return prev;
+  const nextHistory =
+    prev.current && prev.current.revisionId !== nextCurrent?.revisionId
+      ? [prev.current, ...prev.history].slice(0, 10)
+      : prev.history;
+  return { ...prev, current: nextCurrent, history: nextHistory };
 }
