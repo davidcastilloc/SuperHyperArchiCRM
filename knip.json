@@ -7,126 +7,314 @@
     "scripts/**"
   ],
   "ignoreIssues": {
-    "packages/modules/customers/src/lib/custom-fields-validator.ts": ["files"],
-    "apps/federation-hub/src/envelopes.ts": ["exports"],
-    "apps/web-spa/src/lib/posTaxAndTender.ts": ["exports"],
-    "apps/web-spa/src/lib/regionalCommerceDraft.ts": ["exports"],
-    "apps/web-spa/src/lib/usePosScanner.ts": ["exports"],
-    "apps/web-spa/src/lib/usePosShiftAndCheckout.ts": ["types"],
-    "apps/web-spa/src/views/PosConfirmReceiptModal.tsx": ["exports"],
-    "apps/web-spa/src/views/PosReceiptPanel.tsx": ["exports"]
+    "packages/modules/customers/src/lib/custom-fields-validator.ts": [
+      "files"
+    ],
+    "apps/federation-hub/src/envelopes.ts": [
+      "exports"
+    ],
+    "apps/web-spa/src/lib/posTaxAndTender.ts": [
+      "exports"
+    ],
+    "apps/web-spa/src/lib/regionalCommerceDraft.ts": [
+      "exports"
+    ],
+    "apps/web-spa/src/lib/usePosScanner.ts": [
+      "exports"
+    ],
+    "apps/web-spa/src/lib/usePosShiftAndCheckout.ts": [
+      "types"
+    ],
+    "apps/web-spa/src/views/PosConfirmReceiptModal.tsx": [
+      "exports"
+    ],
+    "apps/web-spa/src/views/PosReceiptPanel.tsx": [
+      "exports"
+    ]
   },
   "workspaces": {
     "apps/node-worker": {
-      "entry": ["src/index.ts!", "src/__tests__/**/*.test.ts", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "src/__tests__/**/*.test.ts",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "apps/control-plane": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "apps/federation-hub": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "apps/web-spa": {
-      "entry": ["src/main.tsx!", "test/**/*.test.{ts,tsx}"],
-      "project": ["src/**/*.{ts,tsx}!", "test/**/*.{ts,tsx}"],
+      "entry": [
+        "src/main.tsx!",
+        "test/**/*.test.{ts,tsx}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "test/**/*.{ts,tsx}"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "editions/presets": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/kernel": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
-      "ignoreExportsUsedInFile": { "interface": true, "type": true }
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
+      "ignoreExportsUsedInFile": {
+        "interface": true,
+        "type": true
+      }
     },
     "packages/db-d1": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
-      "ignoreDependencies": ["zod"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
+      "ignoreDependencies": [
+        "zod"
+      ]
     },
     "packages/actor-branch": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/federation-sdk": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/ui": {
-      "entry": ["src/index.ts!", "test/**/*.test.{ts,tsx}"],
-      "project": ["src/**/*.{ts,tsx}!", "test/**/*.{ts,tsx}"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.{ts,tsx}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "test/**/*.{ts,tsx}"
+      ]
     },
     "packages/modules/iam": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/customers": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "packages/modules/catalog": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/regional": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/pos": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/wms": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
-      "ignoreDependencies": ["@shac/actor-branch"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
+      "ignoreDependencies": [
+        "@shac/actor-branch"
+      ]
     },
     "packages/modules/spaces": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "packages/modules/leases": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/services": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "packages/modules/cases": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/finance": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "packages/modules/portal": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/automation": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     },
     "packages/modules/physical": {
-      "entry": ["src/index.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"]
+      "entry": [
+        "src/index.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ]
     },
     "packages/modules/ai-agents": {
-      "entry": ["src/index.ts!", "src/ports.ts!", "src/risk-and-quota.ts!", "test/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "test/**/*.ts"],
+      "entry": [
+        "src/index.ts!",
+        "src/ports.ts!",
+        "src/risk-and-quota.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
+      "ignoreExportsUsedInFile": true
+    },
+    "apps/ai-worker": {
+      "entry": [
+        "src/index.ts!",
+        "src/local-rpc.ts!",
+        "test/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts!",
+        "test/**/*.ts"
+      ],
       "ignoreExportsUsedInFile": true
     }
   }

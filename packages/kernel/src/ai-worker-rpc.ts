@@ -24,8 +24,8 @@ export type AiStaffRpcRequest =
   | { readonly action: 'resolve_handoff'; readonly actor: AiRpcActor; readonly conversationId: string; readonly body: unknown };
 
 export interface AiPublicRpcRequest {
-  readonly action: 'chat'; readonly origin: string | null; readonly clientIp: string;
-  readonly orgIdHeader: string | null; readonly body: unknown;
+  readonly action: 'chat'; readonly origin: string | null; readonly requestOrigin?: string;
+  readonly clientIp: string; readonly orgIdHeader: string | null; readonly body: unknown;
 }
 
 export type AiKbRpcRequest =
@@ -37,7 +37,7 @@ export type AiKbRpcRequest =
 export type AiConfigRpcRequest =
   | { readonly action: 'list_profiles'; readonly actor: AiRpcActor }
   | { readonly action: 'upsert_profile'; readonly actor: AiRpcActor; readonly body: unknown }
-  | { readonly action: 'public_config'; readonly orgId?: string; readonly origin: string | null };
+  | { readonly action: 'public_config'; readonly orgId?: string; readonly tenantId?: string; readonly origin: string | null; readonly requestOrigin?: string };
 
 export interface AiTextCompletionRequest {
   readonly modelId?: string; readonly prompt: string; readonly systemPrompt?: string;
