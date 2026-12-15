@@ -9,11 +9,13 @@ import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
 interface ProposalRow {
   id: string;
+  agent_id?: string;
   target_command_id: string;
   target_record_id: string | null;
   confidence_bps: number;
   disposition: string;
   model_id: string;
+  summary?: string | null;
   created_at: number;
 }
 
@@ -171,10 +173,11 @@ export function AutomationView({ rpc }: Phase2ViewProps) {
             <div className="space-y-2">
               {proposals.map((p) => (
                 <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 p-3 text-xs">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <p className="font-semibold text-foreground">{p.target_command_id}</p>
+                    {p.summary ? <p className="break-words text-[11px] text-foreground/80">{p.summary}</p> : null}
                     <p className="font-mono text-[10px] text-muted-foreground">
-                      {p.id.slice(0, 12)} · {(p.confidence_bps / 100).toFixed(0)}% conf. · {p.disposition}
+                      {p.id.slice(0, 12)} · {p.agent_id ? `${p.agent_id} · ` : ''}{(p.confidence_bps / 100).toFixed(0)}% conf. · {p.disposition}
                     </p>
                   </div>
                   {p.disposition === 'PENDING' ? (

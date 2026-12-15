@@ -202,36 +202,52 @@ export function createPortalRoutes(profileLoader: ProfileLoader) {
 }
 
 /** Mounts /api/automation/* RPC routes with full Hono type inference. */
+const PROPOSAL_SUMMARY_KEYS = ['displayName', 'title', 'name', 'sku', 'question', 'proposalId', 'subject', 'orderNumber', 'code'] as const;
+
+function summarizeProposalDiff(rawJson: string): string | null {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    for (const key of PROPOSAL_SUMMARY_KEYS) {
+      const val = parsed[key];
+      if (typeof val === 'string' && val.trim()) {
+        const extra = key === 'displayName' && typeof parsed.primaryEmail === 'string' && parsed.primaryEmail.trim()
+          ? ` (${parsed.primaryEmail.trim()})` : '';
+        return `${val.trim()}${extra}`.slice(0, 120);
+      }
+    }
+    const fallback = Object.entries(parsed)
+      .filter(([k, v]) => k !== 'clientMutationId' && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'))
+      .slice(0, 2).map(([k, v]) => `${k}: ${String(v).trim()}`)
+      .filter((entry) => !entry.endsWith(': ')).join(' · ');
+    return fallback ? fallback.slice(0, 120) : null;
+  } catch { return null; }
+}
+
 export function createAutomationRoutes(profileLoader: ProfileLoader) {
   return new Hono<HonoEnv>()
     .get('/proposals', async (c) => {
       const auth = await authenticateWorkerActor(
-        c.env,
-        c.req.raw.headers,
-        profileLoader,
-        'automation',
-        'automation.proposals.decide',
-        { allowAiCopilotEntitlement: true },
+        c.env, c.req.raw.headers, profileLoader, 'automation', 'automation.proposals.decide', { allowAiCopilotEntitlement: true },
       );
       const orgPathPrefix = `${auth.actor.orgPath}%`;
       const rows = await c.env.DB.prepare(
-        `SELECT id, target_command_id, target_record_id, confidence_bps, disposition, model_id, created_at
+        `SELECT id, agent_id, target_command_id, target_record_id, proposed_diff_json, confidence_bps, disposition, model_id, created_at
          FROM kernel_ai_proposals
          WHERE tenant_id = ?1 AND deleted_at IS NULL
            AND org_id IN (SELECT id FROM iam_organizations WHERE tenant_id = ?1 AND (tree_path = ?2 OR tree_path LIKE ?3))
          ORDER BY created_at DESC LIMIT 30`,
-      )
-        .bind(auth.actor.tenantId, auth.actor.orgPath, orgPathPrefix)
-        .all<{
-          id: string;
-          target_command_id: string;
-          target_record_id: string | null;
-          confidence_bps: number;
-          disposition: string;
-          model_id: string;
-          created_at: number;
-        }>();
-      return c.json({ items: rows.results ?? [] });
+      ).bind(auth.actor.tenantId, auth.actor.orgPath, orgPathPrefix).all<{
+        id: string; agent_id: string; target_command_id: string; target_record_id: string | null;
+        proposed_diff_json: string; confidence_bps: number; disposition: string; model_id: string; created_at: number;
+      }>();
+      return c.json({
+        items: (rows.results ?? []).map((r) => ({
+          id: r.id, agent_id: r.agent_id, target_command_id: r.target_command_id, target_record_id: r.target_record_id,
+          confidence_bps: r.confidence_bps, disposition: r.disposition, model_id: r.model_id,
+          summary: summarizeProposalDiff(r.proposed_diff_json), created_at: r.created_at,
+        })),
+      });
     })
     .post(
       '/rules/evaluate',

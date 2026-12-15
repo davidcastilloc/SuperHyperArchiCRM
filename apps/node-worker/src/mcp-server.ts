@@ -40,6 +40,8 @@ function mcpSuccessResult(result: unknown) {
   };
 }
 
+const PROPOSAL_ONLY_BLOCKED_COMMANDS = new Set(['automation.proposals.decide']);
+
 async function createProposalFromMcp(
   cmd: CommandSpec<z.ZodTypeAny, unknown, ShacD1Database>,
   env: WorkerEnv,
@@ -47,14 +49,14 @@ async function createProposalFromMcp(
   profileLoader: ProfileLoader,
   args: Record<string, unknown>,
 ) {
-  const auth = await authenticateWorkerActor(
-    env,
-    rawHeaders,
-    profileLoader,
-    cmd.moduleId,
-    cmd.requiredPermission,
-    { allowAiCopilotEntitlement: cmd.id === 'automation.proposals.decide' },
-  );
+  if (PROPOSAL_ONLY_BLOCKED_COMMANDS.has(cmd.id)) {
+    throw new AppError(
+      'FORBIDDEN',
+      403,
+      `Command '${cmd.id}' cannot be queued or executed in proposal_only mode; a human must review proposals in /automation.`,
+    );
+  }
+  const auth = await authenticateWorkerActor(env, rawHeaders, profileLoader, cmd.moduleId, cmd.requiredPermission);
   const parsed = cmd.inputSchema.safeParse(args);
   if (!parsed.success) {
     throw new AppError('VALIDATION_ERROR', 400, 'Invalid command input', parsed.error.flatten());
@@ -77,6 +79,7 @@ async function createProposalFromMcp(
     riskLevel: 'YELLOW',
     targetCommandId: cmd.id,
     proposedDiff: parsed.data,
+    humanActionRequired: 'A human staff member must approve or reject this proposal in /automation. Do not attempt to approve it via MCP.',
   };
 }
 
@@ -98,6 +101,7 @@ export async function buildMcpServerForRequest(
 
   for (const cmd of ALL_COMMANDS) {
     if (!cmd.mcp.expose) continue;
+    if (isProposalOnly && PROPOSAL_ONLY_BLOCKED_COMMANDS.has(cmd.id)) continue;
     const moduleEnabled =
       profile.activeModules.includes(cmd.moduleId) ||
       (cmd.id === 'automation.proposals.decide' && profile.entitlements.aiCopilotEnabled);
