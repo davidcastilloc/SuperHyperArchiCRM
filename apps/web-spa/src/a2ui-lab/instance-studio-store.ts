@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Spec } from '@json-render/core';
+import type { StudioBlueprintRevision } from '@shac/kernel';
 import { isDarkColor, themeSpecToCssVars, type ThemeSpec } from './theme-engine';
 import type { EditableVocabKey, VerticalPovId } from './vertical-pov-themes';
 
@@ -29,6 +30,8 @@ export interface InstanceStudioState {
   classicRoutes: Record<string, boolean>;
   liveMutationsEnabled: boolean;
   actionLog: InstanceActionLog[];
+  publishedRevision: Omit<StudioBlueprintRevision, 'blueprint'> | null;
+  remoteDirty: boolean;
 }
 
 export interface AgentMetaSnapshot {
@@ -47,6 +50,8 @@ const EMPTY_STATE: InstanceStudioState = {
   classicRoutes: {},
   liveMutationsEnabled: false,
   actionLog: [],
+  publishedRevision: null,
+  remoteDirty: false,
 };
 
 const listeners = new Set<() => void>();
@@ -67,6 +72,8 @@ function readPersisted(): InstanceStudioState {
       classicRoutes: p.classicRoutes ?? {},
       liveMutationsEnabled: Boolean(p.liveMutationsEnabled),
       actionLog: Array.isArray(p.actionLog) ? p.actionLog.slice(0, 20) : [],
+      publishedRevision: p.publishedRevision ?? null,
+      remoteDirty: Boolean(p.remoteDirty),
     };
   } catch {
     return EMPTY_STATE;
@@ -86,17 +93,17 @@ export function useInstanceStudio(): InstanceStudioState {
 }
 
 export function setActivePovOverride(pov: VerticalPovId | null) {
-  commit({ ...state, activePovOverride: pov, theme: null, routeSurfaces: {} });
+  commit({ ...state, activePovOverride: pov, theme: null, routeSurfaces: {}, remoteDirty: true });
 }
 
-export function setInstanceTheme(theme: ThemeSpec | null) { commit({ ...state, theme }); }
+export function setInstanceTheme(theme: ThemeSpec | null) { commit({ ...state, theme, remoteDirty: true }); }
 
 export function setInstanceVocabulary(patch: Partial<Record<EditableVocabKey, string>>) {
   const nextVocab = { ...state.vocabulary, ...patch };
   for (const [k, v] of Object.entries(nextVocab)) {
     if (!v || !v.trim()) delete nextVocab[k as EditableVocabKey];
   }
-  commit({ ...state, vocabulary: nextVocab });
+  commit({ ...state, vocabulary: nextVocab, remoteDirty: true });
 }
 
 export function setNavItemOverride(href: string, patch: NavItemOverride) {
@@ -106,10 +113,10 @@ export function setNavItemOverride(href: string, patch: NavItemOverride) {
   const next = { ...state.navOverrides };
   if (!merged.label && !merged.hidden) delete next[href];
   else next[href] = merged;
-  commit({ ...state, navOverrides: next });
+  commit({ ...state, navOverrides: next, remoteDirty: true });
 }
 
-export function clearNavOverrides() { commit({ ...state, navOverrides: {} }); }
+export function clearNavOverrides() { commit({ ...state, navOverrides: {}, remoteDirty: true }); }
 
 export function upsertRouteSurface(pathname: string, spec: Spec | null) {
   const next = { ...state.routeSurfaces };
@@ -117,14 +124,14 @@ export function upsertRouteSurface(pathname: string, spec: Spec | null) {
   else next[pathname] = spec;
   const nextClassic = { ...state.classicRoutes };
   if (spec) delete nextClassic[pathname];
-  commit({ ...state, routeSurfaces: next, classicRoutes: nextClassic });
+  commit({ ...state, routeSurfaces: next, classicRoutes: nextClassic, remoteDirty: true });
 }
 
 export function setClassicRouteMode(pathname: string, classic: boolean) {
   const nextClassic = { ...state.classicRoutes };
   if (!classic) delete nextClassic[pathname];
   else nextClassic[pathname] = true;
-  commit({ ...state, classicRoutes: nextClassic });
+  commit({ ...state, classicRoutes: nextClassic, remoteDirty: true });
 }
 
 export function setLiveMutationsEnabled(liveMutationsEnabled: boolean) { commit({ ...state, liveMutationsEnabled }); }
@@ -145,10 +152,43 @@ export function importPresentationBlueprint(patch: Partial<InstanceStudioState>)
     classicRoutes: patch.classicRoutes ?? state.classicRoutes,
     liveMutationsEnabled: patch.liveMutationsEnabled ?? state.liveMutationsEnabled,
     actionLog: state.actionLog,
+    publishedRevision: state.publishedRevision,
+    remoteDirty: true,
   });
 }
 
-export function resetInstanceStudio() { commit(EMPTY_STATE); }
+export function getInstanceStudioSnapshot(): InstanceStudioState { return state; }
+
+export function hydrateTenantBlueprint(current: StudioBlueprintRevision | null, force = false) {
+  const revMeta = current ? { version: current.version, revisionId: current.revisionId, publishedAt: current.publishedAt, publishedBy: current.publishedBy, ...(current.note ? { note: current.note } : {}) } : null;
+  if (state.remoteDirty && !force) {
+    commit({ ...state, publishedRevision: revMeta });
+    return;
+  }
+  if (!current) {
+    commit({ ...EMPTY_STATE, actionLog: state.actionLog, liveMutationsEnabled: state.liveMutationsEnabled, publishedRevision: null, remoteDirty: false });
+    return;
+  }
+  const bp = current.blueprint;
+  commit({
+    ...state,
+    activePovOverride: bp.activePovOverride ?? null,
+    theme: bp.theme ?? null,
+    vocabulary: bp.vocabulary ?? {},
+    navOverrides: bp.navOverrides ?? {},
+    routeSurfaces: (bp.routeSurfaces as Record<string, Spec>) ?? {},
+    classicRoutes: bp.classicRoutes ?? {},
+    publishedRevision: revMeta,
+    remoteDirty: false,
+  });
+}
+
+export function markBlueprintPublished(rev: StudioBlueprintRevision | null) {
+  const revMeta = rev ? { version: rev.version, revisionId: rev.revisionId, publishedAt: rev.publishedAt, publishedBy: rev.publishedBy, ...(rev.note ? { note: rev.note } : {}) } : null;
+  commit({ ...state, publishedRevision: revMeta, remoteDirty: false });
+}
+
+export function resetInstanceStudio() { commit({ ...EMPTY_STATE, publishedRevision: state.publishedRevision, remoteDirty: Boolean(state.publishedRevision) }); }
 
 const MANAGED_CSS_KEYS = [
   '--background', '--foreground', '--card', '--card-foreground', '--popover', '--popover-foreground',

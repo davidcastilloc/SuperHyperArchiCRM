@@ -3,24 +3,28 @@ import './surface-lab.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Spec } from '@json-render/core';
-import { Eye, Plus, RotateCcw, Terminal, X } from 'lucide-react';
+import type { StudioBlueprintRevision } from '@shac/kernel';
+import { Eye, Plus, RotateCcw, Terminal, Upload, X } from 'lucide-react';
 import type { ActiveMarketProfile } from '../lib/marketProfile';
+import type { createRpcClient } from '../lib/rpc';
 import { CATALOG_COMPONENT_NAMES } from './catalog-and-presets';
 import {
-  clearInstanceActionLog, clearNavOverrides, resetInstanceStudio,
+  clearInstanceActionLog, getInstanceStudioSnapshot, clearNavOverrides, hydrateTenantBlueprint, markBlueprintPublished, resetInstanceStudio,
   setActivePovOverride, setClassicRouteMode, setInstanceTheme, setInstanceVocabulary,
   setLiveMutationsEnabled, setNavItemOverride, upsertRouteSurface, useInstanceStudio,
   type EditableVocabKey, type VerticalPovId,
 } from './instance-studio-store';
 import { countLiveDatasetRecords } from './live-data-engine';
 import { applyStudioPrompt } from './studio-ops';
+import { extractBlueprintPayload, publishTenantStudioBlueprint, rollbackTenantStudioBlueprint } from './studio-remote-sync';
+import { StudioHistoryDrawer } from './StudioHistoryDrawer';
 import { StudioInspectorPanel } from './StudioInspectorPanel';
 import { StudioLeftRail, type EditableNavItem } from './StudioLeftRail';
 import type { ThemeSpec } from './theme-engine';
 import { buildVerticalScreenSpec, createEditableBlankSpec } from './vertical-pov-blueprints';
 import { VERTICAL_POV_META, VERTICAL_POV_ORDER } from './vertical-pov-themes';
 
-type DevDrawerTab = 'prompt' | 'json' | 'data' | 'console';
+type DevDrawerTab = 'prompt' | 'json' | 'data' | 'console' | 'publish';
 
 const EMPTY_SPEC: Spec = { root: 'none', elements: {} };
 const VOCAB_FIELDS: Array<{ key: EditableVocabKey; label: string }> = [
@@ -47,6 +51,10 @@ export interface InstanceStudioWorkbenchProps {
   effectiveTheme: ThemeSpec;
   selectedKey: string;
   onSelectKey: (key: string) => void;
+  rpc?: ReturnType<typeof createRpcClient>;
+  canPublish?: boolean;
+  history?: StudioBlueprintRevision[];
+  onBlueprintChanged?: () => void;
   onClose: () => void;
   children: ReactNode;
 }
@@ -54,7 +62,7 @@ export interface InstanceStudioWorkbenchProps {
 /** 100% Editable CRM Presentation Studio with 9 vertical POVs, live data binding & direct canvas selection. */
 export function InstanceStudioWorkbench({
   pathname, povId, activeProfile, activeBranchName, navItems, effectiveTheme,
-  selectedKey, onSelectKey, onClose, children,
+  selectedKey, onSelectKey, rpc, canPublish = false, history = [], onBlueprintChanged, onClose, children,
 }: InstanceStudioWorkbenchProps) {
   const studio = useInstanceStudio();
   const queryClient = useQueryClient();
@@ -78,6 +86,18 @@ export function InstanceStudioWorkbench({
     setJsonError(null);
   }, [pathname, povId, effectiveSpec, effectiveTheme, studio.vocabulary, studio.navOverrides]);
 
+  async function handleRemotePublish(note?: string) {
+    if (!rpc) throw new Error('RPC no disponible en vista preview');
+    const res = await publishTenantStudioBlueprint(rpc, extractBlueprintPayload(getInstanceStudioSnapshot()), note);
+    markBlueprintPublished(res.current);
+    onBlueprintChanged?.();
+  }
+  async function handleRemoteRollback(targetRevisionId: string | null, note?: string) {
+    if (!rpc) throw new Error('RPC no disponible en vista preview');
+    const res = await rollbackTenantStudioBlueprint(rpc, targetRevisionId, note);
+    hydrateTenantBlueprint(res.current, true);
+    onBlueprintChanged?.();
+  }
   function convertClassicRoute() {
     const starter = createEditableBlankSpec(pathname, povId);
     upsertRouteSurface(pathname, starter);
@@ -166,6 +186,9 @@ export function InstanceStudioWorkbench({
           >
             {studio.liveMutationsEnabled ? 'RPC: LIVE' : 'RPC: DRY-RUN'}
           </button>
+          <button type="button" onClick={() => { setDrawerOpen(true); setDrawerTab('publish'); }} className={studio.remoteDirty ? 'inline-flex h-7 items-center gap-1 rounded border border-amber-600/70 bg-amber-950/60 px-2 text-[11px] font-medium text-amber-200' : 'inline-flex h-7 items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300 hover:bg-zinc-800'}>
+            <Upload className="size-3" /> {canPublish ? (studio.remoteDirty ? 'Publicar*' : 'Publicar') : (studio.publishedRevision ? `v${studio.publishedRevision.version}` : 'Sync')}
+          </button>
           <button type="button" onClick={() => setDrawerOpen((v) => !v)} className="inline-flex h-7 items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300 hover:bg-zinc-800">
             <Terminal className="size-3" /> Consola
           </button>
@@ -202,6 +225,7 @@ export function InstanceStudioWorkbench({
                     { id: 'json', label: 'Blueprint JSON' },
                     { id: 'data', label: `Datos en Vivo (${liveQueries.length})` },
                     { id: 'console', label: `Consola (${studio.actionLog.length})` },
+                    { id: 'publish', label: studio.remoteDirty ? 'Publicar & Historial*' : 'Publicar & Historial' },
                   ] as const).map(({ id, label }) => (
                     <button key={id} type="button" onClick={() => setDrawerTab(id)} className={drawerTab === id ? 'font-semibold text-white' : 'text-zinc-500 hover:text-zinc-300'}>
                       {label}
@@ -241,6 +265,7 @@ export function InstanceStudioWorkbench({
                     <pre className="font-mono text-[11px] text-zinc-300">{studio.actionLog.length ? JSON.stringify(studio.actionLog, null, 2) : '// Ejecuta un formulario o botón en pantalla para ver el payload aquí.'}</pre>
                   </div>
                 ) : null}
+                {drawerTab === 'publish' ? <StudioHistoryDrawer studio={studio} canPublish={canPublish} history={history} onPublish={handleRemotePublish} onRollback={handleRemoteRollback} /> : null}
               </div>
             </section>
           ) : null}

@@ -1,11 +1,13 @@
 import { Suspense, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Outlet } from '@tanstack/react-router';
 import { Bot, Code2, LogOut, UserRound } from 'lucide-react';
 import { ExternalPortalShell, ShacAppShell, ViewErrorBoundary } from '@shac/ui';
 import {
-  applyInstanceThemeToDocument, installAgentPresentationBridge,
+  applyInstanceThemeToDocument, hydrateTenantBlueprint, installAgentPresentationBridge,
   recordInstanceAction, useInstanceStudio,
 } from '../a2ui-lab/instance-studio-store';
+import { fetchTenantStudioBlueprint } from '../a2ui-lab/studio-remote-sync';
 import { isDarkColor } from '../a2ui-lab/theme-engine';
 import {
   filterNavItemsForProfile, isSupportedA2uiRoute, resolveVerticalPovId, VERTICAL_POV_META,
@@ -49,7 +51,17 @@ export function RootShellFrame({
   aiOpen, setAiOpen, onNavigate, onSwitchBranch, onLogout,
 }: RootShellFrameProps) {
   const [locale] = useLocale();
+  const queryClient = useQueryClient();
   const studio = useInstanceStudio();
+  const studioQuery = useQuery({
+    queryKey: ['studio-blueprint', session?.actor.tenantId ?? 'anon'],
+    queryFn: () => fetchTenantStudioBlueprint(rpc),
+    enabled: Boolean(session),
+    staleTime: 60_000,
+  });
+  useEffect(() => {
+    if (studioQuery.data) hydrateTenantBlueprint(studioQuery.data.current);
+  }, [studioQuery.data]);
   const [editorOpen, setEditorOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string>('none');
 
@@ -232,6 +244,10 @@ export function RootShellFrame({
           effectiveTheme={effectiveThemeSpec}
           selectedKey={selectedKey}
           onSelectKey={setSelectedKey}
+          rpc={rpc}
+          canPublish={studioQuery.data?.canPublish ?? false}
+          history={studioQuery.data?.history ?? []}
+          onBlueprintChanged={() => void queryClient.invalidateQueries({ queryKey: ['studio-blueprint'] })}
           onClose={() => setEditorOpen(false)}
         >
           {shellNode}

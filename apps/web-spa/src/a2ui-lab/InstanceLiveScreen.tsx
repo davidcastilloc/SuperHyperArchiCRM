@@ -5,6 +5,8 @@ import {
   createStateStore, JSONUIProvider, Renderer,
   type ComponentRegistry, type ComponentRenderProps, type Spec,
 } from '@json-render/react';
+import { useLocale } from '../lib/marketProfile';
+import { localizeBlueprintSpec } from './blueprint-i18n';
 import { surfaceLabRegistry } from './catalog-and-presets';
 import type { InstanceActionLog } from './instance-studio-store';
 import {
@@ -76,7 +78,9 @@ export function InstanceLiveScreen({
   pathname, povId, spec: specOverride, theme, rpc, editorOpen, liveMutationsEnabled, selectedKey,
   onSelectKey, onNavigate, onActionRecorded, onSnapshot,
 }: InstanceLiveScreenProps) {
-  const resolvedSpec = specOverride ?? buildVerticalScreenSpec(povId, pathname) ?? { root: 'empty', elements: { empty: { type: 'Stack', props: {}, children: [] } } };
+  const [locale] = useLocale();
+  const rawSpec = specOverride ?? buildVerticalScreenSpec(povId, pathname) ?? { root: 'empty', elements: { empty: { type: 'Stack', props: {}, children: [] } } };
+  const resolvedSpec = useMemo(() => localizeBlueprintSpec(rawSpec, locale), [rawSpec, locale]);
   const specSignature = JSON.stringify(resolvedSpec);
   const storeRef = useRef(createStateStore(resolvedSpec.state ?? {}));
   const store = useMemo(() => {
