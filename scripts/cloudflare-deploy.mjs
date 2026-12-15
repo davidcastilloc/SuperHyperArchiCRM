@@ -65,6 +65,11 @@ runPnpm(
 );
 
 runPnpm(
+  ['--filter', '@shac/ai-worker', 'exec', 'wrangler', 'deploy', '--minify'],
+  companionEnv,
+);
+
+runPnpm(
   ['--filter', '@shac/node-worker', 'exec', 'wrangler', 'd1', 'migrations', 'apply', 'shac-pc911itglobal', '--remote'],
   companionEnv,
 );
