@@ -8,6 +8,7 @@ import { applyStudioPrompt } from './studio-ops';
 import { StudioInspectorPanel } from './StudioInspectorPanel';
 import { StudioLeftRail } from './StudioLeftRail';
 import { isDarkColor, themeSpecToCssVars, type ThemeSpec } from './theme-engine';
+import { isVerticalQaSearch, VerticalQaPreview } from './vertical-qa-preview';
 
 interface ActionLogEntry { action: string; presetId: SurfacePresetId; timestamp: string; params: Record<string, unknown>; state: Record<string, unknown> }
 interface Snapshot { theme: ThemeSpec; spec: Spec }
@@ -35,10 +36,16 @@ function validatePayload(raw: string): Snapshot {
   return { theme: t as ThemeSpec, spec: sp as Spec };
 }
 
-export interface SurfaceLabViewProps { initialPresetId?: SurfacePresetId }
+export interface SurfaceLabViewProps { initialPresetId?: SurfacePresetId; searchOverride?: string }
 
 /** Linear/Figma-grade IDE workbench for A2UI v2 live surfaces at /surface-lab. */
-export function SurfaceLabView({ initialPresetId = 'optical-lab' }: SurfaceLabViewProps) {
+export function SurfaceLabView({ initialPresetId = 'optical-lab', searchOverride }: SurfaceLabViewProps) {
+  const rawSearch = searchOverride ?? (typeof window !== 'undefined' ? window.location.search : '');
+  if (isVerticalQaSearch(rawSearch)) return <VerticalQaPreview search={rawSearch} />;
+  return <SurfaceLabIdeView initialPresetId={initialPresetId} />;
+}
+
+function SurfaceLabIdeView({ initialPresetId = 'optical-lab' }: { initialPresetId?: SurfacePresetId }) {
   const initial = SURFACE_PRESETS[initialPresetId];
   const [presetId, setPresetId] = useState<SurfacePresetId>(initialPresetId);
   const [devMode, setDevMode] = useState(true);

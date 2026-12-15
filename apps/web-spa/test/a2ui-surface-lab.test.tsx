@@ -18,6 +18,9 @@ import { SurfaceLabView } from '../src/a2ui-lab/SurfaceLabView';
 import { isDarkColor, themeSpecToCssVars } from '../src/a2ui-lab/theme-engine';
 import { buildVerticalScreenSpec, createEditableBlankSpec } from '../src/a2ui-lab/vertical-pov-blueprints';
 import { SUPPORTED_A2UI_ROUTES, VERTICAL_POV_META, VERTICAL_POV_ORDER } from '../src/a2ui-lab/vertical-pov-themes';
+import {
+  createVerticalQaRpc, isVerticalQaSearch, parseVerticalQaParams, VerticalQaPreview,
+} from '../src/a2ui-lab/vertical-qa-preview';
 import { installCryptoRandomUuidPolyfill } from '../src/lib/cryptoPolyfill';
 import { createRpcClient } from '../src/lib/rpc';
 
@@ -158,5 +161,57 @@ describe('A2UI v2 Live Playground, 9-Vertical POV Presentation Layer & Studio ID
 
     const autoHtml = renderToStaticMarkup(createElement(SurfaceLabView, { initialPresetId: 'auto-care-lube' }));
     expect(autoHtml).toContain('registrar_inspeccion');
+  });
+
+  it('renders /surface-lab?qa=1 VerticalQaPreview with realistic mockRpc across 3+ verticals and editor modes', async () => {
+    expect(isVerticalQaSearch('?qa=1&pov=distro-wms&route=/wms')).toBe(true);
+    expect(isVerticalQaSearch('?pov=distro-wms')).toBe(false);
+
+    expect(parseVerticalQaParams('?qa=1&pov=retail-pos&route=/orders&editor=1')).toEqual({
+      povId: 'retail-pos',
+      route: '/orders',
+      editorOpen: true,
+    });
+    expect(parseVerticalQaParams('?qa=1&pov=unknown&route=/unknown&editor=0')).toEqual({
+      povId: 'distro-wms',
+      route: '/',
+      editorOpen: false,
+    });
+
+    const distroRpc = createVerticalQaRpc('distro-wms');
+    const [partiesRes, balancesRes, pmsRes, gateRes] = await Promise.all([
+      distroRpc.api.customers.parties.$get({ query: { limit: '50' } }),
+      distroRpc.api.branch.inventory.balances.$get({ query: {} }),
+      createVerticalQaRpc('hospitality-pms').api.hospitality.overview.$get(),
+      createVerticalQaRpc('industrial-gate').api.physical.overview.$get(),
+    ]);
+    const partiesJson = (await partiesRes.json()) as { items: unknown[] };
+    const balancesJson = (await balancesRes.json()) as { lots: unknown[] };
+    const pmsJson = (await pmsRes.json()) as { units: unknown[]; bookings: unknown[] };
+    const gateJson = (await gateRes.json()) as { devices: unknown[]; passes: unknown[] };
+    expect(partiesJson.items.length).toBeGreaterThanOrEqual(4);
+    expect(balancesJson.lots.length).toBeGreaterThanOrEqual(4);
+    expect(pmsJson.units.length).toBeGreaterThanOrEqual(4);
+    expect(gateJson.passes.length).toBeGreaterThanOrEqual(4);
+
+    const distroHtml = renderToStaticMarkup(
+      createElement(SurfaceLabView, { searchOverride: '?qa=1&pov=distro-wms&route=/wms&editor=0' }),
+    );
+    expect(distroHtml).toContain('data-slot="app-shell"');
+    expect(distroHtml).toContain('data-slot="instance-a2ui-live-screen"');
+    expect(distroHtml).toContain('WMS &amp; Inventario FEFO');
+    expect(distroHtml).not.toContain('data-slot="instance-studio-workbench"');
+
+    const retailEditorHtml = renderToStaticMarkup(
+      createElement(VerticalQaPreview, { search: '?qa=1&pov=retail-pos&route=/orders&editor=1' }),
+    );
+    expect(retailEditorHtml).toContain('data-slot="instance-studio-workbench"');
+    expect(retailEditorHtml).toContain('data-slot="app-shell"');
+    expect(retailEditorHtml).toContain('Ticket POS');
+
+    const hospitalityHtml = renderToStaticMarkup(
+      createElement(VerticalQaPreview, { search: '?qa=1&pov=hospitality-pms&route=/spaces&editor=0' }),
+    );
+    expect(hospitalityHtml).toContain('Rack PMS &amp; Reservas');
   });
 });
