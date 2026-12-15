@@ -25,6 +25,7 @@ const GateEventSchema = z.object({
   containerSeal: z.string().max(80).optional(),
   cargoManifest: z.string().max(160).optional(),
   hourlyRateMinor: z.number().int().nonnegative().default(200),
+  graceMinutes: z.number().int().min(0).max(240).default(0),
 });
 
 const LprListSchema = z.object({
@@ -50,6 +51,22 @@ const IncidentSchema = z.object({
   severity: z.enum(['LOW', 'MEDIUM', 'HIGH']).default('MEDIUM'),
   description: z.string().min(1).max(400),
 });
+
+export function computeParkingDwellAndFee(
+  entryAtSec: number,
+  exitAtSec: number,
+  hourlyRateMinor: number,
+  graceMinutes: number = 15,
+): { dwellMinutes: number; dwellFormatted: string; parkingFeeMinor: number } {
+  const dwellMinutes = Math.max(0, Math.round((exitAtSec - entryAtSec) / 60));
+  const hh = String(Math.floor(dwellMinutes / 60)).padStart(2, '0');
+  const mm = String(dwellMinutes % 60).padStart(2, '0');
+  if (graceMinutes > 0 && dwellMinutes <= graceMinutes) {
+    return { dwellMinutes, dwellFormatted: `${hh}:${mm}`, parkingFeeMinor: 0 };
+  }
+  const billableHours = Math.max(1, Math.ceil(Math.max(0, dwellMinutes - graceMinutes) / 60));
+  return { dwellMinutes, dwellFormatted: `${hh}:${mm}`, parkingFeeMinor: billableHours * hourlyRateMinor };
+}
 
 function parseMeta(raw: string | null | undefined): Record<string, unknown> {
   try { return JSON.parse(raw || '{}') as Record<string, unknown>; } catch { return {}; }
@@ -134,16 +151,28 @@ export function createPhysicalHeliosRoutes(profileLoader: ProfileLoader) {
       if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid gate event', parsed.error.flatten());
       const d = parsed.data;
       const nowSec = Math.floor(Date.now() / 1000);
-      if (d.passId) {
-        const existing = await c.env.DB.prepare(`SELECT custom_fields, created_at FROM phy_access_passes WHERE id = ?1 AND tenant_id = ?2`).bind(d.passId, auth.actor.tenantId).first<{ custom_fields: string; created_at: number }>();
+      const cleanPlate = d.licensePlate?.trim().toUpperCase() || null;
+      let targetPassId = d.passId ?? null;
+      if (!targetPassId && d.direction === 'EXIT' && cleanPlate) {
+        const openHit = await c.env.DB.prepare(
+          `SELECT id FROM phy_access_passes WHERE tenant_id = ?1 AND status != 'EXITED' AND deleted_at IS NULL AND UPPER(license_plate) = ?2 ORDER BY created_at DESC LIMIT 1`,
+        ).bind(auth.actor.tenantId, cleanPlate).first<{ id: string }>();
+        targetPassId = openHit?.id ?? null;
+      }
+      if (targetPassId) {
+        const existing = await c.env.DB.prepare(`SELECT custom_fields, created_at FROM phy_access_passes WHERE id = ?1 AND tenant_id = ?2`).bind(targetPassId, auth.actor.tenantId).first<{ custom_fields: string; created_at: number }>();
         const prev = parseMeta(existing?.custom_fields);
         const entryAt = (prev.entryAt as number | undefined) ?? existing?.created_at ?? nowSec;
-        const dwellMinutes = d.direction === 'EXIT' ? Math.max(1, Math.round((nowSec - entryAt) / 60)) : 0;
-        const parkingFeeMinor = d.direction === 'EXIT' ? Math.max(d.hourlyRateMinor, Math.ceil(dwellMinutes / 60) * d.hourlyRateMinor) : 0;
-        const nextMeta = JSON.stringify({ ...prev, direction: d.direction, entryAt, ...(d.direction === 'EXIT' ? { exitAt: nowSec, dwellMinutes, parkingFeeMinor } : {}) });
+        const feeCalc = d.direction === 'EXIT'
+          ? computeParkingDwellAndFee(entryAt, nowSec, d.hourlyRateMinor, d.graceMinutes)
+          : { dwellMinutes: 0, dwellFormatted: '00:00', parkingFeeMinor: 0 };
+        const nextMeta = JSON.stringify({
+          ...prev, direction: d.direction, entryAt,
+          ...(d.direction === 'EXIT' ? { exitAt: nowSec, ...feeCalc, hourlyRateMinor: d.hourlyRateMinor, graceMinutes: d.graceMinutes } : {}),
+        });
         await c.env.DB.prepare(`UPDATE phy_access_passes SET custom_fields = ?1, status = ?2, updated_at = ?3 WHERE id = ?4 AND tenant_id = ?5`)
-          .bind(nextMeta, d.direction === 'EXIT' ? 'EXITED' : 'ACTIVE', nowSec, d.passId, auth.actor.tenantId).run();
-        return c.json({ ok: true, passId: d.passId, direction: d.direction, dwellMinutes, parkingFeeMinor }, 200);
+          .bind(nextMeta, d.direction === 'EXIT' ? 'EXITED' : 'ACTIVE', nowSec, targetPassId, auth.actor.tenantId).run();
+        return c.json({ ok: true, passId: targetPassId, direction: d.direction, entryAt, exitAt: d.direction === 'EXIT' ? nowSec : undefined, ...feeCalc, hourlyRateMinor: d.hourlyRateMinor, graceMinutes: d.graceMinutes }, 200);
       }
       const id = crypto.randomUUID();
       const secret = id.slice(0, 8).toUpperCase();

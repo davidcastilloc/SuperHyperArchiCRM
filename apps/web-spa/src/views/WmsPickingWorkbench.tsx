@@ -81,6 +81,7 @@ export function WmsPickingWorkbench({
   });
 
   const openOrders = (b2bOrdersQuery.data?.items ?? []).filter((o) => o.fulfillmentStatus !== 'fulfilled' && o.status !== 'cancelled');
+  const selectedOrder = openOrders.find((o) => o.id === selectedOrderId) ?? null;
   const srcId = sourceLocationId || locations[0]?.id || 'loc_bin_main';
   const dstId = destLocationId || locations[1]?.id || locations[0]?.id || 'loc_customer';
   const srcLabel = locations.find((l) => l.id === srcId)?.code ?? srcId;
@@ -181,11 +182,11 @@ export function WmsPickingWorkbench({
 
         <SegmentedTabs activeId={operationKind} onSelect={(id) => setOperationKind(id as PickingOperationKind)} tabs={[{ id: 'outgoing_ship', label: s.picking.outgoingShip }, { id: 'internal_transfer', label: s.picking.internalTransfer }, { id: 'asn_receipt', label: s.picking.incomingReceipt }]} />
 
-        {operationKind === 'outgoing_ship' && openOrders.length > 0 ? (
+        {operationKind === 'outgoing_ship' ? (
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-muted-foreground">Cargar desde Orden B2B abierta (sugerencia FEFO)</span>
+            <span className="font-medium text-muted-foreground">Orden B2B vinculada (sugerencia FEFO)</span>
             <select value={selectedOrderId} onChange={(e) => void loadB2bOrderToPicking(e.target.value)} className={`${INPUT_CLS} min-h-10 w-full`}>
-              <option value="">Seleccionar orden B2B para despacho...</option>
+              <option value="">{openOrders.length === 0 ? 'Sin órdenes B2B abiertas (Despacho manual)' : 'Seleccionar orden B2B para despacho...'}</option>
               {openOrders.map((o) => <option key={o.id} value={o.id}>{o.orderNumber} · {o.partyName ?? 'Cliente B2B'}</option>)}
             </select>
           </label>
@@ -196,8 +197,8 @@ export function WmsPickingWorkbench({
           <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{s.picking.dest}</span><select value={dstId} onChange={(e) => setDestLocationId(e.target.value)} className={`${INPUT_CLS} min-h-10 w-full`}>{locations.length === 0 ? <option value="loc_customer">loc_customer</option> : null}{locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.code} · {loc.name}</option>)}</select></label>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-xs">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">{srcLabel} <ArrowRight className="size-3.5 text-primary" /> {dstLabel}</span>
+        <div data-slot="picking-packing-slip-header" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">{srcLabel} <ArrowRight className="size-3.5 text-primary" /> {dstLabel}{selectedOrder ? ` · Packing Slip ${selectedOrder.orderNumber}` : ''}</span>
           <span className="text-[11px] text-muted-foreground tabular-nums">{summary.lineCount} {locale === 'en' ? 'lines' : 'líneas'} · {summary.totalDoneUnits}/{summary.totalDemandedUnits} u</span>
         </div>
 

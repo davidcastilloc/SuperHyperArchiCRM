@@ -4,6 +4,10 @@ import { DataTable, StatusBadge } from '@shac/ui';
 import { GlJournalBuilder } from './GlJournalBuilder';
 import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, readApiError, type Phase2ViewProps } from './phase2-format';
 
+export function filterApSupplierParties<T extends { rolesMask?: string[] }>(parties: readonly T[]): T[] {
+  return parties.filter((p) => p.rolesMask?.some((r) => r === 'vendor' || r === 'supplier'));
+}
+
 export function FinanceApAndReconPanel({
   rpc,
   tab,
@@ -43,8 +47,7 @@ export function FinanceApAndReconPanel({
   const [stmtBal, setStmtBal] = useState('1500.00');
   const [bookBal, setBookBal] = useState('1500.00');
 
-  const vendorParties = parties.filter((p) => p.rolesMask?.includes('vendor'));
-  const apPartyOptions = vendorParties.length > 0 ? vendorParties : parties;
+  const apPartyOptions = filterApSupplierParties(parties);
 
   const coaMutation = useMutation({
     mutationFn: async () => {
@@ -183,9 +186,9 @@ export function FinanceApAndReconPanel({
       <div className="space-y-4">
         <form className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 sm:grid-cols-6" onSubmit={(e) => { e.preventDefault(); billMutation.mutate(); }}>
           <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">N° Factura</span><input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={`${INPUT_CLS} w-full font-mono`} required /></label>
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Proveedor</span>
+          <label className="space-y-1 text-xs"><span className="flex items-center justify-between gap-2 font-medium text-muted-foreground"><span>Proveedor</span>{apPartyOptions.length === 0 ? <a href="/parties" className="text-[11px] font-medium text-primary underline">+ Crear proveedor</a> : null}</span>
             <select value={vendorPartyId || apPartyOptions[0]?.id || ''} onChange={(e) => setVendorPartyId(e.target.value)} className={`${INPUT_CLS} w-full`}>
-              <option value="">{vendorParties.length === 0 ? 'Sin proveedores (General)' : 'General'}</option>
+              <option value="">{apPartyOptions.length === 0 ? 'Sin proveedores (General)' : 'General'}</option>
               {apPartyOptions.map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
             </select>
           </label>

@@ -41,6 +41,7 @@ export function PartyUpsertForm({
   vocabularyPartySingular,
   initialValues,
   allowedRoles = PARTY_ROLE_OPTIONS,
+  existingEmails = [],
   isPending,
   onSubmitPayload,
   onCancelEdit,
@@ -49,6 +50,7 @@ export function PartyUpsertForm({
   vocabularyPartySingular: string;
   initialValues: PartyFormInitialValues;
   allowedRoles?: readonly PartyRoleOption[];
+  existingEmails?: ReadonlyArray<{ id: string; email: string; displayName: string }>;
   isPending: boolean;
   onSubmitPayload: (payload: PartyFormPayload) => void;
   onCancelEdit?: () => void;
@@ -70,6 +72,10 @@ export function PartyUpsertForm({
   const [primaryEmail, setPrimaryEmail] = useState(initialValues.primaryEmail);
   const [creditLimitMajor, setCreditLimitMajor] = useState(initialValues.creditLimitMajor);
   const [customFields, setCustomFields] = useState(initialValues.customFields);
+  const normalizedEmail = primaryEmail.trim().toLowerCase();
+  const duplicateEmailMatch = normalizedEmail
+    ? existingEmails.find((item) => item.email.trim().toLowerCase() === normalizedEmail && item.id !== initialValues.id) ?? null
+    : null;
 
   useEffect(() => {
     setDisplayName(initialValues.displayName);
@@ -82,7 +88,7 @@ export function PartyUpsertForm({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!displayName.trim() || isPending) return;
+    if (!displayName.trim() || isPending || duplicateEmailMatch) return;
     const trimmedEmail = primaryEmail.trim();
     onSubmitPayload({
       ...(initialValues.id ? { id: initialValues.id } : {}),
@@ -120,7 +126,7 @@ export function PartyUpsertForm({
           <span className="font-medium text-muted-foreground">{en ? 'Credit ($)' : 'Crédito ($)'}</span>
           <input type="text" value={creditLimitMajor} onChange={(e) => setCreditLimitMajor(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} />
         </label>
-        <button type="submit" disabled={isPending || !displayName.trim()} className="h-9 shrink-0 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs disabled:opacity-50">
+        <button type="submit" disabled={isPending || !displayName.trim() || Boolean(duplicateEmailMatch)} className="h-9 shrink-0 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs disabled:opacity-50">
           {initialValues.id ? (en ? 'Update' : 'Actualizar') : (en ? 'Save' : 'Guardar')}
         </button>
         {initialValues.id && onCancelEdit ? (
@@ -129,6 +135,11 @@ export function PartyUpsertForm({
           </button>
         ) : null}
       </div>
+      {duplicateEmailMatch ? (
+        <p role="alert" className="rounded-md border border-status-warning-border bg-status-warning-bg px-3 py-1.5 text-xs font-medium text-status-warning-text md:col-span-6">
+          {en ? `A contact already exists with this email (${duplicateEmailMatch.displayName}).` : `Ya existe un contacto registrado con este correo (${duplicateEmailMatch.displayName}).`}
+        </p>
+      ) : null}
       {isHospitality ? (
         <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3 md:col-span-6 sm:grid-cols-5">
           <label className="space-y-1 text-xs">

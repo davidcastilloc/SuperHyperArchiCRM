@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, Car, Megaphone, Package, Plus, QrCode, Vote } from 'lucide-react';
 import { AiCopilotBanner, DataTable, KpiCard, PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
+import { CondoAmenitiesCalendarPanel } from './CondoAmenitiesCalendarPanel';
 import { CondoPollsPanel, CondoUnitsTable, type CondoUnitItem } from './CondoPollsAndUnitsPanel';
 import { formatMinorUnits, INPUT_CLS, readApiError, SELECT_CLS, type Phase2ViewProps } from './phase2-format';
 import { SplitRentLeaseModal } from './SplitRentLeaseModal';
@@ -136,10 +137,16 @@ export function CondoResidentHubView({ rpc }: Phase2ViewProps) {
         <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">{itemKind === 'amenity_booking' ? 'Amenidad (Piscina / Salón)' : itemKind === 'package_delivery' ? 'Destinatario / Descripción' : 'Título / Nombre'}</span><input placeholder={itemKind === 'amenity_booking' ? 'Salón de Fiestas' : 'Nombre visitante o asunto'} value={title} onChange={(e) => setTitle(e.target.value)} className={`${INPUT_CLS} w-full`} required /></label>
         <button type="submit" disabled={createMutation.isPending} className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">Publicar en Hub</button>
         {itemKind === 'visitor_pass' ? (
-          <div className="grid grid-cols-3 gap-2 sm:col-span-4">
-            <input value={docOrId} onChange={(e) => setDocOrId(e.target.value)} placeholder="Cédula / Doc. visitante" className={`${INPUT_CLS} font-mono text-xs`} />
-            <input value={plateOrCourier} onChange={(e) => setPlateOrCourier(e.target.value)} placeholder="Placa vehículo" className={`${INPUT_CLS} font-mono text-xs uppercase`} />
-            <input value={amenityDate} onChange={(e) => setAmenityDate(e.target.value)} placeholder="Vigencia (ej. 24h / Hoy)" className={`${INPUT_CLS} text-xs`} />
+          <div className="space-y-2 sm:col-span-4">
+            <div className="grid grid-cols-3 gap-2">
+              <input value={docOrId} onChange={(e) => setDocOrId(e.target.value)} placeholder="Cédula / Doc. visitante" className={`${INPUT_CLS} font-mono text-xs`} />
+              <input value={plateOrCourier} onChange={(e) => setPlateOrCourier(e.target.value)} placeholder="Placa vehículo" className={`${INPUT_CLS} font-mono text-xs uppercase`} />
+              <input value={amenityDate} onChange={(e) => setAmenityDate(e.target.value)} placeholder="Vigencia (ej. 24h / Hoy)" className={`${INPUT_CLS} text-xs`} />
+            </div>
+            <p className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-info-border bg-status-info-bg px-2.5 py-1.5 text-[11px] text-status-info-text">
+              <span>Sincronizado con Garita (/physical): cada Pase Visitante QR/PIN emitido se valida en tiempo real en acceso vehicular.</span>
+              <a href="/physical" className="font-semibold underline">Validar QR/PIN en Garita</a>
+            </p>
           </div>
         ) : itemKind === 'package_delivery' ? (
           <div className="grid grid-cols-4 gap-2 sm:col-span-4">
@@ -170,6 +177,7 @@ export function CondoResidentHubView({ rpc }: Phase2ViewProps) {
       />
 
       {tab === 'polls' ? <CondoPollsPanel rpc={rpc} polls={polls} onStatus={setStatusMsg} onError={setErrorMsg} />
+        : tab === 'amenities' ? <CondoAmenitiesCalendarPanel amenities={amenities} onPickFreeSlot={(am, dateIso, slot) => { setItemKind('amenity_booking'); setTitle(am); setAmenityDate(dateIso); setPinOrSlot(slot); setStatusMsg(`Bloque seleccionado: ${am} · ${dateIso} (${slot}). Pulsa "Publicar en Hub".`); }} />
         : tab === 'units' ? <CondoUnitsTable units={units} onCreateUnit={() => setModalMode('unit')} />
           : tab === 'leases' ? (
             <DataTable

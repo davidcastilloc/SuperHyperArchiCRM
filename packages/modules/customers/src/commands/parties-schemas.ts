@@ -112,7 +112,7 @@ export const upsertPartyInputSchema = z.object({
   nationality: nationalitySchema.nullable().optional(),
   taxIdType: taxIdTypeSchema.nullable().optional(),
   taxIdNumber: z.string().min(1).max(64).nullable().optional(),
-  primaryEmail: z.string().email().max(200).nullable().optional(),
+  primaryEmail: z.string().trim().email().max(200).nullable().optional(),
   primaryPhone: z.string().max(40).nullable().optional(),
   secondaryPhone: z.string().max(40).nullable().optional(),
   ownerUserId: z.string().max(128).nullable().optional(),

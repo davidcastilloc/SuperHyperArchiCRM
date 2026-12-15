@@ -30,6 +30,14 @@ const CitationOrEthicsSchema = z.object({
   cleCompletedHours: z.number().int().nonnegative().default(0),
   cleRequiredHours: z.number().int().nonnegative().default(20),
   expiresAtIso: z.string().max(40).optional(),
+  courtName: z.string().max(160).optional(),
+  rulingDateIso: z.string().max(40).optional(),
+});
+
+const EdiscoveryExtractSchema = z.object({
+  fileName: z.string().min(1).max(180),
+  mimeType: z.string().max(120).optional(),
+  textSample: z.string().max(12000).optional(),
 });
 
 /** Mounts Legal e-Discovery (Bates + ranges + file meta), AI Briefs Generator, Citations & Bar/CLE Ethics routes. */
@@ -132,6 +140,8 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
         cleCompletedHours: d.cleCompletedHours,
         cleRequiredHours: d.cleRequiredHours,
         expiresAtIso: d.expiresAtIso ?? null,
+        courtName: d.courtName?.trim() || null,
+        rulingDateIso: d.rulingDateIso || null,
       });
       await c.env.DB.prepare(
         `INSERT INTO doc_collaborative_pages
@@ -139,5 +149,27 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
          VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?7)`,
       ).bind(id, auth.actor.tenantId, auth.actor.orgId, d.recordKind, d.title.trim(), meta, nowSec).run();
       return c.json({ ok: true, id, ...d }, 201);
+    })
+    .post('/legal/ediscovery-extract', async (c) => {
+      await authenticateWorkerActor(c.env, c.req.raw.headers, profileLoader, 'cases', 'cases.records.read');
+      const parsed = EdiscoveryExtractSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) throw new AppError('VALIDATION_ERROR', 400, 'Invalid extract payload', parsed.error.flatten());
+      const d = parsed.data;
+      const cleaned = (d.textSample ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]+/g, ' ').replace(/\s+/g, ' ').trim();
+      let extractedText = cleaned.slice(0, 3500);
+      if (!extractedText) {
+        extractedText = `Archivo indexado (${d.fileName}${d.mimeType ? ` · ${d.mimeType}` : ''}): sin capa de texto ASCII embebida; listo para revisión OCR y sellado Bates.`;
+      } else if (c.env.AI && cleaned.length > 40) {
+        try {
+          const aiOut = (await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+            messages: [
+              { role: 'system', content: 'Extrae y resume en un párrafo probatorio conciso (máx 450 caracteres) los hechos, fechas y partes clave del documento legal.' },
+              { role: 'user', content: cleaned.slice(0, 2400) },
+            ],
+          })) as { response?: string } | undefined;
+          if (aiOut?.response?.trim()) extractedText = aiOut.response.trim().slice(0, 3500);
+        } catch { /* preserve cleaned client extraction */ }
+      }
+      return c.json({ ok: true, fileName: d.fileName, extractedText, charCount: extractedText.length }, 200);
     });
 }

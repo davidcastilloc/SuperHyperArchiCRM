@@ -4,6 +4,7 @@ import { CalendarDays, CheckCircle2, ListTodo, Pencil, Plus, Stethoscope, Trash2
 import { DataTable, KpiCard, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
 import { formatInteractionKind, formatPriorityLabel, localizeVocabulary } from '../lib/humanLabels';
 import { useLocale, useMarketProfile } from '../lib/marketProfile';
+import { ClinicMedicalScheduleGrid } from './ClinicMedicalScheduleGrid';
 import { CustomerTasksAgenda, formatScheduledDate, parseDatetimeLocalToEpoch, sortAgendaTasks, toDatetimeLocalValue, type AgendaTaskItem } from './CustomerTasksAgenda';
 import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
@@ -199,6 +200,8 @@ export function CustomerTasksView({ vocabulary, rpc }: Phase2ViewProps) {
       ) : null}
       {viewMode === 'list' ? (
         <DataTable columns={columns} data={items} getRowId={(t) => t.id} loading={tasksQuery.isLoading} emptyTitle={isClinic ? 'Sin citas agendadas' : en ? 'No recorded tasks' : 'Sin tareas registradas'} emptyActionLabel={isClinic ? 'Nueva Cita Médica' : en ? 'New Task' : 'Nueva Tarea'} onEmptyAction={() => setShowForm(true)} />
+      ) : isClinic ? (
+        <ClinicMedicalScheduleGrid span={agendaSpan} items={items} onComplete={completeTask} onEdit={startEdit} onSelectSlot={(dt) => { setEditingId(null); setDueAtInput(dt); setShowForm(true); }} />
       ) : (
         <CustomerTasksAgenda locale={locale} items={items} onComplete={completeTask} onEdit={startEdit} />
       )}

@@ -95,6 +95,7 @@ export const customersPartiesUpsertCommand = defineCommand<
       ctx,
       input.id,
       taxId?.hash ?? null,
+      email?.hash ?? null,
     );
 
     const nowSec = Math.floor(Date.now() / 1000);

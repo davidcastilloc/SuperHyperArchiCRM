@@ -40,7 +40,7 @@ const ManualNoteSchema = z.object({
 
 const ChartItemSchema = z.object({
   patientPartyId: z.string().min(1),
-  itemKind: z.enum(['allergy', 'medical_history', 'medication', 'care_plan']),
+  itemKind: z.enum(['allergy', 'medical_history', 'medication', 'care_plan', 'odontogram_tooth']),
   title: z.string().min(1).max(240),
   severity: z.string().max(40).optional(),
 });

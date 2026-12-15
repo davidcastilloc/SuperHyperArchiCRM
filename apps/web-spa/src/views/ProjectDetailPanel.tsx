@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Plus } from 'lucide-react';
+import { CheckCircle2, Clock, Plus } from 'lucide-react';
 import { StatusBadge } from '@shac/ui';
 import { formatMinorUnits, INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
@@ -39,6 +39,27 @@ export function ProjectDetailPanel({
   const qc = useQueryClient();
   const [newTask, setNewTask] = useState('');
   const [assignee, setAssignee] = useState('');
+  const [showHoursForm, setShowHoursForm] = useState(false);
+  const [hoursStaff, setHoursStaff] = useState('Técnico Principal');
+  const [hoursCount, setHoursCount] = useState('1');
+  const [minutesCount, setMinutesCount] = useState('0');
+  const [workDate, setWorkDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [hoursDesc, setHoursDesc] = useState('');
+  const [billable, setBillable] = useState(true);
+
+  const logHoursMutation = useMutation({
+    mutationFn: async () => {
+      if (!project) return null;
+      const totalMins = Math.max(1, (Number(hoursCount) || 0) * 60 + (Number(minutesCount) || 0));
+      const res = await rpc.api.staff.timesheets.$post({
+        json: { recordType: 'timesheet', staffId: hoursStaff.trim() || 'Técnico', projectOrCaseId: project.id, durationMinutes: totalMins, hourlyRateMinor: billable ? project.hourlyRateMinor : 0, status: 'approved', description: hoursDesc.trim() || undefined, workDate, billable } as never,
+      });
+      if (!res.ok) throw await readApiError(res);
+      return res.json();
+    },
+    onSuccess: () => { setHoursDesc(''); setShowHoursForm(false); void qc.invalidateQueries({ queryKey: ['staff', 'projects'] }); onUpdated('Horas registradas en el proyecto.'); },
+    onError: (e: Error) => onError(e.message),
+  });
 
   const patchMutation = useMutation({
     mutationFn: async (body: { status?: 'ACTIVE' | 'PAUSED' | 'COMPLETED'; tasks?: ProjectMilestone[] }) => {
@@ -107,6 +128,24 @@ export function ProjectDetailPanel({
         <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
           <div className={`h-full rounded-full ${pct > 95 ? 'bg-status-warning-icon' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
         </div>
+        <div className="pt-1">
+          <button type="button" onClick={() => setShowHoursForm((v) => !v)} className="inline-flex h-7 items-center gap-1 rounded border border-border bg-background px-2.5 text-[11px] font-medium hover:bg-muted">
+            <Clock className="size-3" /><span>+ Registrar Horas</span>
+          </button>
+        </div>
+        {showHoursForm ? (
+          <form onSubmit={(e) => { e.preventDefault(); logHoursMutation.mutate(); }} className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
+            <input value={hoursStaff} onChange={(e) => setHoursStaff(e.target.value)} placeholder="Técnico" className={`${INPUT_CLS} h-8 text-xs`} required />
+            <input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)} className={`${INPUT_CLS} h-8 font-mono text-xs`} />
+            <div className="flex gap-1">
+              <input type="number" min={0} value={hoursCount} onChange={(e) => setHoursCount(e.target.value)} placeholder="Horas" className={`${INPUT_CLS} h-8 w-1/2 font-mono text-xs`} />
+              <input type="number" min={0} max={59} value={minutesCount} onChange={(e) => setMinutesCount(e.target.value)} placeholder="Min" className={`${INPUT_CLS} h-8 w-1/2 font-mono text-xs`} />
+            </div>
+            <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={billable} onChange={(e) => setBillable(e.target.checked)} /><span>Facturable</span></label>
+            <input value={hoursDesc} onChange={(e) => setHoursDesc(e.target.value)} placeholder="Descripción de labor..." className={`${INPUT_CLS} col-span-2 h-8 text-xs`} />
+            <button type="submit" disabled={logHoursMutation.isPending} className="col-span-2 h-8 rounded bg-primary text-xs font-medium text-primary-foreground">Guardar Horas</button>
+          </form>
+        ) : null}
       </div>
 
       <div className="space-y-2 border-t border-border pt-3">

@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BedDouble, CheckCircle2, Plus, Receipt, Sparkles } from 'lucide-react';
 import { AiCopilotBanner, DataTable, EmptyState, KpiCard, PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
+import { HospitalityHousekeepingPanel } from './HospitalityHousekeepingPanel';
 import { HospitalityTapeChart } from './HospitalityTapeChart';
-import { formatMinorUnits, INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
+import { formatMinorUnits, readApiError, type Phase2ViewProps } from './phase2-format';
 import { SpaceBookingAndFolioModal } from './SpaceBookingAndFolioModal';
 
 type HospTab = 'rack' | 'housekeeping' | 'bookings' | 'folios';
@@ -26,8 +27,7 @@ export function HospitalityPmsView({ rpc, vocabulary }: Phase2ViewProps) {
   const [tab, setTab] = useState<HospTab>(resolveInitialHospTab);
   const [modalMode, setModalMode] = useState<'unit' | 'booking' | 'folio' | null>(null);
   const [activeFolio, setActiveFolio] = useState<{ id: string; folio_number: string; balance_minor: number; currency: string; booking_id?: string | null } | null>(null);
-  const [hkUnitId, setHkUnitId] = useState('');
-  const [hkStaff, setHkStaff] = useState('');
+
   const [aiReply, setAiReply] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -52,14 +52,14 @@ export function HospitalityPmsView({ rpc, vocabulary }: Phase2ViewProps) {
   });
 
   const hkMutation = useMutation({
-    mutationFn: async (vars: { unitId: string; targetUnitStatus: 'CLEAN' | 'DIRTY' | 'INSPECTED' | 'MAINTENANCE'; assignedStaff?: string }) => {
+    mutationFn: async (vars: { unitId: string; taskKind?: string; targetUnitStatus: 'CLEAN' | 'DIRTY' | 'INSPECTED' | 'MAINTENANCE'; priority?: 'LOW' | 'MEDIUM' | 'HIGH'; assignedStaff?: string; notes?: string }) => {
       const res = await rpc.api.hospitality.housekeeping.$post({
-        json: { unitId: vars.unitId, taskKind: 'TURNOVER', targetUnitStatus: vars.targetUnitStatus, priority: 'HIGH', ...(vars.assignedStaff ? { assignedStaff: vars.assignedStaff } : {}) },
+        json: { unitId: vars.unitId, taskKind: vars.taskKind ?? 'TURNOVER', targetUnitStatus: vars.targetUnitStatus, priority: vars.priority ?? 'HIGH', ...(vars.assignedStaff ? { assignedStaff: vars.assignedStaff } : {}), ...(vars.notes ? { notes: vars.notes } : {}) },
       });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
-    onSuccess: (d) => { setErrorMsg(null); setHkStaff(''); void queryClient.invalidateQueries({ queryKey: ['hospitality', 'overview'] }); setStatusMsg(`Habitación actualizada a ${d.targetUnitStatus}.`); },
+    onSuccess: (d) => { setErrorMsg(null); void queryClient.invalidateQueries({ queryKey: ['hospitality', 'overview'] }); setStatusMsg(`Tarea de housekeeping registrada (${d.targetUnitStatus}).`); },
     onError: (err: Error) => setErrorMsg(err.message),
   });
 
@@ -80,7 +80,7 @@ export function HospitalityPmsView({ rpc, vocabulary }: Phase2ViewProps) {
   });
 
   const units = (overviewQuery.data?.units ?? []) as Array<{ id: string; unit_number: string; floor_label: string | null; current_status: string; monthly_rent_minor: number; meta?: { maxAdults?: number; maxChildren?: number; bedType?: string } }>;
-  const housekeeping = (overviewQuery.data?.housekeeping ?? []) as Array<{ id: string; unit_id: string; unitNumber?: string | null; task_kind: string; priority: string; status: string; assignedStaff?: string | null }>;
+  const housekeeping = (overviewQuery.data?.housekeeping ?? []) as Array<{ id: string; unit_id: string; unitNumber?: string | null; task_kind: string; priority: string; status: string; assignedStaff?: string | null; notes?: string | null }>;
   const bookings = (overviewQuery.data?.bookings ?? []) as Array<{ id: string; confirmation_code: string; guestName?: string | null; unitNumber?: string | null; unit_id: string | null; source_channel?: string; adults_count?: number; scheduled_start: number; scheduled_end?: number; total_minor: number; status: string }>;
   const folios = (overviewQuery.data?.folios ?? []) as Array<{ id: string; folio_number: string; booking_id?: string | null; guestName?: string | null; unitNumber?: string | null; currency: string; total_minor: number; balance_minor: number; status: string }>;
   const parties = partiesQuery.data?.items ?? [];
@@ -150,30 +150,12 @@ export function HospitalityPmsView({ rpc, vocabulary }: Phase2ViewProps) {
       ) : null}
 
       {tab === 'housekeeping' ? (
-        <div className="space-y-3">
-          {units.length > 0 ? (
-            <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-card p-3 text-xs">
-              <label className="space-y-1"><span className="font-medium text-muted-foreground">Habitación</span><select value={hkUnitId || units[0]?.id || ''} onChange={(e) => setHkUnitId(e.target.value)} className={`${INPUT_CLS} h-8`}>{units.map((u) => <option key={u.id} value={u.id}>{u.unit_number} ({u.current_status})</option>)}</select></label>
-              <label className="min-w-44 flex-1 space-y-1"><span className="font-medium text-muted-foreground">Camarera asignada</span><input value={hkStaff} onChange={(e) => setHkStaff(e.target.value)} placeholder="Nombre camarera" className={`${INPUT_CLS} h-8 w-full`} /></label>
-              {(['DIRTY', 'CLEAN', 'INSPECTED', 'MAINTENANCE'] as const).map((st) => (
-                <button key={st} type="button" onClick={() => hkMutation.mutate({ unitId: hkUnitId || units[0]!.id, targetUnitStatus: st, assignedStaff: hkStaff })} className="h-8 rounded border border-border px-2.5 font-medium hover:bg-muted">{st}</button>
-              ))}
-            </div>
-          ) : null}
-          <DataTable
-            columns={[
-              { id: 'unit', header: 'Habitación', cell: (r) => <span className="font-mono text-xs font-medium">{r.unitNumber ?? r.unit_id}</span> },
-              { id: 'kind', header: 'Tarea & Camarera', cell: (r) => <span>{r.task_kind}{r.assignedStaff ? ` · ${r.assignedStaff}` : ''}</span> },
-              { id: 'pri', header: 'Prioridad', cell: (r) => <StatusBadge label={r.priority} tone={r.priority === 'HIGH' ? 'warning' : 'info'} /> },
-              { id: 'st', header: 'Estado', cell: (r) => <StatusBadge label={r.status} tone={r.status === 'PENDING' ? 'warning' : 'success'} appearance="dot" /> },
-            ]}
-            data={housekeeping} getRowId={(r) => r.id} emptyTitle="Sin tareas de housekeeping"
-            rowActions={(r) => [
-              { id: 'clean', label: 'Marcar Limpia', onSelect: () => hkMutation.mutate({ unitId: r.unit_id, targetUnitStatus: 'CLEAN' }) },
-              { id: 'insp', label: 'Marcar Inspeccionada', onSelect: () => hkMutation.mutate({ unitId: r.unit_id, targetUnitStatus: 'INSPECTED' }) },
-            ]}
-          />
-        </div>
+        <HospitalityHousekeepingPanel
+          units={units}
+          housekeeping={housekeeping}
+          pending={hkMutation.isPending}
+          onCreateOrUpdate={(payload) => hkMutation.mutate(payload)}
+        />
       ) : null}
 
       {tab === 'bookings' ? (

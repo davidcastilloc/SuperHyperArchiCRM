@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Printer, ShieldCheck, Wrench } from 'lucide-react';
 import { DataTable, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
@@ -25,7 +25,16 @@ export function ClaimsAndServicesView({ vocabulary, rpc }: Phase2ViewProps) {
   const profile = useMarketProfile();
   const en = locale === 'en';
   const preset = profile.editionPreset;
+  const isClinic = preset === 'clinic-practice';
   const isCondo = preset === 'property-condo';
+
+  useEffect(() => {
+    if (!isClinic || typeof window === 'undefined') return;
+    if (window.location.pathname === '/claims') {
+      window.history.replaceState({}, '', '/clinical-ehr');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  }, [isClinic]);
   const isRetailDistro = preset === 'retail-pos' || preset === 'distro-wms';
   const locVoc = localizeVocabulary(vocabulary, locale);
   const queryClient = useQueryClient();
@@ -190,6 +199,15 @@ export function ClaimsAndServicesView({ vocabulary, rpc }: Phase2ViewProps) {
     { id: 'tot', header: isCondo ? 'Presupuesto' : en ? 'Estimate' : 'Presupuesto', align: 'right', cell: (w) => <span className="font-mono tabular-nums">{formatMinorUnits(w.laborCostMinor + w.partsCostMinor, 'USD')}</span> },
     { id: 'st', header: en ? 'Status' : 'Estado', cell: (w) => <StatusBadge label={formatClaimStatus(w.status, locale)} tone={w.status === 'COMPLETED' ? 'success' : w.status === 'CANCELLED' ? 'error' : 'warning'} appearance="dot" /> },
   ];
+
+  if (isClinic) {
+    return (
+      <section className="space-y-4 rounded-xl border border-border bg-card p-6 shadow-xs" data-slot="claims-clinic-redirect">
+        <PageHeader title="Módulo RMA no aplicable en Clínica" description="En el vertical Clínico los casos médicos se gestionan directamente desde Historia Clínica EHR." />
+        <a href="/clinical-ehr" className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground">Ir a Historia Clínica EHR</a>
+      </section>
+    );
+  }
 
   const pageTitle = isCondo ? 'Tickets de Mantenimiento Predial' : isRetailDistro ? 'Devoluciones & Notas de Crédito' : en ? 'Warranty Claims (RMA) & Technical Orders' : 'Reclamos de Garantía (RMA) & Órdenes Técnicas';
   const pageDesc = isCondo ? 'Gestión de averías en unidades, áreas comunes, contratistas y presupuestos de condominio.' : isRetailDistro ? 'Control de devoluciones vinculadas a ticket/orden, reingreso a inventario o merma.' : en ? 'Interactive return tracking stepper and field service work orders.' : 'Stepper interactivo de devoluciones y gestión de taller con repuestos, SLA y ticket de recepción.';

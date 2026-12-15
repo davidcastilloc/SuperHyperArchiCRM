@@ -4,9 +4,10 @@ import { useState } from 'react';
 import { DataTable, PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
 import { ClinicalAiScribeModal } from './ClinicalAiScribeModal';
 import { ClinicalLabsRcmPanel } from './ClinicalLabsRcmPanel';
+import { ClinicalOdontogramPanel } from './ClinicalOdontogramPanel';
 import { INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
 
-type TabId = 'vitals' | 'soap' | 'erx' | 'labs' | 'rcm';
+type TabId = 'vitals' | 'odontogram' | 'soap' | 'erx' | 'labs' | 'rcm';
 
 function formatVitalsBadges(vitalsJson: string): string {
   try {
@@ -61,13 +62,13 @@ export function ClinicalEhrView({ rpc, vocabulary }: Phase2ViewProps) {
   });
 
   const chartMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (override?: { itemKind: 'allergy' | 'medical_history' | 'medication' | 'care_plan' | 'odontogram_tooth'; title: string; severity?: string }) => {
       if (!activePatientId) throw new Error('Selecciona un paciente activo.');
-      const res = await rpc.api.clinical['chart-items'].$post({ json: { patientPartyId: activePatientId, itemKind: chartKind, title: chartTitle.trim() } });
+      const res = await rpc.api.clinical['chart-items'].$post({ json: { patientPartyId: activePatientId, itemKind: override?.itemKind ?? chartKind, title: (override?.title ?? chartTitle).trim(), ...(override?.severity ? { severity: override.severity } : {}) } as never });
       if (!res.ok) throw await readApiError(res);
       return res.json();
     },
-    onSuccess: () => { setErrorMsg(null); setChartTitle(''); void queryClient.invalidateQueries({ queryKey: ['clinical', 'overview'] }); setStatusMsg('Antecedente clínico guardado en historia basal.'); },
+    onSuccess: (_d, vars) => { setErrorMsg(null); if (!vars) setChartTitle(''); void queryClient.invalidateQueries({ queryKey: ['clinical', 'overview'] }); setStatusMsg(vars ? 'Registro odontológico guardado en historia clínica.' : 'Antecedente clínico guardado en historia basal.'); },
     onError: (err: Error) => setErrorMsg(err.message),
   });
 
@@ -108,7 +109,8 @@ export function ClinicalEhrView({ rpc, vocabulary }: Phase2ViewProps) {
   const prescriptions = (overviewQuery.data?.prescriptions ?? []) as Array<{ id: string; patient_party_id?: string; prescriber_staff_id?: string; medication_name: string; dosage: string; sig_instructions: string; status: string }>;
   const labs = (overviewQuery.data?.labs ?? []) as Array<{ id: string; order_or_accession_no: string; modality_or_category: string; priority?: string; dicom_or_report_r2_key?: string | null; abnormal_flag: string; status: string }>;
   const rcmClaims = (overviewQuery.data?.rcmClaims ?? []) as Array<{ id: string; claim_or_check_number: string; total_charge_minor: number; patient_responsibility_minor: number; status: string }>;
-  const chartItems = ((overviewQuery.data as { chartItems?: Array<{ id: string; patient_party_id: string; item_kind: string; title: string }> } | undefined)?.chartItems ?? []).filter((c) => !activePatientId || c.patient_party_id === activePatientId);
+  const chartItems = ((overviewQuery.data as { chartItems?: Array<{ id: string; patient_party_id: string; item_kind: string; title: string; severity?: string | null }> } | undefined)?.chartItems ?? []).filter((c) => !activePatientId || c.patient_party_id === activePatientId);
+  const basalChartItems = chartItems.filter((c) => c.item_kind !== 'odontogram_tooth');
 
   return (
     <section className="space-y-4">
@@ -137,7 +139,7 @@ export function ClinicalEhrView({ rpc, vocabulary }: Phase2ViewProps) {
       ) : null}
 
       <div className="rounded-xl border border-border bg-card p-3.5 shadow-xs">
-        <form onSubmit={(e) => { e.preventDefault(); if (chartTitle.trim()) chartMutation.mutate(); }} className="flex flex-wrap items-end gap-2">
+        <form onSubmit={(e) => { e.preventDefault(); if (chartTitle.trim()) chartMutation.mutate(undefined); }} className="flex flex-wrap items-end gap-2">
           <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Historia Basal</span>
             <select value={chartKind} onChange={(e) => setChartKind(e.target.value as typeof chartKind)} className={`${INPUT_CLS}`}>
               <option value="allergy">Alergia</option><option value="medical_history">Antecedente</option><option value="medication">Medicación Activa</option><option value="care_plan">Plan Terapéutico</option>
@@ -146,9 +148,9 @@ export function ClinicalEhrView({ rpc, vocabulary }: Phase2ViewProps) {
           <input value={chartTitle} onChange={(e) => setChartTitle(e.target.value)} placeholder="Ej. Penicilina / Hipertensión / Losartán 50mg" className={`${INPUT_CLS} min-w-56 flex-1`} />
           <button type="submit" disabled={chartMutation.isPending} className="h-9 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-muted">+ Agregar a Historia</button>
         </form>
-        {chartItems.length > 0 ? (
+        {basalChartItems.length > 0 ? (
           <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {chartItems.map((ci) => <StatusBadge key={ci.id} label={`${ci.item_kind === 'allergy' ? 'Alergia' : ci.item_kind === 'medication' ? 'Medicación' : ci.item_kind === 'care_plan' ? 'Plan' : 'Antecedente'}: ${ci.title}`} tone={ci.item_kind === 'allergy' ? 'warning' : 'info'} />)}
+            {basalChartItems.map((ci) => <StatusBadge key={ci.id} label={`${ci.item_kind === 'allergy' ? 'Alergia' : ci.item_kind === 'medication' ? 'Medicación' : ci.item_kind === 'care_plan' ? 'Plan' : 'Antecedente'}: ${ci.title}`} tone={ci.item_kind === 'allergy' ? 'warning' : 'info'} />)}
           </div>
         ) : <p className="mt-2 text-[11px] text-muted-foreground">Sin alergias, antecedentes ni medicación activa registrada.</p>}
       </div>
@@ -158,6 +160,7 @@ export function ClinicalEhrView({ rpc, vocabulary }: Phase2ViewProps) {
 
       <SegmentedTabs activeId={tab} onSelect={(v) => setTab(v as TabId)} tabs={[
         { id: 'vitals', label: 'Signos & Espera', count: encounters.length, icon: <Activity className="size-3.5" /> },
+        { id: 'odontogram', label: 'Odontograma', count: chartItems.filter((c) => c.item_kind === 'odontogram_tooth').length, icon: <Stethoscope className="size-3.5" /> },
         { id: 'soap', label: 'Notas SOAP', count: notes.length, icon: <FileText className="size-3.5" /> },
         { id: 'erx', label: 'Recetas eRx', count: prescriptions.length, icon: <Pill className="size-3.5" /> },
         { id: 'labs', label: 'Lab & Imagen', count: labs.length, icon: <FlaskConical className="size-3.5" /> },
@@ -171,6 +174,10 @@ export function ClinicalEhrView({ rpc, vocabulary }: Phase2ViewProps) {
           { id: 'vit', header: 'Signos Vitales', cell: (r) => <span className="font-mono text-[11px] text-muted-foreground">{formatVitalsBadges(r.vitals_json)}</span> },
           { id: 'st', header: 'Estado', cell: (r) => <StatusBadge label={r.status} tone="info" appearance="dot" /> },
         ]} data={encounters} getRowId={(r) => r.id} emptyTitle="Sin consultas registradas" />
+      ) : null}
+
+      {tab === 'odontogram' ? (
+        <ClinicalOdontogramPanel activePatientId={activePatientId} items={chartItems} pending={chartMutation.isPending} onSaveTooth={({ tooth, condition, note }) => chartMutation.mutate({ itemKind: 'odontogram_tooth', severity: condition, title: `FDI ${tooth} · ${condition}${note ? ` · ${note}` : ''}` })} />
       ) : null}
 
       {tab === 'soap' ? (

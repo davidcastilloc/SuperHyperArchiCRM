@@ -19,6 +19,9 @@ const TimesheetOrLeaveSchema = z.object({
   durationMinutes: z.number().int().nonnegative().default(60),
   hourlyRateMinor: z.number().int().nonnegative().default(0),
   status: z.enum(['draft', 'submitted', 'approved', 'rejected']).default('submitted'),
+  description: z.string().max(240).optional(),
+  workDate: z.string().max(24).optional(),
+  billable: z.boolean().default(true),
 });
 
 const MilestoneItemSchema = z.object({
@@ -122,7 +125,7 @@ export function createStaffRoutes(profileLoader: ProfileLoader) {
       const d = parsed.data;
       const id = crypto.randomUUID();
       const nowSec = Math.floor(Date.now() / 1000);
-      const grossMinor = Math.trunc((d.durationMinutes * d.hourlyRateMinor) / 60);
+      const grossMinor = d.billable ? Math.trunc((d.durationMinutes * d.hourlyRateMinor) / 60) : 0;
       await c.env.DB.prepare(
         `INSERT INTO hr_shifts_timesheets_and_payroll
           (id, tenant_id, org_id, record_type, staff_id, project_or_case_id, duration_minutes, hourly_rate_minor, gross_pay_minor, status, created_at, updated_at)

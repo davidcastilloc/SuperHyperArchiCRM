@@ -32,6 +32,7 @@ const HousekeepingSchema = z.object({
   targetUnitStatus: z.enum(['AVAILABLE', 'CLEAN', 'DIRTY', 'INSPECTED', 'OCCUPIED', 'MAINTENANCE']).default('CLEAN'),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH']).default('MEDIUM'),
   assignedStaff: z.string().max(80).optional(),
+  notes: z.string().max(300).optional(),
 });
 
 const CondoHubItemSchema = z.object({
@@ -92,7 +93,10 @@ export function createHospitalityCondoRoutes(profileLoader: ProfileLoader) {
         ).bind(tid, op, opLike, oid),
       ]);
       const units = ((unitsRes?.results ?? []) as Array<Record<string, unknown>>).map((u) => ({ ...u, meta: parseCf(u.custom_fields as string | null) }));
-      const housekeeping = ((hkRes?.results ?? []) as Array<Record<string, unknown>>).map((h) => ({ ...h, assignedStaff: parseCf(h.custom_fields as string | null).assignedStaff ?? null }));
+      const housekeeping = ((hkRes?.results ?? []) as Array<Record<string, unknown>>).map((h) => {
+        const cf = parseCf(h.custom_fields as string | null);
+        return { ...h, assignedStaff: cf.assignedStaff ?? null, notes: cf.notes ?? null };
+      });
       return c.json({ units, housekeeping, bookings: bookingsRes?.results ?? [], folios: foliosRes?.results ?? [] });
     })
     .post('/hospitality/units', async (c) => {
@@ -159,7 +163,10 @@ export function createHospitalityCondoRoutes(profileLoader: ProfileLoader) {
       const nowSec = Math.floor(Date.now() / 1000);
       const isDirtyOrMaint = d.targetUnitStatus === 'DIRTY' || d.targetUnitStatus === 'MAINTENANCE';
       const taskStatus = d.targetUnitStatus === 'INSPECTED' ? 'INSPECTED' : isDirtyOrMaint ? 'PENDING' : 'COMPLETED';
-      const hkCf = JSON.stringify({ ...(d.assignedStaff?.trim() ? { assignedStaff: d.assignedStaff.trim() } : {}) });
+      const hkCf = JSON.stringify({
+        ...(d.assignedStaff?.trim() ? { assignedStaff: d.assignedStaff.trim() } : {}),
+        ...(d.notes?.trim() ? { notes: d.notes.trim() } : {}),
+      });
       await c.env.DB.batch([
         c.env.DB.prepare(`INSERT INTO spc_housekeeping_tasks (id, tenant_id, org_id, unit_id, task_kind, priority, scheduled_for, status, custom_fields, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?7, ?7)`).bind(id, auth.actor.tenantId, auth.actor.orgId, d.unitId, d.taskKind, d.priority, nowSec, taskStatus, hkCf),
         c.env.DB.prepare(`UPDATE spc_units SET current_status = ?1, last_cleaned_at = ?2, updated_at = ?2 WHERE (id = ?3 OR unit_number = ?3) AND tenant_id = ?4`).bind(d.targetUnitStatus, nowSec, d.unitId, auth.actor.tenantId),

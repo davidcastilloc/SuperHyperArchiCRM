@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BatteryCharging, Camera, Car, Lock, LockOpen, LogOut, Plus, QrCode, Radio, Timer } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AiCopilotBanner, DataTable, EmptyState, KpiCard, PageHeader, SegmentedTabs, StatusBadge } from '@shac/ui';
+import { calcExitPreview, formatGateTimestamp, HeliosExitPreviewCard, type ExitPreviewData } from './HeliosExitPreviewCard';
 import { HeliosLprAndLockersPanel } from './HeliosLprAndLockersPanel';
 import { HeliosPassAndLprModal } from './HeliosPassAndLprModal';
-import { formatMinorUnits, INPUT_CLS, readApiError, type Phase2ViewProps } from './phase2-format';
+import { formatMinorUnits, INPUT_CLS, parseMajorToMinor, parseNonNegInt, readApiError, type Phase2ViewProps } from './phase2-format';
 
 type HeliosTab = 'garita' | 'videowall' | 'lpr' | 'lockers' | 'lan';
 
@@ -24,6 +25,9 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
   const [issuedPass, setIssuedPass] = useState<{ visitorName: string; secretPin: string } | null>(null);
   const [deviceModalOpen, setDeviceModalOpen] = useState(false);
   const [validateModalOpen, setValidateModalOpen] = useState(false);
+  const [hourlyRateMajor, setHourlyRateMajor] = useState('2.00');
+  const [graceMinutesInput, setGraceMinutesInput] = useState('15');
+  const [exitPreview, setExitPreview] = useState<ExitPreviewData | null>(null);
   const [aiReply, setAiReply] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -79,12 +83,12 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
   });
 
   const markExitMutation = useMutation({
-    mutationFn: async (passId: string) => {
-      const res = await gateEventApi.$post({ json: { passId, direction: 'EXIT' } });
+    mutationFn: async (vars: { passId: string; hourlyRateMinor: number; graceMinutes: number }) => {
+      const res = await gateEventApi.$post({ json: { passId: vars.passId, direction: 'EXIT', hourlyRateMinor: vars.hourlyRateMinor, graceMinutes: vars.graceMinutes } });
       if (!res.ok) throw await readApiError(res);
-      return (await res.json()) as { dwellMinutes: number; parkingFeeMinor: number };
+      return (await res.json()) as { dwellMinutes: number; dwellFormatted?: string; parkingFeeMinor: number };
     },
-    onSuccess: (d) => { setErrorMsg(null); void queryClient.invalidateQueries({ queryKey: ['physical', 'overview'] }); setStatusMsg(`Salida registrada · Permanencia: ${d.dwellMinutes} min · Tarifa: ${formatMinorUnits(d.parkingFeeMinor, 'USD')}`); },
+    onSuccess: (d) => { setErrorMsg(null); setExitPreview(null); void queryClient.invalidateQueries({ queryKey: ['physical', 'overview'] }); setStatusMsg(`Salida registrada · Permanencia: ${d.dwellFormatted ?? `${d.dwellMinutes}m`} · Tarifa: ${formatMinorUnits(d.parkingFeeMinor, 'USD')}`); },
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
@@ -133,7 +137,13 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
 
   const dataRec = overviewQuery.data as Record<string, unknown> | undefined;
   const devices = (dataRec?.devices ?? []) as Array<{ id: string; device_code: string; name: string; device_kind: string; battery_pct: number | null; lock_state: string; custom_fields?: string }>;
-  const passes = (dataRec?.passes ?? []) as Array<{ id: string; pass_kind: string; holder_name: string; license_plate: string | null; status: string; meta?: { direction?: string; dwellMinutes?: number; parkingFeeMinor?: number; containerSeal?: string; cargoManifest?: string } }>;
+  const passes = (dataRec?.passes ?? []) as Array<{ id: string; pass_kind: string; holder_name: string; license_plate: string | null; status: string; valid_from?: number; meta?: { direction?: string; entryAt?: number; exitAt?: number; dwellMinutes?: number; dwellFormatted?: string; parkingFeeMinor?: number; containerSeal?: string; cargoManifest?: string } }>;
+  function openExitPreviewForPass(p: (typeof passes)[number]) {
+    const rateMinor = parseMajorToMinor(hourlyRateMajor);
+    const graceMin = parseNonNegInt(graceMinutesInput, 15);
+    const entryAt = p.meta?.entryAt ?? p.valid_from ?? Math.floor(Date.now() / 1000);
+    setExitPreview(calcExitPreview({ id: p.id, holderName: p.holder_name, licensePlate: p.license_plate, entryAtSec: entryAt }, Math.floor(Date.now() / 1000), rateMinor, graceMin));
+  }
   const lprEvents = (dataRec?.lprEvents ?? []) as Array<{ id: string; gate_id: string; license_plate: string; confidence_bps: number; decision: string }>;
   const lprGates = (dataRec?.lprGates ?? []) as Array<{ id: string; gate_code: string; meta?: { allowList?: Array<{ plate: string; note?: string }>; blockList?: Array<{ plate: string; note?: string }> } }>;
   const lockers = (dataRec?.lockers ?? []) as Array<{ id: string; bank_code: string; compartment_code: string; compartment_size?: string; door_state: string; occupancy_status: string }>;
@@ -178,7 +188,13 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
 
       {tab === 'garita' ? (
         <div className="space-y-4">
-          <form className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); passMutation.mutate(); }}>
+          <form className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 sm:grid-cols-4" onSubmit={(e) => {
+            e.preventDefault();
+            const plate = plateInput.trim().toUpperCase();
+            const openMatch = direction === 'EXIT' && plate ? passes.find((p) => p.status !== 'EXITED' && (p.license_plate ?? '').toUpperCase() === plate) : null;
+            if (openMatch) { openExitPreviewForPass(openMatch); return; }
+            passMutation.mutate();
+          }}>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Movimiento</span><select value={direction} onChange={(e) => setDirection(e.target.value as 'ENTRY' | 'EXIT')} className={`${INPUT_CLS} h-11 w-full`}><option value="ENTRY">Entrada</option><option value="EXIT">Salida</option></select></label>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Visitante / Chofer</span><input placeholder="Nombre completo" value={holderInput} onChange={(e) => setHolderInput(e.target.value)} className={`${INPUT_CLS} h-11 w-full`} required /></label>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Placa</span><input placeholder="ABC123" value={plateInput} onChange={(e) => setPlateInput(e.target.value)} className={`${INPUT_CLS} h-11 w-full font-mono uppercase`} /></label>
@@ -186,8 +202,13 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Empresa / Contratista</span><input placeholder="Transportes..." value={contractorCompany} onChange={(e) => setContractorCompany(e.target.value)} className={`${INPUT_CLS} w-full`} /></label>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Precinto Contenedor</span><input placeholder="SEAL-0091" value={containerSeal} onChange={(e) => setContainerSeal(e.target.value)} className={`${INPUT_CLS} w-full font-mono`} /></label>
             <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Guía / Manifiesto</span><input placeholder="MANIF-440" value={cargoManifest} onChange={(e) => setCargoManifest(e.target.value)} className={`${INPUT_CLS} w-full font-mono`} /></label>
-            <button type="submit" disabled={passMutation.isPending} className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground">Emitir Pase / Registrar</button>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Tarifa/h ($)</span><input value={hourlyRateMajor} onChange={(e) => setHourlyRateMajor(e.target.value)} className={`${INPUT_CLS} h-9 w-full font-mono`} /></label>
+              <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Cortesía (m)</span><input type="number" min={0} value={graceMinutesInput} onChange={(e) => setGraceMinutesInput(e.target.value)} className={`${INPUT_CLS} h-9 w-full font-mono`} /></label>
+            </div>
+            <button type="submit" disabled={passMutation.isPending} className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground sm:col-span-3">Emitir Pase / Registrar</button>
           </form>
+          {exitPreview ? <HeliosExitPreviewCard preview={exitPreview} pending={markExitMutation.isPending} onConfirm={() => markExitMutation.mutate({ passId: exitPreview.passId, hourlyRateMinor: exitPreview.hourlyRateMinor, graceMinutes: exitPreview.graceMinutes })} onCancel={() => setExitPreview(null)} /> : null}
           {devices.length === 0 ? <EmptyState title="Sin cerraduras o puertas" description="Registra un dispositivo IoT para controlarlo desde Garita." actionLabel="Registrar Dispositivo" onAction={() => setDeviceModalOpen(true)} /> : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
               {devices.map((dev) => {
@@ -208,10 +229,10 @@ export function HeliosSecurityView({ rpc, vocabulary }: Phase2ViewProps) {
           )}
           <DataTable columns={[
             { id: 'holder', header: 'Titular / Chofer', cell: (p) => <div><p className="font-medium">{p.holder_name}</p>{p.meta?.containerSeal ? <p className="font-mono text-[10px] text-muted-foreground">Precinto: {p.meta.containerSeal}</p> : null}</div> },
-            { id: 'dir', header: 'Flujo & Tiempo', cell: (p) => <span className="font-mono text-xs">{p.meta?.direction ?? 'ENTRY'}{p.meta?.dwellMinutes ? ` · ${p.meta.dwellMinutes}m (${formatMinorUnits(p.meta.parkingFeeMinor ?? 0, 'USD')})` : ''}</span> },
+            { id: 'dir', header: 'Entrada / Salida · Tarifa', cell: (p) => <span className="font-mono text-xs">{formatGateTimestamp(p.meta?.entryAt ?? p.valid_from)} → {p.meta?.exitAt ? formatGateTimestamp(p.meta.exitAt) : 'Abierto'}{p.meta?.dwellMinutes !== undefined ? ` · ${p.meta.dwellFormatted ?? `${p.meta.dwellMinutes}m`} (${formatMinorUnits(p.meta.parkingFeeMinor ?? 0, 'USD')})` : ''}</span> },
             { id: 'plate', header: 'Placa', cell: (p) => <span className="font-mono text-xs">{p.license_plate ?? '—'}</span> },
             { id: 'st', header: 'Estado', cell: (p) => <StatusBadge label={p.status} tone={p.status === 'EXITED' ? 'neutral' : 'success'} appearance="dot" /> },
-            { id: 'act', header: 'Salida', cell: (p) => p.status !== 'EXITED' ? <button type="button" onClick={() => markExitMutation.mutate(p.id)} className="inline-flex h-8 items-center gap-1 rounded border border-border px-2 text-xs hover:bg-muted"><LogOut className="size-3" /><span>Marcar Salida</span></button> : null },
+            { id: 'act', header: 'Salida', cell: (p) => p.status !== 'EXITED' ? <button type="button" onClick={() => openExitPreviewForPass(p)} className="inline-flex h-8 items-center gap-1 rounded border border-border px-2 text-xs hover:bg-muted"><LogOut className="size-3" /><span>Marcar Salida</span></button> : null },
           ]} data={passes} getRowId={(p) => p.id} emptyTitle="Sin pases emitidos" />
           {condoPasses.length > 0 ? <DataTable columns={[{ id: 'u', header: 'Unidad Condominio', cell: (r) => <span className="font-mono text-xs">{r.unit_id ?? 'Residencia'}</span> }, { id: 't', header: 'Pase QR Condominio (/leases)', cell: (r) => r.title }, { id: 's', header: 'Estado', cell: (r) => <StatusBadge label={r.status} tone="info" /> }]} data={condoPasses} getRowId={(r) => r.id} emptyTitle="Sin pases condominales" /> : null}
         </div>

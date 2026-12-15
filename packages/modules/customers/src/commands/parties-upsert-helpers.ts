@@ -21,6 +21,7 @@ export async function findExistingPartyForUpsert(
   ctx: ExecutionContext<ShacD1Database>,
   id: string | undefined,
   taxIdHash: string | null,
+  emailHash: string | null = null,
 ) {
   const whereExpr = id
     ? and(eq(crmParties.id, id), isNull(crmParties.deletedAt))
@@ -30,7 +31,13 @@ export async function findExistingPartyForUpsert(
           eq(crmParties.taxIdHash, taxIdHash),
           isNull(crmParties.deletedAt),
         )
-      : null;
+      : emailHash
+        ? and(
+            eq(crmParties.tenantId, ctx.tenantId),
+            eq(crmParties.emailHash, emailHash),
+            isNull(crmParties.deletedAt),
+          )
+        : null;
 
   if (!whereExpr) return null;
 

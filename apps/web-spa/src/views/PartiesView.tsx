@@ -265,6 +265,7 @@ export function PartiesView({ vocabulary, rpc }: Phase2ViewProps) {
           vocabularyPartySingular={locVoc.partySingular}
           initialValues={editingValues ?? blankInitial}
           allowedRoles={allowedRoles}
+          existingEmails={items.filter((p) => Boolean(p.primaryEmail)).map((p) => ({ id: p.id, email: p.primaryEmail!, displayName: p.displayName }))}
           isPending={upsertMutation.isPending}
           onSubmitPayload={(payload) => upsertMutation.mutate(payload)}
           onCancelEdit={() => { setEditingValues(null); setShowCreateForm(false); }}
