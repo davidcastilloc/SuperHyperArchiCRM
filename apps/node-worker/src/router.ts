@@ -41,6 +41,7 @@ import {
   authenticateWorkerActor,
   jsonCommandHandler,
   onWorkerError,
+  resolveWorkerActor,
   queryCommandHandler,
   type HonoEnv,
 } from './command-registry.js';
@@ -77,6 +78,11 @@ import {
   createLeasesRoutes,
   createSpacesRoutes,
 } from './spaces-leases-registry.js';
+import {
+  createStudioBlueprintReadHandler,
+  systemStudioPublishBlueprintCommand,
+  systemStudioRollbackBlueprintCommand,
+} from './studio-blueprint-routes.js';
 import {
   createSystemRoutes,
   setProfileInvalidator,
@@ -249,6 +255,9 @@ function createWorkerApp(
       '/api/system/app-store/toggle',
       jsonCommandHandler(systemAppStoreToggleCommand, profileLoader),
     )
+    .get('/api/system/studio/blueprint', createStudioBlueprintReadHandler(profileLoader, resolveWorkerActor))
+    .post('/api/system/studio/blueprint', jsonCommandHandler(systemStudioPublishBlueprintCommand, profileLoader))
+    .post('/api/system/studio/blueprint/rollback', jsonCommandHandler(systemStudioRollbackBlueprintCommand, profileLoader))
     .route('/api/system', createCustomFieldsRoutes(profileLoader))
     .route('/api', createMediaAndWebhooksRoutes(profileLoader))
     .route('/api', createWmsFleetLabelsRoutes(profileLoader))

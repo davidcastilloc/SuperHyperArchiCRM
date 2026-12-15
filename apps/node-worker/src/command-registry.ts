@@ -26,6 +26,7 @@ import { PHASE7_COMMANDS } from './phase7-registry.js';
 import { PHASE8_COMMANDS } from './phase8-registry.js';
 import { PHASE3_COMMANDS } from './pos-wms-registry.js';
 import { PHASE6_COMMANDS } from './spaces-leases-registry.js';
+import { STUDIO_BLUEPRINT_COMMANDS } from './studio-blueprint-routes.js';
 import { PHASE4_SYSTEM_COMMANDS } from './system-routes.js';
 
 export interface WorkerEnv extends CorsEnv {
@@ -58,6 +59,7 @@ export const ALL_COMMANDS: readonly CommandSpec<any, any, ShacD1Database>[] = [
   ...modCatalogManifest.commands,
   ...PHASE3_COMMANDS,
   ...PHASE4_SYSTEM_COMMANDS,
+  ...STUDIO_BLUEPRINT_COMMANDS,
   ...PHASE6_COMMANDS,
   ...PHASE7_COMMANDS,
   ...PHASE8_COMMANDS,

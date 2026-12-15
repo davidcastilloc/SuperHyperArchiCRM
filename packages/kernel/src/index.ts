@@ -104,3 +104,26 @@ export {
 } from './commerce-defaults.js';
 
 export type * from './ai-worker-rpc.js';
+export {
+  MAX_STUDIO_HISTORY,
+  MAX_STUDIO_PAYLOAD_BYTES,
+  STUDIO_POV_IDS,
+  StudioBlueprintPayloadSchema,
+  StudioNavOverrideSchema,
+  StudioPublishInputSchema,
+  StudioRollbackInputSchema,
+  StudioRouteSpecSchema,
+  StudioThemeSpecSchema,
+  StudioVocabularySchema,
+  studioBlueprintKvKey,
+  type StudioBlueprintGetResult,
+  type StudioBlueprintMutateResult,
+  type StudioBlueprintPayload,
+  type StudioBlueprintRevision,
+  type StudioNavOverride,
+  type StudioPovId,
+  type StudioPublishInput,
+  type StudioRollbackInput,
+  type StudioThemeSpec,
+  type TenantStudioDocument,
+} from './studio-blueprint.js';
