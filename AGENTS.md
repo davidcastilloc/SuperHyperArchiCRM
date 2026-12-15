@@ -51,6 +51,12 @@ Para mantener precisión máxima y cero regresiones silenciosas, cada turno o su
 - **Razonamiento Arquitectónico y Concurrencia:** Usar modelos frontera para diseñar esquemas SQLite duales (D1 vs. Durable Object), lógica FEFO/bloqueo de espacios/idempotencia en `BranchInventoryDO`, aislamiento fiduciario Trust/IOLTA, criptografía Ed25519 del Hub Federado y diagnóstico de fallos complejos.
 - **Implementación Acotada y Mantenimiento:** Usar modelos rápidos/económicos para generar comandos CRUD tipados que sigan un `CommandSpec` ya aprobado, vistas React 19 + `shadcn/ui` repetitivas o adaptación de componentes MIT desde `../base/open-mercato/packages/ui`, pruebas unitarias adicionales y corrección de avisos de linter.
 
+### Higiene de Workflow, Caché Compartida y MCP
+
+- **Caché Turborepo entre `git worktree`s:** Usa `pnpm turbo ...` (o `TURBO_CACHE_DIR` hacia `~/.cache/turbo-shac`) para reutilizar compilaciones/typechecks entre árboles aislados sin rutas absolutas de OS.
+- **MCP Oficial de Cloudflare Docs:** Conecta `https://docs.mcp.cloudflare.com/mcp` en tu cliente antes de ajustar flags de `wrangler`, D1, KV o `workerd`.
+- **Sincronización Externa de Cierre:** Mantén Git como única fuente operativa diaria; sincroniza espejos externos y NotebookLM únicamente al cerrar un ADR o una ola completa.
+
 ---
 
 ## 4. Guardia contra APIs Obsoletas y Anti-Patrones Prohibidos
