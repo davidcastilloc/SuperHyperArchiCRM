@@ -35,9 +35,6 @@ importers:
       '@shac/mod-ai-agents':
         specifier: workspace:*
         version: link:../../packages/modules/ai-agents
-      drizzle-orm:
-        specifier: ^0.41.0
-        version: 0.41.0(@cloudflare/workers-types@4.20260702.1)(@opentelemetry/api@1.10.0)
       zod:
         specifier: ^3.24.2
         version: 3.25.76

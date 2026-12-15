@@ -23,7 +23,6 @@
     "@shac/db-d1": "workspace:*",
     "@shac/kernel": "workspace:*",
     "@shac/mod-ai-agents": "workspace:*",
-    "drizzle-orm": "^0.41.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
