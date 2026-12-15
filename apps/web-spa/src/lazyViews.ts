@@ -13,6 +13,8 @@ export const DemoAndSopCenterView = lazyWithChunkRecovery(() => import('./views/
 export const AppStoreView = lazyWithChunkRecovery(() => import('./views/AppStoreView').then((m) => ({ default: m.AppStoreView })));
 export const PublicAiChatView = lazyWithChunkRecovery(() => import('./views/PublicAiChatView').then((m) => ({ default: m.PublicAiChatView })));
 export const SurfaceLabView = lazyWithChunkRecovery(() => import('./a2ui-lab/SurfaceLabView').then((m) => ({ default: m.SurfaceLabView })));
+export const InstanceRouteSlot = lazyWithChunkRecovery(() => import('./a2ui-lab/InstanceRouteSlot').then((m) => ({ default: m.InstanceRouteSlot })));
+export const InstanceStudioWorkbench = lazyWithChunkRecovery(() => import('./a2ui-lab/InstanceStudioWorkbench').then((m) => ({ default: m.InstanceStudioWorkbench })));
 export const AiAgentSettingsView = lazyView(() => import('./views/AiAgentSettingsView'), 'AiAgentSettingsView');
 export const AuditLogsView = lazyView(() => import('./views/AuditLogsView'), 'AuditLogsView');
 export const AutomationView = lazyView(() => import('./views/AutomationView'), 'AutomationView');
