@@ -1,0 +1,18 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["tsconfig.base.json"],
+  "tasks": {
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "src/**", "test/**", "tsconfig.json"],
+      "outputs": []
+    },
+    "test": { "dependsOn": ["^build"], "outputs": [] },
+    "test:run": { "dependsOn": ["^build"], "outputs": [] },
+    "//#knip": {
+      "inputs": ["knip.json", "package.json", "pnpm-workspace.yaml", "apps/**", "packages/**", "editions/**", "scripts/**"],
+      "outputs": []
+    }
+  }
+}
