@@ -3,10 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SURFACE_PRESETS } from '../src/a2ui-lab/catalog-and-presets';
 import { nextZoneStatus } from '../src/a2ui-lab/custom-fields';
+import {
+  applyStudioPrompt, insertComponentIntoSpec, listTreeOutline,
+  moveElementOrder, removeElementFromSpec, updateElementProps,
+} from '../src/a2ui-lab/studio-ops';
 import { SurfaceLabView } from '../src/a2ui-lab/SurfaceLabView';
 import { isDarkColor, themeSpecToCssVars } from '../src/a2ui-lab/theme-engine';
 
-describe('A2UI v2 Live Playground (@json-render) /surface-lab', () => {
+describe('A2UI v2 Live Playground & Developer Studio (/surface-lab)', () => {
   it('generates CSS custom properties and dark/light flags from ThemeSpec', () => {
     const opticalVars = themeSpecToCssVars(SURFACE_PRESETS['optical-lab'].theme) as Record<string, string>;
     expect(opticalVars['--shac-a2ui-accent']).toBe('#0F766E');
@@ -27,9 +31,49 @@ describe('A2UI v2 Live Playground (@json-render) /surface-lab', () => {
     expect(nextZoneStatus('critico')).toBe('ok');
   });
 
-  it('renders all 3 distinct vertical presets via @json-render/react without errors', () => {
+  it('supports immutable Studio tree ops: insert, update, reorder, remove and prompt patch', () => {
+    const base = SURFACE_PRESETS['optical-lab'];
+    const outlineBefore = listTreeOutline(base.spec);
+    expect(outlineBefore[0]?.key).toBe('opt-root');
+    expect(outlineBefore[0]?.isRoot).toBe(true);
+
+    const inserted = insertComponentIntoSpec(base.spec, base.spec.root, 'metric');
+    expect(inserted.spec.elements[inserted.insertedKey]?.type).toBe('Metric');
+    expect(inserted.spec.elements[base.spec.root]?.children).toContain(inserted.insertedKey);
+
+    const updated = updateElementProps(inserted.spec, inserted.insertedKey, { value: '$9,990' });
+    expect(updated.elements[inserted.insertedKey]?.props?.value).toBe('$9,990');
+
+    const moved = moveElementOrder(updated, inserted.insertedKey, 'up');
+    const rootChildren = moved.elements[moved.root]?.children ?? [];
+    expect(rootChildren.indexOf(inserted.insertedKey)).toBe(rootChildren.length - 2);
+
+    const guardRoot = removeElementFromSpec(moved, moved.root);
+    expect(guardRoot.root in guardRoot.elements).toBe(true);
+
+    const removed = removeElementFromSpec(moved, inserted.insertedKey);
+    expect(removed.elements[inserted.insertedKey]).toBeUndefined();
+    expect(removed.elements[removed.root]?.children).not.toContain(inserted.insertedKey);
+
+    const patched = applyStudioPrompt(base.spec, base.theme, 'Modo oscuro táctil color ámbar y agrega KPI');
+    expect(patched.theme.accent).toBe('#F59E0B');
+    expect(patched.theme.density).toBe('touch');
+    expect(isDarkColor(patched.theme.bg)).toBe(true);
+    expect(patched.insertedKey).toBeTruthy();
+  });
+
+  it('renders all 3 vertical presets + Developer Mode Studio tools without errors', () => {
     const opticalHtml = renderToStaticMarkup(createElement(SurfaceLabView, { initialPresetId: 'optical-lab' }));
     expect(opticalHtml).toContain('data-slot="surface-lab-view"');
+    expect(opticalHtml).toContain('data-slot="studio-inspector-panel"');
+    expect(opticalHtml).toContain('Modo Dev');
+    expect(opticalHtml).toContain('Tema');
+    expect(opticalHtml).toContain('Bloques');
+    expect(opticalHtml).toContain('Prompt IA');
+    expect(opticalHtml).toContain('JSON');
+    expect(opticalHtml).toContain('Desktop');
+    expect(opticalHtml).toContain('Tablet');
+    expect(opticalHtml).toContain('Mobile');
     expect(opticalHtml).toContain('data-preset="optical-lab"');
     expect(opticalHtml).toContain('Esfera');
     expect(opticalHtml).toContain('data-asset-id="optical-frame-v1"');
