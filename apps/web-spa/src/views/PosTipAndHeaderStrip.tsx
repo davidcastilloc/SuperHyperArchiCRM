@@ -186,10 +186,11 @@ export function PosCatalogGrid({
       </div>
     );
   }
+  const hasRealInventory = stockByProduct.size > 0;
   return (
     <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3">
       {products.map((p) => {
-        const avail = stockByProduct.get(p.id);
+        const avail = stockByProduct.get(p.id) ?? (hasRealInventory ? 0 : undefined);
         const rateBps = p.taxRateBps ?? 0;
         const badgeText = rateBps > 0 ? `${isSeniat ? 'IVA' : 'TAX'} ${formatBpsLabel(rateBps)}%` : (isSeniat ? 'EXENTO 0%' : 'EXEMPT');
         return (

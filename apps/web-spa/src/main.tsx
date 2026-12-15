@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-router';
 import { clearAuthSession, setAuthSession, useAuthSession, type AuthSession } from './lib/authSession';
 import { installVitePreloadErrorRecovery } from './lib/chunkRecovery';
+import { installCryptoRandomUuidPolyfill } from './lib/cryptoPolyfill';
 import {
   buildStableActiveProfile, MarketProfileProvider, resolveRouteDensity,
   useMarketVocabulary, useNetworkOnline, usePersistedTheme, type ActiveMarketProfile,
@@ -31,7 +32,7 @@ import {
   EudrComplianceView, FinanceView, FormsBuilderView, HeliosSecurityView,
   HospitalityPmsView, IamAdminView, IntegrationsHubView, LabelsAndFleetView,
   LegalPracticeView, PartiesView, PortalView, PosView, ProjectsBoardView,
-  PromotionsView, PublicAiChatView, QuotesView, SalesOrdersView, SmartCheckKioskView, StaffHubView,
+  PromotionsView, PublicAiChatView, QuotesView, SalesOrdersView, SmartCheckKioskView, StaffHubView, SurfaceLabView,
   WmsLocationsView, WmsView, WorkflowsVisualView,
 } from './lazyViews';
 
@@ -41,6 +42,7 @@ export function isPublicPortalPathname(pathname: string): boolean {
     pathname.startsWith('/f/') ||
     pathname.startsWith('/quote/') ||
     pathname === '/chat' ||
+    pathname === '/surface-lab' ||
     pathname.startsWith('/chat/')
   );
 }
@@ -233,6 +235,7 @@ export const routeSpecs: Array<[string, () => ReturnType<typeof HomePage>]> = [
   ['/app-store', () => <AppStoreView fallbackProfile={DEFAULT_PROFILE} rpc={rpcClient} />],
   ['/ai-agents', () => <ViewWrap Component={AiAgentSettingsView} />],
   ['/chat', () => <PublicAiChatView />],
+  ['/surface-lab', () => <SurfaceLabView />],
   ['/f/$slug', () => <PublicFormRoutePage />],
   ['/quote/$orderNumber', () => <PublicQuoteRoutePage />],
   ['/401', () => <AppStatusRouteView code={401} onNavigate={(href) => void router.navigate({ to: href })} />],
@@ -264,6 +267,7 @@ declare module '@tanstack/react-router' {
   }
 }
 
+installCryptoRandomUuidPolyfill();
 if (typeof window !== 'undefined') installVitePreloadErrorRecovery();
 const rootElement = typeof document !== 'undefined' ? document.getElementById('root') : null;
 if (rootElement) {
