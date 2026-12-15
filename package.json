@@ -14,7 +14,8 @@
     "qa:preflight": "node scripts/qa-preflight.mjs",
     "prepare": "lefthook install",
     "check:loc": "node scripts/check-loc-ratchet.mjs",
-    "check:boundaries": "node scripts/check-module-boundaries.mjs"
+    "check:boundaries": "node scripts/check-module-boundaries.mjs",
+    "dev:multi": "wrangler dev -c apps/node-worker/wrangler.jsonc -c apps/ai-worker/wrangler.jsonc"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260707.2",

@@ -12,9 +12,9 @@ import sql0006 from '../../../packages/db-d1/migrations/0006_phase8_physical_iot
 import sql0007 from '../../../packages/db-d1/migrations/0007_hardening_outbox_and_audit.sql?raw';
 import sql0008 from '../../../packages/db-d1/migrations/0008_hash_chain_audit_and_cf_indexes.sql?raw';
 import sql0009 from '../../../packages/db-d1/migrations/0009_ai_agent_platform.sql?raw';
-import { executeCustomerConciergeDoTurn, type CustomerConciergeDoState } from '../src/env.js';
+import { executeCustomerConciergeDoTurn, executeStaffCopilotTurn, type CustomerConciergeDoState, type StaffCopilotDoState, type StaffCopilotTurnInput, type WorkerLoaderBinding } from '@shac/ai-worker/testing';
 import { invalidateProfileCache, workerApp, type WorkerEnv } from '../src/router.js';
-import { executeStaffCopilotTurn, type StaffCopilotDoState, type StaffCopilotTurnInput } from '../src/staff-copilot-agent.js';
+import { createLocalNodeWorkerRpc, createTestAiWorkerEnv } from './ai-rpc-test-helpers.js';
 import { mockCtx } from './phase3-helpers.js';
 import { applySqlScript, seedTenantsAndOrgs } from './test-helpers.js';
 
@@ -36,7 +36,8 @@ function makeStaffStub(aiRun: WorkersAiLike['run'], staffResults: unknown[]) {
         const key = id.toString();
         const payload = JSON.parse(String(init?.body ?? '{}')) as StaffCopilotTurnInput;
         const profile = JSON.parse((await env.CONFIG_KV.get('profile:current', 'text')) ?? '{}') as TenantMarketProfile;
-        const res = await executeStaffCopilotTurn({ ...env, AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw' }, profile, states.get(key) ?? INIT_STAFF, payload);
+        const loader = (env as unknown as { LOADER?: WorkerLoaderBinding }).LOADER;
+        const res = await executeStaffCopilotTurn({ ...env, LOADER: loader, NODE_WORKER: createLocalNodeWorkerRpc(env), AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw' }, profile, states.get(key) ?? INIT_STAFF, payload);
         staffResults.push(res.result);
         states.set(key, { tenantId: res.tenantId, orgId: res.orgId, conversationId: res.conversationId, lastRoutePath: res.lastRoutePath, turnsCount: res.turnsCount, updatedAt: NOW });
         return Response.json(res, { status: 200 });
@@ -55,7 +56,7 @@ function makeConciergeStub(aiRun: WorkersAiLike['run'], toolLogs: Array<{ name: 
         const payload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         const profile = JSON.parse((await env.CONFIG_KV.get('profile:current', 'text')) ?? '{}') as TenantMarketProfile;
         const out = await executeCustomerConciergeDoTurn(
-          { DB: env.DB, CONFIG_KV: env.CONFIG_KV, BRANCH_DO: env.BRANCH_DO, AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw' },
+          { DB: env.DB, CONFIG_KV: env.CONFIG_KV, NODE_WORKER: createLocalNodeWorkerRpc(env), AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw' },
           profile, states.get(key) ?? INIT_CONC, payload,
         );
         toolLogs.push(...out.executedTools);
@@ -165,10 +166,10 @@ describe('T-AI-13 Dual-Vertical 0ms E2E (retail-pos -> hospitality-pms)', () => 
       .mockResolvedValueOnce({ response: '', tool_calls: [{ id: 'tc6', name: 'kb_search', arguments: '{"query":"check-in pool"}' }] })
       .mockResolvedValueOnce({ response: 'Check-in desde las 15:00 y piscina hasta las 22:00.', usage: { prompt_tokens: 20, completion_tokens: 12 } });
 
-    const testEnv = {
-      ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson,
-      STAFF_COPILOT_AGENT: makeStaffStub(staffAi, staffResults), CUSTOMER_CONCIERGE_AGENT: makeConciergeStub(concAi, toolLogs),
-    } as WorkerEnv;
+    const testEnv = createTestAiWorkerEnv(
+      { ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson } as WorkerEnv,
+      { STAFF_COPILOT_AGENT: makeStaffStub(staffAi, staffResults), CUSTOMER_CONCIERGE_AGENT: makeConciergeStub(concAi, toolLogs) },
+    );
 
     // 1. Staff Copilot proposes product creation -> real approval & idempotent repeat -> receive lot
     const staffTurn = await callJson<{ ok: boolean; proposals: Array<{ proposalId: string; riskLevel: string }> }>(

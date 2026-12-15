@@ -6,6 +6,7 @@ import migration0002Sql from '../../../packages/db-d1/migrations/0002_phase2_uni
 import migration0003Sql from '../../../packages/db-d1/migrations/0003_phase3_pos_wms_regional.sql?raw';
 import migration0005Sql from '../../../packages/db-d1/migrations/0005_phase7_services_cases_finance_portal.sql?raw';
 import { invalidateProfileCache, workerApp, type WorkerEnv } from '../src/router.js';
+import { createTestAiWorkerEnv } from './ai-rpc-test-helpers.js';
 import { applySqlScript, makeProfile, seedTenantsAndOrgs } from './test-helpers.js';
 
 describe('Media R2/D1 storage, HMAC-SHA256 webhook dispatcher, and Workers AI fallback', () => {
@@ -141,7 +142,7 @@ describe('Media R2/D1 storage, HMAC-SHA256 webhook dispatcher, and Workers AI fa
   });
 
   it('invokes Workers AI binding when present on env.AI and falls back to D1 telemetry otherwise', async () => {
-    const testEnv = makeTestEnv({
+    const testEnv = createTestAiWorkerEnv(makeTestEnv(), {
       AI: {
         async run() {
           return { response: 'Respuesta generada por Workers AI Llama 3.1 con telemetría D1.' };

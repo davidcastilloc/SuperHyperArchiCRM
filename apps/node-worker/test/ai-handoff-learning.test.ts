@@ -16,9 +16,9 @@ import sql0006 from '../../../packages/db-d1/migrations/0006_phase8_physical_iot
 import sql0007 from '../../../packages/db-d1/migrations/0007_hardening_outbox_and_audit.sql?raw';
 import sql0008 from '../../../packages/db-d1/migrations/0008_hash_chain_audit_and_cf_indexes.sql?raw';
 import sql0009 from '../../../packages/db-d1/migrations/0009_ai_agent_platform.sql?raw';
-import { executeCustomerConciergeDoTurn, type CustomerConciergeDoState } from '../src/env.js';
+import { executeCustomerConciergeDoTurn, executeStaffCopilotTurn, type CustomerConciergeDoState, type StaffCopilotDoState, type StaffCopilotTurnInput, type WorkerLoaderBinding } from '@shac/ai-worker/testing';
 import { invalidateProfileCache, workerApp, type AppRouter, type WorkerEnv } from '../src/router.js';
-import { executeStaffCopilotTurn, type StaffCopilotDoState, type StaffCopilotTurnInput } from '../src/staff-copilot-agent.js';
+import { createLocalNodeWorkerRpc, createTestAiWorkerEnv } from './ai-rpc-test-helpers.js';
 import { mockCtx } from './phase3-helpers.js';
 import { applySqlScript, makeProfile, seedTenantsAndOrgs } from './test-helpers.js';
 
@@ -80,7 +80,7 @@ function makeConciergeDoStub(aiRun: WorkersAiLike['run'], toolLogs: unknown[] = 
         const payload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         const profile = JSON.parse((await env.CONFIG_KV.get('profile:current', 'text')) ?? '{}') as TenantMarketProfile;
         const out = await executeCustomerConciergeDoTurn(
-          { DB: env.DB, CONFIG_KV: env.CONFIG_KV, BRANCH_DO: env.BRANCH_DO, AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw' },
+          { DB: env.DB, CONFIG_KV: env.CONFIG_KV, NODE_WORKER: createLocalNodeWorkerRpc(env), AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw' },
           { ...profile, tenantId: String(payload.tenantId ?? profile.tenantId) }, states.get(key) ?? INIT_CONC, payload,
         );
         toolLogs.push(...out.executedTools);
@@ -142,7 +142,7 @@ describe('T-AI-10 Intelligent Handoff & Ring 1 1-Click FAQ Learning', () => {
       .mockResolvedValueOnce({ response: 'Te transfiero con un agente humano ahora mismo.', usage: { prompt_tokens: 20, completion_tokens: 10 } });
 
     const toolLogs: unknown[] = [];
-    const testEnv = { ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson, CUSTOMER_CONCIERGE_AGENT: makeConciergeDoStub(aiRun, toolLogs) } as WorkerEnv;
+    const testEnv = createTestAiWorkerEnv({ ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson } as WorkerEnv, { CUSTOMER_CONCIERGE_AGENT: makeConciergeDoStub(aiRun, toolLogs) });
     expect((await callJson<{ ok: boolean }>('POST', '/api/public/ai/chat', testEnv, {
       body: { sessionId: 'sess_handoff_1', visitorName: 'Laura Diaz', visitorEmail: 'laura@example.com', prompt: 'Hola, envian a Caracas?' },
     })).status).toBe(200);
@@ -191,7 +191,7 @@ describe('T-AI-10 Intelligent Handoff & Ring 1 1-Click FAQ Learning', () => {
       env.DB.prepare(`INSERT INTO ai_conversations (id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, status, handoff_summary, last_message_at, created_at, updated_at) VALUES ('conv_other_org', 'ten_1', 'org_1_other', 'customer_concierge', 'widget', 'vis_o', 'handed_off', 'Otro', ?1, ?1, ?1)`).bind(NOW),
     ]);
 
-    const baseEnv = { ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson } as WorkerEnv;
+    const baseEnv = createTestAiWorkerEnv({ ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson } as WorkerEnv);
     expect((await callJson('POST', '/api/ai/staff/handoffs/conv_h1/resolve', baseEnv, { body: { resolutionAnswer: 'A' } })).status).toBe(401);
     expect((await callJson('POST', '/api/ai/staff/handoffs/conv_h1/resolve', baseEnv, { token: portalToken, body: { resolutionAnswer: 'A' } })).status).toBe(403);
     expect((await callJson('POST', '/api/ai/staff/handoffs/conv_h1/resolve', baseEnv, { token: ten2AdminToken, body: { resolutionAnswer: 'A' } })).status).toBe(404);
@@ -255,7 +255,8 @@ describe('T-AI-10 Intelligent Handoff & Ring 1 1-Click FAQ Learning', () => {
           capturedPayloads.push(payload);
           const profile = JSON.parse((await env.CONFIG_KV.get('profile:current', 'text')) ?? '{}') as TenantMarketProfile;
           const prev: StaffCopilotDoState = { tenantId: '', orgId: '', conversationId: '', lastRoutePath: '/', turnsCount: 0, updatedAt: 0 };
-          return Response.json(await executeStaffCopilotTurn({ ...env, AI_GATEWAY_ID: 'shac-gw', BYOK_KEK_SECRET: BYOK_KEK }, profile, prev, payload), { status: 200 });
+          const loader = (env as unknown as { LOADER?: WorkerLoaderBinding }).LOADER;
+          return Response.json(await executeStaffCopilotTurn({ ...env, LOADER: loader, NODE_WORKER: createLocalNodeWorkerRpc(env), AI_GATEWAY_ID: 'shac-gw', BYOK_KEK_SECRET: BYOK_KEK }, profile, prev, payload), { status: 200 });
         },
       }),
     } as unknown as DurableObjectNamespace;
@@ -263,10 +264,10 @@ describe('T-AI-10 Intelligent Handoff & Ring 1 1-Click FAQ Learning', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ choices: [{ message: { content: 'BYOK Staff ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 7, completion_tokens: 4 } }), { status: 200 }),
     );
-    const staffEnv = {
-      ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson, STAFF_COPILOT_AGENT: staffDoStub,
-      AI_GATEWAY_ID: 'shac-gw', AI_GATEWAY_ACCOUNT_ID: 'acct_staff_10', AI_GATEWAY_TOKEN: 'tok_staff_10',
-    } as WorkerEnv;
+    const staffEnv = createTestAiWorkerEnv(
+      { ...env, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson } as WorkerEnv,
+      { STAFF_COPILOT_AGENT: staffDoStub, AI_GATEWAY_ID: 'shac-gw', AI_GATEWAY_ACCOUNT_ID: 'acct_staff_10', AI_GATEWAY_TOKEN: 'tok_staff_10', BYOK_KEK_SECRET: BYOK_KEK },
+    );
     const chatRes = await callJson<{ ok: boolean; reply: string }>('POST', '/api/ai/staff/chat', staffEnv, { token: adminToken, body: { prompt: 'Hola BYOK' } });
     expect(chatRes.status).toBe(200);
     expect(chatRes.data.reply).toBe('BYOK Staff ok');

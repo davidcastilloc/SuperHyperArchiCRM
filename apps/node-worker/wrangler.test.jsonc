@@ -1,0 +1,58 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "account_id": "aedd0159259bcb5220041dfe0f088976",
+  "name": "shac-node-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "shac-pc911itglobal",
+      "database_id": "41e8aaa0-5e15-430f-a72b-542cdbab5227",
+      "migrations_dir": "../../packages/db-d1/migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BRANCH_DO",
+        "class_name": "BranchInventoryDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["BranchInventoryDO"]
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CONFIG_KV",
+      "id": "33d6aff38ad84e24a606c4d8725b7322"
+    },
+    {
+      "binding": "SESSION_KV",
+      "id": "f972d4cb62b840288cf6e369c4869f70"
+    }
+  ],
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
+    }
+  ],
+  "services": [
+    {
+      "binding": "AI_WORKER",
+      "service": "shac-ai-worker",
+      "entrypoint": "AiWorkerEntrypoint"
+    }
+  ],
+  "vars": {
+    "CORS_ALLOWED_ORIGINS": "",
+    "FEDERATION_HUB_URL": "https://shac-federation-hub.pc911itservices.workers.dev",
+    "CONTROL_PLANE_URL": "https://shac-control-plane.pc911itservices.workers.dev",
+    "CF_ACCESS_TEAM_DOMAIN": "pc911itservices.cloudflareaccess.com"
+  }
+}

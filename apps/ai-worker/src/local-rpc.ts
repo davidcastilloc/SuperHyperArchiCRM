@@ -4,8 +4,20 @@ import {
   type AiRpcResponse, type AiStaffRpcRequest, type AiTextCompletionRequest, type AiWorkerRpcContract,
 } from '@shac/kernel';
 import { handleCustomerConcierge, handleStaffCopilot, runTextCompletion } from './chat-handlers.js';
-import { toRpcFailure, type AiWorkerEnv } from './env.js';
+import {
+  executeCustomerConciergeDoTurn, MAX_CONCIERGE_TURNS, type CustomerConciergeDoState,
+} from './customer-concierge-agent.js';
+import { toRpcFailure, type AiWorkerEnv, type WorkerLoaderBinding } from './env.js';
 import { handleAiConfig, handleKbRequest } from './kb-and-config-handlers.js';
+import {
+  executeStaffCopilotTurn, type StaffCopilotDoState, type StaffCopilotTurnInput,
+} from './staff-copilot-agent.js';
+
+export {
+  executeCustomerConciergeDoTurn, executeStaffCopilotTurn, MAX_CONCIERGE_TURNS,
+  type AiWorkerEnv, type CustomerConciergeDoState, type StaffCopilotDoState,
+  type StaffCopilotTurnInput, type WorkerLoaderBinding,
+};
 
 /** Creates an in-process `AiWorkerRpcContract` shim for unit/integration tests that wrap `node-worker`. */
 export function createLocalAiWorkerRpc(env: AiWorkerEnv): AiWorkerRpcContract {

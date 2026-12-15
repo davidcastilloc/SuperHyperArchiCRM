@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 const ALLOWED_MODULE_DEPS = { pos: new Set(['@shac/mod-catalog']) };
 const IMPORT_RE = /(?:import|export)\s+(?:type\s+)?[^;'"\n]*?from\s+['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|import\s+['"]([^'"]+)['"]/g;
 const norm = (p) => p.replace(/\\/g, '/').replace(/^\.\//, '');
-const isTarget = (p) => /\.(ts|tsx)$/.test(p) && (/^packages\/modules\/[^/]+\/src\//.test(p) || /^apps\/web-spa\/src\//.test(p));
+const isTarget = (p) => /\.(ts|tsx)$/.test(p) && (/^packages\/modules\/[^/]+\/src\//.test(p) || /^apps\/(?:web-spa|node-worker)\/src\//.test(p));
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -19,7 +19,7 @@ function walk(dir, out = []) {
 
 const targets = process.argv.length > 2
   ? process.argv.slice(2).map(norm).filter((f) => existsSync(f) && isTarget(f))
-  : [...walk('packages/modules'), ...walk('apps/web-spa/src')];
+  : [...walk('packages/modules'), ...walk('apps/web-spa/src'), ...walk('apps/node-worker/src')];
 const violations = [];
 
 for (const file of targets) {
@@ -44,6 +44,10 @@ for (const file of targets) {
       const isWorkerTypeOnly = /^import\s+type\b/.test(stmt.trim()) && (spec === '@shac/node-worker' || /public-types(\.ts|\.js)?$/.test(spec));
       if ((spec.includes('node-worker') || spec.startsWith('@shac/node-worker')) && !isWorkerTypeOnly) {
         violations.push(`${file}: SPA must not import node-worker internals -> ${spec}`);
+      }
+    } else if (file.startsWith('apps/node-worker/src/')) {
+      if (spec.startsWith('@shac/ai-worker') || spec.includes('apps/ai-worker') || spec.startsWith('@shac/mod-ai-agents') || spec === 'agents' || spec.startsWith('agents/')) {
+        violations.push(`${file}: node-worker must only talk to ai-worker via @shac/kernel RPC -> ${spec}`);
       }
     }
   }

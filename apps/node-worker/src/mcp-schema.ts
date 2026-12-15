@@ -36,7 +36,7 @@ function unwrapZod(schema: z.ZodTypeAny): {
   return { inner: current, optional };
 }
 
-function zodToJsonSchemaNode(schema: z.ZodTypeAny): JsonSchema {
+export function zodToJsonSchemaNode(schema: z.ZodTypeAny): JsonSchema {
   const { inner } = unwrapZod(schema);
   const def = inner._def as {
     typeName?: string;

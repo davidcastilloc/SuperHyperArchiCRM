@@ -1,4 +1,5 @@
 import { AppError, type ProfileLoader } from '@shac/kernel';
+import { runOptionalAiText } from './ai-rpc-helpers.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { authenticateWorkerActor, type HonoEnv } from './command-registry.js';
@@ -180,19 +181,13 @@ export function createLegalPracticeRoutes(profileLoader: ProfileLoader) {
       const riskScore = Math.min(100, flaggedClauses.length * 25 + (conflicts.length > 0 ? 25 : 0));
       let summary = `Análisis legal: ${flaggedClauses.length} observación(es), riesgo ${riskScore}/100.`;
 
-      if (c.env.AI) {
-        try {
-          const aiOut = (await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-            messages: [
-              { role: 'system', content: 'Eres un abogado corporativo senior. Resume riesgos contractuales en máximo 3 líneas en español.' },
-              { role: 'user', content: contractText.slice(0, 3000) },
-            ],
-          })) as { response?: string } | undefined;
-          if (aiOut?.response?.trim()) summary = aiOut.response.trim();
-        } catch {
-          // Graceful deterministic fallback
-        }
-      }
+      const aiSummary = await runOptionalAiText(c.env, {
+        systemPrompt: 'Eres un abogado corporativo senior. Resume riesgos contractuales en máximo 3 líneas en español.',
+        prompt: contractText.slice(0, 3000),
+        tenantId: auth.actor.tenantId,
+        orgId: auth.actor.orgId,
+      });
+      if (aiSummary) summary = aiSummary;
 
       return c.json({
         ok: true,

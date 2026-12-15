@@ -1,4 +1,5 @@
 import { AppError, type ProfileLoader } from '@shac/kernel';
+import { runOptionalAiText } from './ai-rpc-helpers.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { authenticateWorkerActor, type HonoEnv } from './command-registry.js';
@@ -95,24 +96,15 @@ export function createConnectorsRoutes(profileLoader: ProfileLoader) {
         `Acción sugerida para "${prompt}": puedes abrir /orders, /deals o /custom-fields desde la paleta ⌘K.`,
       ].join('\n');
 
-      if (c.env.AI) {
-        try {
-          const aiOut = (await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-            messages: [
-              {
-                role: 'system',
-                content: `Eres el copiloto operativo de SuperHyperArchiCRM. Responde en español conciso usando esta telemetría viva: ${telemetrySummary}`,
-              },
-              { role: 'user', content: prompt },
-            ],
-          })) as { response?: string } | undefined;
-          if (aiOut?.response?.trim()) {
-            engine = 'workers-ai:@cf/meta/llama-3.1-8b-instruct';
-            reply = aiOut.response.trim();
-          }
-        } catch {
-          // Graceful fallback to D1 deterministic summary when AI binding fails
-        }
+      const aiText = await runOptionalAiText(c.env, {
+        systemPrompt: `Eres el copiloto operativo de SuperHyperArchiCRM. Responde en español conciso usando esta telemetría viva: ${telemetrySummary}`,
+        prompt,
+        tenantId: auth.actor.tenantId,
+        orgId: auth.actor.orgId,
+      });
+      if (aiText) {
+        engine = 'workers-ai:@cf/meta/llama-3.1-8b-instruct';
+        reply = aiText;
       }
 
       return c.json({ ok: true, engine, reply, metrics: { partyCount, ordersCount: orderStats.cnt ?? 0, openDealsCount: dealStats.cnt ?? 0 } }, 200);

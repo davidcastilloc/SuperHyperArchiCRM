@@ -8,6 +8,7 @@ import migration0004Sql from '../../../packages/db-d1/migrations/0004_phase6_spa
 import migration0005Sql from '../../../packages/db-d1/migrations/0005_phase7_services_cases_finance_portal.sql?raw';
 import migration0006Sql from '../../../packages/db-d1/migrations/0006_phase8_physical_iot.sql?raw';
 import { invalidateProfileCache, workerApp, type WorkerEnv } from '../src/router.js';
+import { createTestAiWorkerEnv } from './ai-rpc-test-helpers.js';
 import { applySqlScript, makeProfile, seedTenantsAndOrgs } from './test-helpers.js';
 
 describe('@shac/node-worker Omni-Vertical SuperCRM routes', () => {
@@ -619,8 +620,7 @@ describe('@shac/node-worker Omni-Vertical SuperCRM routes', () => {
       JSON.stringify(makeProfile(['core', 'iam', 'customers', 'cases', 'services', 'finance', 'portal', 'automation'])),
     );
     invalidateProfileCache();
-    const aiMockEnv = {
-      ...makeTestEnv(),
+    const aiMockEnv = createTestAiWorkerEnv(makeTestEnv(), {
       AI: {
         async run() {
           return {
@@ -634,7 +634,7 @@ describe('@shac/node-worker Omni-Vertical SuperCRM routes', () => {
           };
         },
       },
-    } as unknown as WorkerEnv;
+    });
 
     const tokenOrg2 = await signJwtEdDsa(
       { sub: 'usr_doc_2', tenantId: 'ten_1', orgId: 'org_2', orgPath: '/org_1/org_2', actorType: 'staff', perms: ['*'] },

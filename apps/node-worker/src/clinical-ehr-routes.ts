@@ -1,4 +1,5 @@
 import { AppError, type ProfileLoader } from '@shac/kernel';
+import { runOptionalAiText } from './ai-rpc-helpers.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { authenticateWorkerActor, type HonoEnv } from './command-registry.js';
@@ -197,16 +198,14 @@ export function createClinicalEhrRoutes(profileLoader: ProfileLoader) {
         plan: 'Plan terapéutico ambulatorio y seguimiento clínico.',
         icd10: ['R51.9'],
       };
-      if (c.env.AI && d.dictationText.trim()) {
-        try {
-          const aiOut = (await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-            messages: [
-              { role: 'system', content: 'Eres un AI Scribe clínico. Resume el dictado médico en JSON con llaves subjective, objective, assessment, plan, icd10.' },
-              { role: 'user', content: `${d.chiefComplaint}. Signos: ${JSON.stringify(vitalsPayload)}. Dictado: ${d.dictationText}` },
-            ],
-          })) as { response?: string } | undefined;
-          if (aiOut?.response?.trim()) soap = parseAiSoapDraft(aiOut.response, soap);
-        } catch { /* fallback to deterministic SOAP draft */ }
+      if (d.dictationText.trim()) {
+        const aiText = await runOptionalAiText(c.env, {
+          systemPrompt: 'Eres un AI Scribe clínico. Resume el dictado médico en JSON con llaves subjective, objective, assessment, plan, icd10.',
+          prompt: `${d.chiefComplaint}. Signos: ${JSON.stringify(vitalsPayload)}. Dictado: ${d.dictationText}`,
+          tenantId: auth.actor.tenantId,
+          orgId: auth.actor.orgId,
+        });
+        if (aiText) soap = parseAiSoapDraft(aiText, soap);
       }
       await c.env.DB.batch([
         c.env.DB.prepare(

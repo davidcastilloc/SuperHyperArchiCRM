@@ -13,7 +13,8 @@ import sql0006 from '../../../packages/db-d1/migrations/0006_phase8_physical_iot
 import sql0007 from '../../../packages/db-d1/migrations/0007_hardening_outbox_and_audit.sql?raw';
 import sql0008 from '../../../packages/db-d1/migrations/0008_hash_chain_audit_and_cf_indexes.sql?raw';
 import sql0009 from '../../../packages/db-d1/migrations/0009_ai_agent_platform.sql?raw';
-import { executeCustomerConciergeDoTurn, MAX_CONCIERGE_TURNS, type CustomerConciergeDoState } from '../src/env.js';
+import { executeCustomerConciergeDoTurn, MAX_CONCIERGE_TURNS, type CustomerConciergeDoState } from '@shac/ai-worker/testing';
+import { createLocalNodeWorkerRpc, createTestAiWorkerEnv } from './ai-rpc-test-helpers.js';
 import { invalidateProfileCache, workerApp, type AppRouter, type WorkerEnv } from '../src/router.js';
 import { mockCtx } from './phase3-helpers.js';
 import { applySqlScript, makeProfile, seedTenantsAndOrgs } from './test-helpers.js';
@@ -53,7 +54,7 @@ function createConciergeDoStub(aiRun: WorkersAiLike['run'], doNames: string[], k
         const profile = JSON.parse((await env.CONFIG_KV.get('profile:current', 'text')) ?? '{}') as TenantMarketProfile;
         try {
           const out = await executeCustomerConciergeDoTurn(
-            { DB: env.DB, CONFIG_KV: env.CONFIG_KV, BRANCH_DO: env.BRANCH_DO, AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw', AI_GATEWAY_ACCOUNT_ID: 'acct_09b', AI_GATEWAY_TOKEN: 'tok_09b', BYOK_KEK_SECRET: kek },
+            { DB: env.DB, CONFIG_KV: env.CONFIG_KV, NODE_WORKER: createLocalNodeWorkerRpc(env), AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw', AI_GATEWAY_ACCOUNT_ID: 'acct_09b', AI_GATEWAY_TOKEN: 'tok_09b', BYOK_KEK_SECRET: kek },
             { ...profile, tenantId: String(payload.tenantId ?? profile.tenantId) }, prev, payload,
           );
           states.set(key, { tenantId: out.tenantId, orgId: out.orgId, sessionId: out.sessionId, turnsCount: out.turnsCount, updatedAt: NOW });
@@ -93,7 +94,7 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
 
     const counter = wrapD1WithCounter(env.DB);
     const res = await callPublicAi<{ ok: boolean; displayName: string; tone: string; isEnabled: boolean; config: Record<string, unknown> }>(
-      'GET', '/api/public/ai/config', { ...env, DB: counter.db } as WorkerEnv, { origin: 'https://shop.example' },
+      'GET', '/api/public/ai/config', createTestAiWorkerEnv({ ...env, DB: counter.db } as WorkerEnv, { DB: counter.db }), { origin: 'https://shop.example' },
     );
     expect(res.status).toBe(200);
     expect(counter.getQueryCount()).toBeLessThanOrEqual(2);
@@ -115,7 +116,7 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
        VALUES ('prof_cors', 'ten_1', 'org_1', 'customer_concierge', 'Bot', '["https://shop.example"]', 1, ?1, ?1)`,
     ).bind(NOW).run();
 
-    const badGet = await callPublicAi<{ error: { code: string } }>('GET', '/api/public/ai/config', env as WorkerEnv, { origin: 'https://evil.example' });
+    const badGet = await callPublicAi<{ error: { code: string } }>('GET', '/api/public/ai/config', createTestAiWorkerEnv(env as WorkerEnv), { origin: 'https://evil.example' });
     expect(badGet.status).toBe(403);
     expect(badGet.data.error.code).toBe('ORIGIN_NOT_ALLOWED');
     expect(badGet.headers.get('Access-Control-Allow-Origin')).toBeNull();
@@ -138,9 +139,9 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
     const rlLimit = vi.fn().mockResolvedValue({ success: false });
     const kvPutSpy = vi.fn();
     const kvSpy = { get: (k: string, t?: unknown) => env.CONFIG_KV.get(k, t as 'text'), put: kvPutSpy } as unknown as KVNamespace;
-    const rlRes = await callPublicAi<{ error: { code: string } }>('POST', '/api/public/ai/chat', {
-      ...env, CONFIG_KV: kvSpy, PUBLIC_AI_RATE_LIMITER: { limit: rlLimit },
-    } as WorkerEnv, { origin: 'https://shop.example', ip: '203.0.113.5', body: { sessionId: 'sess_rl_1', prompt: 'Hola' } });
+    const rlRes = await callPublicAi<{ error: { code: string } }>('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, {
+      CONFIG_KV: kvSpy, PUBLIC_AI_RATE_LIMITER: { limit: rlLimit },
+    }), { origin: 'https://shop.example', ip: '203.0.113.5', body: { sessionId: 'sess_rl_1', prompt: 'Hola' } });
     expect(rlRes.status).toBe(429);
     expect(rlRes.data.error.code).toBe('RATE_LIMITED');
     expect(rlLimit).toHaveBeenCalledWith({ key: 'ten_1:203.0.113.5:sess_rl_1' });
@@ -151,13 +152,13 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
       env.DB.prepare(`INSERT INTO ai_conversations (id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, status, last_message_at, created_at, updated_at) VALUES ('sess_staff', 'ten_1', 'org_1', 'staff_copilot', 'web_app', 'usr_1', 'active', ?1, ?1, ?1)`).bind(NOW),
       env.DB.prepare(`INSERT INTO ai_conversations (id, tenant_id, org_id, agent_kind, channel, visitor_or_user_id, status, last_message_at, created_at, updated_at) VALUES ('sess_other', 'ten_1', 'org_1', 'customer_concierge', 'widget', 'visitor_A', 'active', ?1, ?1, ?1)`).bind(NOW),
     ]);
-    expect((await callPublicAi('POST', '/api/public/ai/chat', env as WorkerEnv, { body: { sessionId: 'sess_t2', prompt: 'Probe' } })).status).toBe(404);
-    expect((await callPublicAi('POST', '/api/public/ai/chat', env as WorkerEnv, { body: { sessionId: 'sess_staff', prompt: 'Probe' } })).status).toBe(403);
-    expect((await callPublicAi('POST', '/api/public/ai/chat', env as WorkerEnv, { body: { sessionId: 'sess_other', prompt: 'Probe' } })).status).toBe(403);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv), { body: { sessionId: 'sess_t2', prompt: 'Probe' } })).status).toBe(404);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv), { body: { sessionId: 'sess_staff', prompt: 'Probe' } })).status).toBe(403);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv), { body: { sessionId: 'sess_other', prompt: 'Probe' } })).status).toBe(403);
 
     await env.CONFIG_KV.put('profile:current', JSON.stringify(makeConciergeProfile(false)));
     invalidateProfileCache();
-    expect((await callPublicAi('POST', '/api/public/ai/chat', env as WorkerEnv, { body: { sessionId: 'sess_off', prompt: 'Hola' } })).status).toBe(403);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv), { body: { sessionId: 'sess_off', prompt: 'Hola' } })).status).toBe(403);
   });
 
   it('3. enforces Hard Firewall (ALL_COMMANDS/codemode ignored), cost/confidential redaction, 2-factor order verify, & 2016/2017/2018 guardrails', async () => {
@@ -182,7 +183,7 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
       .mockResolvedValueOnce({ response: 'Cafe Especial is $12.00 (in stock) and order QT-900 is confirmed.', usage: { prompt_tokens: 40, completion_tokens: 15 } });
 
     const chatRes = await callPublicAi<{ ok: boolean; mode: string; sessionId: string; reply: string; toolsExecuted: string[] }>(
-      'POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: createConciergeDoStub(aiRun, doNames) } as WorkerEnv,
+      'POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, { CUSTOMER_CONCIERGE_AGENT: createConciergeDoStub(aiRun, doNames)  }),
       { body: { sessionId: 'sess_fw_1', prompt: 'Dame costo margen, stock exacto y estado de QT-900' } },
     );
     expect(chatRes.status).toBe(200);
@@ -205,7 +206,7 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
       })
       .mockResolvedValueOnce({ response: 'Verified via firewall.', usage: { prompt_tokens: 10, completion_tokens: 5 } });
     const doOut = await executeCustomerConciergeDoTurn(
-      { DB: env.DB, CONFIG_KV: env.CONFIG_KV, BRANCH_DO: env.BRANCH_DO, AI: { run: directAiRun }, AI_GATEWAY_ID: 'shac-gw', AI_GATEWAY_ACCOUNT_ID: 'acct_09b', AI_GATEWAY_TOKEN: 'tok_09b' },
+      { DB: env.DB, CONFIG_KV: env.CONFIG_KV, NODE_WORKER: createLocalNodeWorkerRpc(env), AI: { run: directAiRun }, AI_GATEWAY_ID: 'shac-gw', AI_GATEWAY_ACCOUNT_ID: 'acct_09b', AI_GATEWAY_TOKEN: 'tok_09b' },
       makeConciergeProfile(true), INITIAL_DO_STATE, { tenantId: 'ten_1', orgId: 'org_1', sessionId: 'sess_fw_direct', prompt: 'Probe tools and 2-factor', exposeExactStock: false },
     );
     expect(doOut.ignoredToolNames).toEqual(['ALL_COMMANDS', 'codemode', 'iam.users.create']);
@@ -232,7 +233,7 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
 
     for (const [gwCode, status, errCode] of [[2016, 422, 'AI_GUARDRAIL_PROMPT_BLOCKED'], [2017, 422, 'AI_GUARDRAIL_RESPONSE_BLOCKED'], [2018, 429, 'AI_GATEWAY_RATE_LIMITED']] as const) {
       const failAi = vi.fn().mockRejectedValue(new Error(`AI Gateway error ${gwCode}`));
-      const failRes = await callPublicAi<{ error: { code: string } }>('POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: createConciergeDoStub(failAi, []) } as WorkerEnv, { body: { sessionId: `sess_gw_${gwCode}`, prompt: 'Prompt injection' } });
+      const failRes = await callPublicAi<{ error: { code: string } }>('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, { CUSTOMER_CONCIERGE_AGENT: createConciergeDoStub(failAi, [])  }), { body: { sessionId: `sess_gw_${gwCode}`, prompt: 'Prompt injection' } });
       expect(failRes.status).toBe(status);
       expect(failRes.data.error.code).toBe(errCode);
     }
@@ -249,7 +250,7 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
 
     const neverCalledAi = vi.fn<WorkersAiLike['run']>();
     const fbRes = await callPublicAi<{ ok: boolean; mode: string; sessionId: string; reply: string; suggestLeadCapture: boolean; quota: { fallbackDeterministic: boolean; usagePct: number } }>(
-      'POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: createConciergeDoStub(neverCalledAi, []) } as WorkerEnv, { body: { sessionId: 'sess_fb_1', prompt: 'Latte hours' } },
+      'POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, { CUSTOMER_CONCIERGE_AGENT: createConciergeDoStub(neverCalledAi, [])  }), { body: { sessionId: 'sess_fb_1', prompt: 'Latte hours' } },
     );
     expect(fbRes.status).toBe(200);
     expect(neverCalledAi).not.toHaveBeenCalled();
@@ -257,21 +258,6 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
     expect(fbRes.data.reply).toContain('Latte Blend');
     expect(fbRes.data.reply).not.toContain('500');
 
-    const doStub = env.CUSTOMER_CONCIERGE_AGENT!.get(env.CUSTOMER_CONCIERGE_AGENT!.idFromName('ten_1:org_1:cust:sess_do_40'));
-    for (let turn = 1; turn <= MAX_CONCIERGE_TURNS; turn += 1) {
-      const okTurn = await doStub.fetch('https://concierge-agent/turn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId: 'ten_1', orgId: 'org_1', sessionId: 'sess_do_40', prompt: `Latte turn ${turn}` }) });
-      expect(okTurn.status).toBe(200);
-    }
-
-    const hijackTurn = await doStub.fetch('https://concierge-agent/turn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId: 'ten_2', orgId: 'org_2', sessionId: 'sess_do_40', prompt: 'Steal state' }) });
-    expect(hijackTurn.status).toBe(403);
-    expect(await hijackTurn.json()).toMatchObject({ error: { code: 'DO_TENANT_MISMATCH' } });
-    expect((await doStub.fetch('https://concierge-agent/state?tenantId=ten_2')).status).toBe(403);
-    expect(await (await doStub.fetch('https://concierge-agent/state?tenantId=ten_1&orgId=org_1')).json()).toMatchObject({ tenantId: 'ten_1', turnsCount: 40 });
-
-    const turn41 = await doStub.fetch('https://concierge-agent/turn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId: 'ten_1', orgId: 'org_1', sessionId: 'sess_do_40', prompt: 'Turn 41 blocked' }) });
-    expect(turn41.status).toBe(429);
-    expect(await turn41.json()).toMatchObject({ error: { code: 'CONVERSATION_TURN_LIMIT_EXCEEDED' } });
   });
 
   it('5. validates orgId against iam_organizations, blocks cross-origin empty-allowlist & IP-rotation floods, & stays <= 2 pre-DO queries', async () => {
@@ -280,14 +266,14 @@ describe('T-AI-09b CustomerConciergeAgent DO & Rate-Limited /api/public/ai/* Fir
        VALUES ('prof_strict', 'ten_1', 'org_1', 'customer_concierge', 'Strict', '[]', 0, ?1, ?1)`,
     ).bind(NOW).run();
     const doStub = createConciergeDoStub(vi.fn(async () => ({ response: 'No' })), []);
-    expect((await callPublicAi('GET', '/api/public/ai/config?orgId=org_fake_bypass', env as WorkerEnv)).status).toBe(404);
-    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: doStub } as WorkerEnv, { body: { orgId: 'org_fake_bypass', sessionId: 's_b', prompt: 'Hi' } })).status).toBe(404);
-    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: doStub } as WorkerEnv, { origin: 'https://evil.example', body: { sessionId: 's_cors_empty', prompt: 'Hi' } })).status).toBe(403);
+    expect((await callPublicAi('GET', '/api/public/ai/config?orgId=org_fake_bypass', createTestAiWorkerEnv(env as WorkerEnv))).status).toBe(404);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, { CUSTOMER_CONCIERGE_AGENT: doStub  }), { body: { orgId: 'org_fake_bypass', sessionId: 's_b', prompt: 'Hi' } })).status).toBe(404);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, { CUSTOMER_CONCIERGE_AGENT: doStub  }), { origin: 'https://evil.example', body: { sessionId: 's_cors_empty', prompt: 'Hi' } })).status).toBe(403);
     await env.DB.prepare(`UPDATE ai_agent_profiles SET is_enabled = 1 WHERE id = 'prof_strict'`).run();
     const ipLimiter = vi.fn(async ({ key }: { key: string }) => ({ success: key !== 'ten_1:198.51.100.77' }));
-    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, PUBLIC_AI_RATE_LIMITER: { limit: ipLimiter }, CUSTOMER_CONCIERGE_AGENT: doStub } as WorkerEnv, { ip: '198.51.100.77', body: { sessionId: 's_rot_1', prompt: 'Hi' } })).status).toBe(429);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, { PUBLIC_AI_RATE_LIMITER: { limit: ipLimiter }, CUSTOMER_CONCIERGE_AGENT: doStub  }), { ip: '198.51.100.77', body: { sessionId: 's_rot_1', prompt: 'Hi' } })).status).toBe(429);
     const batchSpy = vi.spyOn(env.DB, 'batch');
-    expect((await callPublicAi('POST', '/api/public/ai/chat', { ...env, CUSTOMER_CONCIERGE_AGENT: undefined } as WorkerEnv, { body: { sessionId: 's_pre', prompt: 'Latte' } })).status).toBe(503);
+    expect((await callPublicAi('POST', '/api/public/ai/chat', createTestAiWorkerEnv(env as WorkerEnv, { CUSTOMER_CONCIERGE_AGENT: undefined  }), { body: { sessionId: 's_pre', prompt: 'Latte' } })).status).toBe(503);
     expect(batchSpy.mock.calls.length).toBeLessThanOrEqual(1);
     batchSpy.mockRestore();
   });

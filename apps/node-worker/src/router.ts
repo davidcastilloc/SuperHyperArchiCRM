@@ -25,7 +25,7 @@ import {
   iamOrgsCreateCommand,
   iamOrgsListCommand,
 } from '@shac/mod-iam';
-import { createMcpHandler } from 'agents/mcp/server';
+import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Hono } from 'hono';
 import { createAiStaffRoutes } from './ai-staff-routes.js';
 import { createAiKbRoutes } from './ai-kb-routes.js';
@@ -278,19 +278,8 @@ function createWorkerApp(
         profileLoader,
         requestId,
       );
-      const handler = createMcpHandler(
-        () => server,
-        {
-          route: '/mcp',
-          corsOptions: false,
-          allowedOriginHostnames: '*',
-        },
-      );
-      return handler(
-        c.req.raw,
-        c.env,
-        c.executionCtx as unknown as Parameters<typeof handler>[2],
-      );
+      const handler = createMcpHandler(() => server, { legacy: 'stateless' });
+      return handler.fetch(c.req.raw);
     });
 }
 

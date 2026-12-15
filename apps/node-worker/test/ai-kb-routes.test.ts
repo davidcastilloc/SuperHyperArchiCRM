@@ -15,6 +15,7 @@ import sql0008 from '../../../packages/db-d1/migrations/0008_hash_chain_audit_an
 import sql0009 from '../../../packages/db-d1/migrations/0009_ai_agent_platform.sql?raw';
 import { invalidateProfileCache, workerApp, type AppRouter, type WorkerEnv } from '../src/router.js';
 import { callMcp, mockCtx } from './phase3-helpers.js';
+import { createTestAiWorkerEnv } from './ai-rpc-test-helpers.js';
 import { applySqlScript, makeProfile, seedTenantsAndOrgs } from './test-helpers.js';
 
 const MODULES = ['core', 'iam', 'customers', 'catalog', 'pos', 'automation'];
@@ -76,7 +77,7 @@ describe('T-AI-08b Staff KB Routes, ai.kb.upsert Command, & Masked BYOK Profiles
   });
 
   const makeTestEnv = (opts: { db?: D1Database; kek?: string; aiSearchPut?: ReturnType<typeof vi.fn> } = {}): WorkerEnv =>
-    ({ ...env, DB: opts.db ?? env.DB, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson, ...(opts.kek !== undefined ? { BYOK_KEK_SECRET: opts.kek } : {}), ...(opts.aiSearchPut ? { AI_SEARCH: { put: opts.aiSearchPut } } : {}) }) as WorkerEnv;
+    createTestAiWorkerEnv({ ...env, DB: opts.db ?? env.DB, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson } as WorkerEnv, { DB: opts.db ?? env.DB, ...(opts.kek !== undefined ? { BYOK_KEK_SECRET: opts.kek } : {}), ...(opts.aiSearchPut ? { AI_SEARCH: { put: opts.aiSearchPut } } : {}) });
 
   it('1. enforces 401 unauthenticated, 403 RBAC/actor checks, and applyProfilePatch tenant mismatch guard', async () => {
     const testEnv = makeTestEnv();

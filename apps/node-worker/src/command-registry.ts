@@ -9,6 +9,7 @@ import {
   type CommandSpec,
   type ExecutionContext,
   type ProfileLoader,
+  type AiWorkerRpcContract,
   type TenantMarketProfile,
 } from '@shac/kernel';
 import { modCatalogManifest } from '@shac/mod-catalog';
@@ -20,15 +21,12 @@ import type { z } from 'zod';
 import { authenticateCfAccessRequest } from './cf-access-auth.js';
 import type { CorsEnv } from './cors.js';
 import { aiKbUpsertCommand } from './ai-kb-routes.js';
+import { registerAiWorkerForContext } from './ai-rpc-helpers.js';
 import { PHASE7_COMMANDS } from './phase7-registry.js';
 import { PHASE8_COMMANDS } from './phase8-registry.js';
 import { PHASE3_COMMANDS } from './pos-wms-registry.js';
 import { PHASE6_COMMANDS } from './spaces-leases-registry.js';
 import { PHASE4_SYSTEM_COMMANDS } from './system-routes.js';
-
-interface WorkersAiBinding {
-  run(model: string, input: Record<string, unknown>): Promise<unknown>;
-}
 
 export interface WorkerEnv extends CorsEnv {
   DB: D1Database;
@@ -36,7 +34,7 @@ export interface WorkerEnv extends CorsEnv {
   SESSION_KV: KVNamespace;
   BRANCH_DO: DurableObjectNamespace;
   MEDIA_BUCKET?: R2Bucket;
-  AI?: WorkersAiBinding;
+  AI_WORKER?: AiWorkerRpcContract;
   JWT_PUBLIC_KEY_JWK?: string;
   LICENSE_HMAC_SECRET?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
@@ -255,6 +253,7 @@ export async function executeCommand<TIn extends z.ZodTypeAny, TOut>(
     },
     requestId,
   };
+  registerAiWorkerForContext(env.CONFIG_KV, env.AI_WORKER);
   const ctx = {
     ...baseCtx,
     proposalDispatcher: createProposalDispatcher(env, profileLoader, actor, profile, baseCtx),

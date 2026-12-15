@@ -14,7 +14,8 @@ import sql0007 from '../../../packages/db-d1/migrations/0007_hardening_outbox_an
 import sql0008 from '../../../packages/db-d1/migrations/0008_hash_chain_audit_and_cf_indexes.sql?raw';
 import sql0009 from '../../../packages/db-d1/migrations/0009_ai_agent_platform.sql?raw';
 import { invalidateProfileCache, workerApp, type AppRouter, type WorkerEnv } from '../src/router.js';
-import { executeStaffCopilotTurn, type StaffCopilotDoState, type StaffCopilotTurnInput } from '../src/staff-copilot-agent.js';
+import { executeStaffCopilotTurn, type StaffCopilotDoState, type StaffCopilotTurnInput, type WorkerLoaderBinding } from '@shac/ai-worker/testing';
+import { createLocalNodeWorkerRpc, createTestAiWorkerEnv } from './ai-rpc-test-helpers.js';
 import { mockCtx } from './phase3-helpers.js';
 import { applySqlScript, makeProfile, seedTenantsAndOrgs } from './test-helpers.js';
 
@@ -39,7 +40,8 @@ function createAgentNamespaceStub(aiRun: WorkersAiLike['run'], doNames: string[]
         }
         const profile = JSON.parse((await env.CONFIG_KV.get('profile:current', 'text')) ?? '{}') as TenantMarketProfile;
         const turnInput = payload.byokProviderId === 'openai' ? { ...payload, providerId: 'workers-ai' as const, byokProviderId: 'openai' as const } : payload;
-        const result = await executeStaffCopilotTurn({ ...env, AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw', BYOK_KEK_SECRET: BYOK_KEK }, profile, prev, turnInput);
+        const loader = (env as unknown as { LOADER?: WorkerLoaderBinding }).LOADER;
+        const result = await executeStaffCopilotTurn({ ...env, LOADER: loader, NODE_WORKER: createLocalNodeWorkerRpc(env), AI: { run: aiRun }, AI_GATEWAY_ID: 'shac-gw', BYOK_KEK_SECRET: BYOK_KEK }, profile, prev, turnInput);
         states.set(key, {
           tenantId: payload.tenantId, orgId: payload.orgId, conversationId: payload.conversationId,
           lastRoutePath: result.lastRoutePath, turnsCount: result.turnsCount, updatedAt: Math.floor(Date.now() / 1000),
@@ -95,7 +97,7 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
   });
 
   const makeTestEnv = (aiRun: WorkersAiLike['run'] = vi.fn<WorkersAiLike['run']>(), doNames: string[] = [], inputs: StaffCopilotTurnInput[] = [], db: D1Database = env.DB): WorkerEnv =>
-    ({ ...env, DB: db, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson, STAFF_COPILOT_AGENT: createAgentNamespaceStub(aiRun, doNames, inputs) }) as WorkerEnv;
+    createTestAiWorkerEnv({ ...env, DB: db, JWT_PUBLIC_KEY_JWK: publicKeyJwkJson } as WorkerEnv, { DB: db, STAFF_COPILOT_AGENT: createAgentNamespaceStub(aiRun, doNames, inputs) });
 
   it('1. enforces 401/403 auth, portal_user, aiCopilotEnabled, and assertOrgScope guards', async () => {
     const testEnv = makeTestEnv();
@@ -274,7 +276,7 @@ describe('T-AI-06c Authenticated /api/ai/staff/* Hono RPC routes', () => {
     expect(ten2Res.status).toBe(200);
     expect(ten2Res.data.conversations.map((c) => c.id)).toEqual(['conv_t2']);
 
-    const legacyRes = await callStaffRoute<{ ok: boolean; engine: string }>('/api/automation/ai-chat', { ...makeTestEnv(), AI: undefined }, ten2StaffToken, { prompt: 'Estado general' });
+    const legacyRes = await callStaffRoute<{ ok: boolean; engine: string }>('/api/automation/ai-chat', { ...makeTestEnv(), AI_WORKER: undefined }, ten2StaffToken, { prompt: 'Estado general' });
     expect(legacyRes.status).toBe(200);
     expect(legacyRes.data.engine).toBe('d1-deterministic-copilot');
 

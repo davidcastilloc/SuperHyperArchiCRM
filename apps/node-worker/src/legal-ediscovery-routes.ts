@@ -1,4 +1,5 @@
 import { AppError, sha256Hex, type ProfileLoader } from '@shac/kernel';
+import { runOptionalAiText } from './ai-rpc-helpers.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { authenticateWorkerActor, type HonoEnv } from './command-registry.js';
@@ -106,17 +107,13 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
         `III. PETITORIO: Se solicita admitir y decretar las medidas requeridas conforme a derecho.`,
       ].join('\n\n');
 
-      if (c.env.AI) {
-        try {
-          const aiOut = (await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-            messages: [
-              { role: 'system', content: 'Redacta un borrador formal de escrito judicial con secciones I. Hechos, II. Derecho y III. Petitorio.' },
-              { role: 'user', content: `Tipo: ${d.briefKind}. Tribunal: ${d.courtName}. Título: ${d.title}. Argumentos: ${d.keyArguments}` },
-            ],
-          })) as { response?: string } | undefined;
-          if (aiOut?.response?.trim()) draftedBrief = aiOut.response.trim();
-        } catch { /* fallback */ }
-      }
+      const aiBrief = await runOptionalAiText(c.env, {
+        systemPrompt: 'Redacta un borrador formal de escrito judicial con secciones I. Hechos, II. Derecho y III. Petitorio.',
+        prompt: `Tipo: ${d.briefKind}. Tribunal: ${d.courtName}. Título: ${d.title}. Argumentos: ${d.keyArguments}`,
+        tenantId: auth.actor.tenantId,
+        orgId: auth.actor.orgId,
+      });
+      if (aiBrief) draftedBrief = aiBrief;
 
       const meta = JSON.stringify({ matterId: d.matterId, courtName: d.courtName, briefKind: d.briefKind });
       await c.env.DB.prepare(
@@ -159,16 +156,12 @@ export function createLegalEdiscoveryRoutes(profileLoader: ProfileLoader) {
       let extractedText = cleaned.slice(0, 3500);
       if (!extractedText) {
         extractedText = `Archivo indexado (${d.fileName}${d.mimeType ? ` · ${d.mimeType}` : ''}): sin capa de texto ASCII embebida; listo para revisión OCR y sellado Bates.`;
-      } else if (c.env.AI && cleaned.length > 40) {
-        try {
-          const aiOut = (await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-            messages: [
-              { role: 'system', content: 'Extrae y resume en un párrafo probatorio conciso (máx 450 caracteres) los hechos, fechas y partes clave del documento legal.' },
-              { role: 'user', content: cleaned.slice(0, 2400) },
-            ],
-          })) as { response?: string } | undefined;
-          if (aiOut?.response?.trim()) extractedText = aiOut.response.trim().slice(0, 3500);
-        } catch { /* preserve cleaned client extraction */ }
+      } else if (cleaned.length > 40) {
+        const aiExtract = await runOptionalAiText(c.env, {
+          systemPrompt: 'Extrae y resume en un párrafo probatorio conciso (máx 450 caracteres) los hechos, fechas y partes clave del documento legal.',
+          prompt: cleaned.slice(0, 2400),
+        });
+        if (aiExtract) extractedText = aiExtract.slice(0, 3500);
       }
       return c.json({ ok: true, fileName: d.fileName, extractedText, charCount: extractedText.length }, 200);
     });
