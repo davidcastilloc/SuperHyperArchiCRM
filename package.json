@@ -17,7 +17,11 @@
     "check:loc": "node scripts/check-loc-ratchet.mjs",
     "check:boundaries": "node scripts/check-module-boundaries.mjs",
     "dev:multi": "node scripts/dev-local-worker.mjs",
-    "dev:seed": "node scripts/dev-local-seed.mjs"
+    "dev:seed": "node scripts/dev-local-seed.mjs",
+    "qa:hurl": "hurl --test --variable base_url=${QA_BASE_URL:-http://127.0.0.1:8787} tests/qa/hurl/01-workers-health.hurl",
+    "qa:e2e": "pnpm --filter @shac/qa exec playwright test",
+    "qa:a11y": "pnpm --filter @shac/qa exec playwright test --grep @frozen",
+    "qa:ai-eval": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --filter @shac/qa exec promptfoo eval -c promptfoo/promptfooconfig.yaml"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260707.2",

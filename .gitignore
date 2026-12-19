@@ -21,6 +21,8 @@ build/
 coverage/
 *.tsbuildinfo
 .superpowers/
+apps/qa/test-results/
+apps/qa/playwright-report/
 
 # OS & Editor
 .DS_Store

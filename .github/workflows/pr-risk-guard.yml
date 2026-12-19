@@ -3,6 +3,9 @@ name: PR Risk Guard & Solo-Dev CI
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * *'
 
 permissions:
   contents: write
@@ -94,3 +97,46 @@ jobs:
             } else {
               core.info('Mixed or standard PR paths: CI passed, manual merge allowed without auto-merge.');
             }
+
+  qa-deterministic:
+    needs: [ci-gate]
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Hurl >= 8.1.0
+        run: |
+          curl -fsSL https://github.com/Orange-OpenSource/hurl/releases/download/8.1.0/hurl-8.1.0-x86_64-unknown-linux-gnu.tar.gz -o /tmp/hurl.tar.gz
+          tar -xzf /tmp/hurl.tar.gz -C /tmp
+          echo "/tmp/hurl-8.1.0-x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
+      - run: pnpm --filter @shac/qa exec playwright install chromium --with-deps
+      - name: Run zero-token deterministic QA (Hurl + Playwright)
+        env:
+          QA_BASE_URL: ${{ vars.QA_BASE_URL || 'https://crm.pc911itglobal.com' }}
+        run: |
+          hurl --test --variable base_url="$QA_BASE_URL" tests/qa/hurl/01-workers-health.hurl
+          pnpm qa:e2e
+
+  qa-ai-eval:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run Promptfoo Red-Team Eval (scheduled/manual only)
+        env:
+          PROMPTFOO_DISABLE_TELEMETRY: '1'
+          QA_AI_ENDPOINT: ${{ secrets.QA_AI_ENDPOINT }}
+        if: ${{ env.QA_AI_ENDPOINT != '' }}
+        run: pnpm qa:ai-eval

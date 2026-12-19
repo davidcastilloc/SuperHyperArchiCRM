@@ -4,9 +4,12 @@ packages:
   - 'apps/*'
   - 'editions/*'
 allowBuilds:
+  '@playwright/browser-chromium': true
+  better-sqlite3: false
   core-js-pure: false
   esbuild: true
   lefthook: false
+  sharp: false
   workerd: true
 minimumReleaseAgeExclude:
   - '@cloudflare/vitest-plugin@1.8.3'

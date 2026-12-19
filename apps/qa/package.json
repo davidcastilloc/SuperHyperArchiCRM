@@ -1,0 +1,17 @@
+{
+  "name": "@shac/qa",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:run": "node -e \"console.log('@shac/qa: run pnpm qa:e2e or pnpm qa:a11y against QA_BASE_URL')\""
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@playwright/test": "^1.52.0",
+    "@types/node": "^22.15.3",
+    "promptfoo": "^0.112.0",
+    "typescript": "^5.8.2"
+  }
+}

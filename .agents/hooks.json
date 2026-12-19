@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pnpm typecheck:fast && if command -v hurl >/dev/null 2>&1 && [ -n \"$QA_BASE_URL\" ]; then hurl --test --variable base_url=\"$QA_BASE_URL\" tests/qa/hurl/01-workers-health.hurl; fi",
+            "timeout": 45
+          }
+        ]
+      }
+    ]
+  }
+}

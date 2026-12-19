@@ -316,6 +316,23 @@
         "test/**/*.ts"
       ],
       "ignoreExportsUsedInFile": true
+    },
+    "apps/qa": {
+      "entry": [
+        "playwright.config.ts!",
+        "e2e/**/*.spec.ts!",
+        "helpers/**/*.ts"
+      ],
+      "project": [
+        "playwright.config.ts!",
+        "e2e/**/*.ts!",
+        "helpers/**/*.ts!"
+      ],
+      "ignoreDependencies": [
+        "promptfoo",
+        "@axe-core/playwright",
+        "@playwright/test"
+      ]
     }
   }
 }
