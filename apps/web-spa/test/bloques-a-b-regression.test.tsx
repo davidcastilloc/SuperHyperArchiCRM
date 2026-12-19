@@ -2,15 +2,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getDefaultRegionalCommerceConfig } from '@shac/kernel';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { normalizeDataset } from '../src/a2ui-lab/live-data-engine';
+import { KnowledgeBaseUploader } from '../src/components/ai/KnowledgeBaseUploader';
 import { computeQuotesKpis } from '../src/lib/b2bMeshHelpers';
 import { MarketProfileProvider, type ActiveMarketProfile } from '../src/lib/marketProfile';
 import { createRpcClient } from '../src/lib/rpc';
 import { buildNavItems, DEFAULT_PROFILE } from '../src/nav';
 import { B2bReorderEvaluatorCard } from '../src/views/B2bReorderEvaluatorCard';
 import { FinanceApAndReconPanel } from '../src/views/FinanceApAndReconPanel';
+import { FinanceArPanel } from '../src/views/FinanceArPanel';
 import { IamOrgsTable } from '../src/views/IamAdminPanels';
 import { PosReceiptPanel } from '../src/views/PosReceiptPanel';
-import { PosCatalogGrid } from '../src/views/PosTipAndHeaderStrip';
+import { buildPosTaxChips, PosCatalogGrid } from '../src/views/PosTipAndHeaderStrip';
+import { QuotesView } from '../src/views/QuotesView';
 
 const veCommerce = getDefaultRegionalCommerceConfig('ve');
 const omniEsProfile: ActiveMarketProfile = {
@@ -154,5 +158,61 @@ describe('Bloque A & B TDD Regressions', () => {
       />,
     );
     expect(b2bHtml).toContain('En espera de consolidación');
+
+    const chips = buildPosTaxChips([], [{ taxRateBps: 800 }, { taxRateBps: 1600 }], false, 'es');
+    expect(chips.map((c) => c.label)).toEqual(['IVA 8%', 'IVA 16%']);
+
+    const arHtml = wrap(
+      <FinanceArPanel
+        rpc={mockRpc}
+        arInvoices={[
+          {
+            id: 'ar1',
+            invoice_no: 'AR-01',
+            party_id: 'p1',
+            customerName: 'Cliente 1',
+            source: 'customer_invoice',
+            aging_bucket: '0-30',
+            age_days: 5,
+            total_minor: 5000,
+            paid_minor: 0,
+            balance_due_minor: 5000,
+            currency: 'USD',
+            status: 'OPEN',
+          },
+        ]}
+        agingSummary={undefined}
+        parties={[]}
+        onFeedback={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+    expect(arHtml).toContain('Abierto');
+    expect(arHtml).not.toContain('>OPEN<');
+
+    const kbHtml = wrap(<KnowledgeBaseUploader rpc={mockRpc} tenantId="t1" orgId="o1" initialDocs={[]} />);
+    expect(kbHtml).not.toContain('(isPublic)');
+    expect(kbHtml).toContain('Políticas');
+
+    const ordDs = normalizeDataset('pos.orders', {
+      items: [
+        { id: '1', partyId: 'p1', grandTotalMinor: 100 },
+        { id: '2', partyId: null, grandTotalMinor: 200 },
+        { id: '3', partyId: 'p1', grandTotalMinor: 300 },
+      ],
+    });
+    expect(ordDs.metrics.uniquePartiesCount).toBe(1);
+
+    qc.setQueryData(['pos', 'quotes'], { items: [] });
+    qc.setQueryData(['pos', 'orders', 'b2b-converted-count'], {
+      items: [
+        { id: 'b1', orderNumber: 'B2B-001', orderKind: 'b2b_order', status: 'fulfilled', grandTotalMinor: 34925, currency: 'USD', createdAt: '2026-12-18T00:00:00Z' },
+        { id: 'b2', orderNumber: 'B2B-002', orderKind: 'b2b_order', status: 'fulfilled', grandTotalMinor: 10000, currency: 'USD', createdAt: '2026-12-18T00:00:00Z' },
+      ],
+    });
+    const quotesHtml = wrap(<QuotesView vocabulary={omniEsProfile.vocabulary} rpc={mockRpc} />);
+    expect(quotesHtml).toContain('B2B-001');
+    expect(quotesHtml).toContain('B2B-002');
+    expect(quotesHtml).not.toContain('Sin cotizaciones');
   });
 });

@@ -271,7 +271,7 @@ export function buildVerticalSubRouteSpec(povId: VerticalPovId, pathname: string
         'ord-kpis': { type: 'Grid', props: { columns: 3, gap: 'sm' }, children: ['ok-1', 'ok-2', 'ok-3'] },
         'ok-1': { type: 'LiveKpi', props: { label: 'Total Tickets / Órdenes', dataSource: 'pos.orders', metricKey: 'total', delta: 'Turno en curso', trend: 'neutral' }, children: [] },
         'ok-2': { type: 'LiveKpi', props: { label: 'Facturación Total', dataSource: 'pos.orders', metricKey: 'revenueMajor', delta: 'Neto recaudado', trend: 'positive' }, children: [] },
-        'ok-3': { type: 'LiveKpi', props: { label: partyPlural, dataSource: 'crm.parties', metricKey: 'total', delta: 'Cuentas atendidas', trend: 'neutral' }, children: [] },
+        'ok-3': { type: 'LiveKpi', props: { label: partyPlural, dataSource: 'pos.orders', metricKey: 'uniquePartiesCount', delta: 'Cuentas atendidas', trend: 'neutral' }, children: [] },
         'ord-tbl': { type: 'LiveDataTable', props: { ...DOMAIN_TABLES.orders, maxRows: 15 }, children: [] },
       },
     };

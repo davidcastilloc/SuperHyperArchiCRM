@@ -185,7 +185,7 @@ export function IntegrationsHubView({ rpc }: Phase2ViewProps) {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard title={s.kpiNodes} value={mesh?.peerDidsCount ?? 0} comparisonLabel="Ed25519" />
-        <KpiCard title={s.kpiBuffer} value={mesh?.pendingItems.length ?? 0} comparisonLabel={`${batches.length} lotes`} />
+        <KpiCard title={s.kpiBuffer} value={mesh?.pendingItems.length ?? 0} comparisonLabel={batches.length === 1 ? '1 lote' : `${batches.length} lotes`} />
         <KpiCard title={s.kpiUrgent} value={mesh?.urgentCount ?? 0} comparisonLabel="Stockout = 0" />
         <KpiCard title={s.kpiConnectors} value={connItems.length} comparisonLabel="HMAC / Gateways" />
       </div>

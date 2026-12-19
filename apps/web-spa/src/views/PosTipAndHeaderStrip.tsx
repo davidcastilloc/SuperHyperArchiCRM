@@ -21,14 +21,16 @@ export function buildPosTaxChips(
   configuredRates: readonly CommerceTaxRateConfig[],
   products: ReadonlyArray<{ taxRateBps?: number }>,
   isSeniat: boolean,
+  locale: 'es' | 'en' = 'es',
 ): Array<{ code: string; rateBps: number; label: string }> {
+  const taxWord = isSeniat || locale !== 'en' ? 'IVA' : 'Tax';
   const byBps = new Map<number, { code: string; rateBps: number; label: string }>();
   for (const r of configuredRates) {
     if (!r.enabled) continue;
     byBps.set(r.rateBps, {
       code: r.code,
       rateBps: r.rateBps,
-      label: r.rateBps === 0 ? (isSeniat ? 'Exento (0%)' : 'Exento 0%') : `${isSeniat ? 'IVA' : 'Tax'} ${formatBpsLabel(r.rateBps)}%`,
+      label: r.rateBps === 0 ? (isSeniat ? 'Exento (0%)' : 'Exento 0%') : `${taxWord} ${formatBpsLabel(r.rateBps)}%`,
     });
   }
   for (const p of products) {
@@ -37,7 +39,7 @@ export function buildPosTaxChips(
       byBps.set(bps, {
         code: `TAX_${bps}`,
         rateBps: bps,
-        label: bps === 0 ? (isSeniat ? 'Exento (0%)' : 'Exento 0%') : `${isSeniat ? 'IVA' : 'Tax'} ${formatBpsLabel(bps)}%`,
+        label: bps === 0 ? (isSeniat ? 'Exento (0%)' : 'Exento 0%') : `${taxWord} ${formatBpsLabel(bps)}%`,
       });
     }
   }
@@ -202,7 +204,9 @@ export function PosCatalogGrid({
                   <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${rateBps > 0 ? 'bg-primary/10 text-primary' : 'bg-status-success-bg text-status-success-text'}`}>{badgeText}</span>
                   {avail !== undefined ? <span className="shrink-0 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">Disp:{avail}</span> : null}
                 </div>
-                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">{p.sku}</span>
+              </div>
+              <div className="mt-1">
+                <span title={p.sku} className="inline-block whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">{p.sku}</span>
               </div>
               <div className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-foreground">{p.name}</div>
             </div>

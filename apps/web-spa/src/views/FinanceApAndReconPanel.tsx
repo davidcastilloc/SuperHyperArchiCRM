@@ -184,26 +184,28 @@ export function FinanceApAndReconPanel({
   if (tab === 'ap') {
     return (
       <div className="space-y-4">
-        <form className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 sm:grid-cols-6" onSubmit={(e) => { e.preventDefault(); billMutation.mutate(); }}>
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">N° Factura</span><input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={`${INPUT_CLS} w-full font-mono`} required /></label>
-          <label className="space-y-1 text-xs"><span className="flex items-center justify-between gap-2 font-medium text-muted-foreground"><span>Proveedor</span>{apPartyOptions.length === 0 ? <a href="/parties" className="whitespace-nowrap text-[11px] font-medium text-primary underline">+ Crear proveedor</a> : null}</span>
+        <form className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-6" onSubmit={(e) => { e.preventDefault(); billMutation.mutate(); }}>
+          <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">N° Factura</span><input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={`${INPUT_CLS} w-full font-mono`} required /></label>
+          <label className="min-w-0 space-y-1 text-xs lg:col-span-2"><span className="flex flex-wrap items-center justify-between gap-2 font-medium text-muted-foreground"><span>Proveedor</span>{apPartyOptions.length === 0 ? <a href="/parties" className="whitespace-nowrap text-[11px] font-medium text-primary underline">+ Crear proveedor</a> : null}</span>
             <select value={vendorPartyId || apPartyOptions[0]?.id || ''} onChange={(e) => setVendorPartyId(e.target.value)} className={`${INPUT_CLS} w-full`}>
               <option value="">{apPartyOptions.length === 0 ? 'Sin proveedores (General)' : 'General'}</option>
               {apPartyOptions.map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
             </select>
           </label>
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Categoría</span>
+          <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">Categoría</span>
             <select value={billCat} onChange={(e) => setBillCat(e.target.value)} className={`${INPUT_CLS} w-full`}>
               <option value="OPERATING">Operativo</option>
               <option value="INVENTORY_SUPPLY">Inventario / Suministros</option>
               <option value="SERVICES">Servicios</option>
             </select>
           </label>
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Total (USD)</span><input value={billTotal} onChange={(e) => setBillTotal(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} required /></label>
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Pagado / Venc.</span>
-            <div className="flex gap-1"><input value={billPaid} onChange={(e) => setBillPaid(e.target.value)} className={`${INPUT_CLS} w-20 shrink-0 font-mono tabular-nums`} /><input type="date" value={dueDateStr} onChange={(e) => setDueDateStr(e.target.value)} className={`${INPUT_CLS} min-w-36 flex-1 font-mono text-[11px]`} /></div>
+          <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">Total (USD)</span><input value={billTotal} onChange={(e) => setBillTotal(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} required /></label>
+          <label className="min-w-0 space-y-1 text-xs"><span className="font-medium text-muted-foreground">Pagado / Venc.</span>
+            <div className="flex flex-wrap gap-1.5"><input value={billPaid} onChange={(e) => setBillPaid(e.target.value)} className={`${INPUT_CLS} w-20 shrink-0 font-mono tabular-nums`} /><input type="date" value={dueDateStr} onChange={(e) => setDueDateStr(e.target.value)} className={`${INPUT_CLS} min-w-36 flex-1 font-mono text-[11px]`} /></div>
           </label>
-          <button type="submit" className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">Registrar AP</button>
+          <div className="flex justify-end sm:col-span-2 lg:col-span-6">
+            <button type="submit" className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground">Registrar AP</button>
+          </div>
         </form>
         <DataTable
           columns={[

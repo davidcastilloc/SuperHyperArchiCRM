@@ -51,8 +51,10 @@ function main() {
 
   const kvKey = `studio:blueprint:${TENANT_ID}`;
   const rawKv = runWrangler(['kv', 'key', 'get', kvKey, '--namespace-id', KV_NAMESPACE_ID, '--remote']);
-  if (rawKv.includes('[QA-STUDIO] CUENTAS V1')) {
-    const patched = rawKv.replaceAll('[QA-STUDIO] CUENTAS V1', 'Cuentas Activas');
+  if (rawKv.includes('[QA-STUDIO] Cuentas v1') || rawKv.includes('[QA-STUDIO] CUENTAS V1')) {
+    const patched = rawKv
+      .replaceAll('[QA-STUDIO] Cuentas v1', 'CUENTAS')
+      .replaceAll('[QA-STUDIO] CUENTAS V1', 'CUENTAS');
     const tmpKv = join(tmpdir(), `shac-kv-${Date.now()}.json`);
     writeFileSync(tmpKv, patched, 'utf8');
     try {
@@ -60,9 +62,9 @@ function main() {
     } finally {
       try { unlinkSync(tmpKv); } catch { /* noop */ }
     }
-    console.log('[applied] Patched [QA-STUDIO] CUENTAS V1 -> Cuentas Activas in CONFIG_KV');
+    console.log('[applied] Patched [QA-STUDIO] Cuentas v1 -> CUENTAS in CONFIG_KV');
   } else {
-    console.log('[applied] CONFIG_KV already clean (no [QA-STUDIO] CUENTAS V1 found).');
+    console.log('[applied] CONFIG_KV already clean.');
   }
   console.log('[applied] Production hygiene cleanup completed.');
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, ExternalLink, FileText, Printer } from 'lucide-react';
-import { DataTable, EmptyState, KpiCard, PageHeader, StatusBadge, type DataTableColumn } from '@shac/ui';
+import { DataTable, EmptyState, KpiCard, PageHeader, SegmentedTabs, StatusBadge, type DataTableColumn } from '@shac/ui';
 import { computeQuotesKpis } from '../lib/b2bMeshHelpers';
 import { getB2bMeshStrings } from '../lib/b2bMeshLocale';
 import { formatBpsPercent } from '../lib/catalogHelpers';
@@ -23,6 +23,7 @@ export function QuotesView({ vocabulary, rpc }: Phase2ViewProps) {
   const branchName = profile.branches?.[0]?.name ?? 'Casa Matriz';
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tabFilter, setTabFilter] = useState<'all' | 'quotes' | 'b2b'>('all');
   const [copiedOrder, setCopiedOrder] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -97,12 +98,17 @@ export function QuotesView({ vocabulary, rpc }: Phase2ViewProps) {
   });
 
   const items = (quotesQuery.data?.items ?? []) as QuoteRowItem[];
-  const b2bOrders = (ordersCountQuery.data?.items ?? []) as Array<{ status: string; grandTotalMinor: number }>;
+  const b2bOrders = (ordersCountQuery.data?.items ?? []) as QuoteRowItem[];
   const parties = partiesQuery.data?.items ?? [];
   const products = productsQuery.data?.items ?? [];
   const rateMicros = rateQuery.data?.rate?.rateMicros ?? defaultRateMicrosForCurrency(secondaryCurrency);
   const kpis = useMemo(() => computeQuotesKpis(items, b2bOrders.length), [items, b2bOrders.length]);
-  const selectedQuote = items.find((q) => q.id === selectedId) ?? items[0] ?? null;
+  const visibleQuotes = useMemo(() => {
+    if (tabFilter === 'quotes') return items;
+    if (tabFilter === 'b2b') return b2bOrders;
+    return [...items, ...b2bOrders];
+  }, [tabFilter, items, b2bOrders]);
+  const selectedQuote = visibleQuotes.find((q) => q.id === selectedId) ?? visibleQuotes[0] ?? null;
 
   function copyPublicQuoteLink(orderNumber: string) {
     const url = `${window.location.origin}/quote/${orderNumber}`;
@@ -192,24 +198,35 @@ export function QuotesView({ vocabulary, rpc }: Phase2ViewProps) {
         onSubmitDocument={(doc) => createMutation.mutate(doc)}
       />
 
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <DataTable
-          columns={columns} data={items} getRowId={(q) => q.id} loading={quotesQuery.isLoading}
-          selectedRowId={selectedQuote?.id ?? null} onRowClick={(q) => setSelectedId(q.id)}
-          emptyTitle={locale === 'en' ? 'No quotes' : 'Sin cotizaciones'}
-          emptyDescription={locale === 'en' ? 'Create a quote to share with your customer.' : 'Crea un presupuesto formal para compartir con tu cliente.'}
+      <div className="space-y-3">
+        <SegmentedTabs
+          activeId={tabFilter}
+          onSelect={(id) => setTabFilter(id as 'all' | 'quotes' | 'b2b')}
+          tabs={[
+            { id: 'all', label: locale === 'en' ? 'All' : 'Todas', count: items.length + b2bOrders.length },
+            { id: 'quotes', label: locale === 'en' ? 'Quotes' : 'Cotizaciones', count: items.length },
+            { id: 'b2b', label: locale === 'en' ? 'B2B Approved' : 'Aprobadas B2B', count: b2bOrders.length },
+          ]}
         />
-        {selectedQuote ? (
-          <QuoteInspectorCard
-            rpc={rpc} locale={locale} quote={selectedQuote} branchName={branchName}
-            isDualCurrency={isDualCurrency} secondaryCurrency={secondaryCurrency} rateMicros={rateMicros}
-            copiedOrder={copiedOrder} onCopyLink={copyPublicQuoteLink}
-            onConverted={(ordNum) => { setErrorMsg(null); setFeedback(`Convertida a Orden B2B ${ordNum}.`); }}
-            onError={setErrorMsg}
+        <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <DataTable
+            columns={columns} data={visibleQuotes} getRowId={(q) => q.id} loading={quotesQuery.isLoading || ordersCountQuery.isLoading}
+            selectedRowId={selectedQuote?.id ?? null} onRowClick={(q) => setSelectedId(q.id)}
+            emptyTitle={locale === 'en' ? 'No quotes' : 'Sin cotizaciones'}
+            emptyDescription={locale === 'en' ? 'Create a quote to share with your customer.' : 'Crea un presupuesto formal para compartir con tu cliente.'}
           />
-        ) : (
-          <EmptyState icon={<FileText className="size-7" />} title={locale === 'en' ? 'Select a quote' : 'Selecciona una cotización'} description={locale === 'en' ? 'Issue a quote to inspect PDF & B2B conversion.' : 'Emite una cotización para ver vista previa PDF y convertir.'} />
-        )}
+          {selectedQuote ? (
+            <QuoteInspectorCard
+              rpc={rpc} locale={locale} quote={selectedQuote} branchName={branchName}
+              isDualCurrency={isDualCurrency} secondaryCurrency={secondaryCurrency} rateMicros={rateMicros}
+              copiedOrder={copiedOrder} onCopyLink={copyPublicQuoteLink}
+              onConverted={(ordNum) => { setErrorMsg(null); setFeedback(`Convertida a Orden B2B ${ordNum}.`); }}
+              onError={setErrorMsg}
+            />
+          ) : (
+            <EmptyState icon={<FileText className="size-7" />} title={locale === 'en' ? 'Select a quote' : 'Selecciona una cotización'} description={locale === 'en' ? 'Issue a quote to inspect PDF & B2B conversion.' : 'Emite una cotización para ver vista previa PDF y convertir.'} />
+          )}
+        </div>
       </div>
     </section>
   );

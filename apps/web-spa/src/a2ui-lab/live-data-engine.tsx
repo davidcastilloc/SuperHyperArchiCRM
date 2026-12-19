@@ -116,7 +116,8 @@ export function normalizeDataset(sourceId: LiveDataSourceId, raw: Record<string,
     case 'pos.orders': {
       const items = asRecords(raw.items);
       const totalMinor = items.reduce((s, o) => s + Number(o.grandTotalMinor ?? 0), 0);
-      return { items, metrics: { total: items.length, revenueMajor: `$${(totalMinor / 100).toFixed(2)}` } };
+      const uniquePartiesCount = new Set(items.map((o) => o.partyId).filter((id): id is string => typeof id === 'string' && id.trim().length > 0)).size;
+      return { items, metrics: { total: items.length, revenueMajor: `$${(totalMinor / 100).toFixed(2)}`, uniquePartiesCount } };
     }
     case 'wms.balances': {
       const skuMap = (raw.productSkuById as Record<string, string> | undefined) ?? {};

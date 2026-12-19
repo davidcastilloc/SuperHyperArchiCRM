@@ -103,7 +103,7 @@ describe('Wave A transversal remediation', () => {
     expect(quotesHtml).toContain('Agregar línea');
 
     const posHtml = renderProfile(makeProfile('retail-pos'), createElement(PosView, { vocabulary: makeProfile('retail-pos').vocabulary, rpc: mockRpc }));
-    expect(posHtml).toContain('Walk-in Customer');
+    expect(posHtml).toContain('Cliente Mostrador');
   });
 
   it('A4 & A5: adapts /finance per vertical and removes raw SQL wording from /portal', () => {

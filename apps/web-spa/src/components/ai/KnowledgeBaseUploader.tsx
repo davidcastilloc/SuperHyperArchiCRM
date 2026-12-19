@@ -24,7 +24,7 @@ const COPY = {
   es: {
     heading: 'Base de Conocimiento (KB) & Búsqueda Híbrida', limitBadge: 'Máx 10 MiB · .txt / .md / .pdf',
     titlePh: 'Título del documento (ej. Política de Garantías)', keywordsPh: 'Palabras clave (separadas por coma)',
-    publicToggle: 'Visible para Customer Concierge público (isPublic)', contentPh: 'O pega el contenido en texto / Markdown aquí...',
+    publicToggle: 'Visible para Customer Concierge público', contentPh: 'O pega el contenido en texto / Markdown aquí...',
     uploadBtn: 'Subir e Indexar KB', searchPh: 'Probar consulta híbrida D1 + AI Search...', searchBtn: 'Probar búsqueda',
     staffAudience: 'Staff', publicAudience: 'Público', emptyDocs: 'Sin documentos indexados en esta base de conocimiento.',
     errTitle: 'Ingresa un título para el documento.', errEmpty: 'Selecciona un archivo válido o pega el contenido.',
@@ -33,7 +33,7 @@ const COPY = {
   en: {
     heading: 'Knowledge Base (KB) & Hybrid Search', limitBadge: 'Max 10 MiB · .txt / .md / .pdf',
     titlePh: 'Document title (e.g. Warranty Policy)', keywordsPh: 'Keywords (comma-separated)',
-    publicToggle: 'Public for Customer Concierge (isPublic)', contentPh: 'Or paste text / Markdown content here...',
+    publicToggle: 'Public for Customer Concierge', contentPh: 'Or paste text / Markdown content here...',
     uploadBtn: 'Upload & Index KB', searchPh: 'Test hybrid D1 + AI Search query...', searchBtn: 'Test search',
     staffAudience: 'Staff', publicAudience: 'Public', emptyDocs: 'No indexed documents in this knowledge base yet.',
     errTitle: 'Document title is required.', errEmpty: 'Choose a file or paste document content.',
@@ -145,12 +145,20 @@ export function KnowledgeBaseUploader({
   }
 
   const docs = docsQuery.data?.items ?? [];
+  const CATEGORY_LABELS: Record<(typeof CATEGORIES)[number], { es: string; en: string }> = {
+    general: { es: 'General', en: 'General' },
+    faq: { es: 'Preguntas frecuentes', en: 'FAQ' },
+    catalog: { es: 'Catálogo', en: 'Catalog' },
+    policies: { es: 'Políticas', en: 'Policies' },
+    sop: { es: 'Procedimientos (SOP)', en: 'SOP' },
+    pricing: { es: 'Precios', en: 'Pricing' },
+  };
   return (
     <section data-slot="kb-uploader" className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-semibold text-foreground"><BookOpen className="size-4 text-primary" />{t.heading}</h3><StatusBadge label={t.limitBadge} tone="info" /></div>
       {feedback ? <p role={feedback.tone === 'error' ? 'alert' : 'status'} className={`rounded-md border px-3 py-1.5 text-xs ${feedback.tone === 'error' ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-status-success-border bg-status-success-bg font-mono text-status-success-text'}`}>{feedback.text}</p> : null}
       <form onSubmit={(e: FormEvent) => { e.preventDefault(); uploadMutation.mutate(); }} className="grid gap-2 sm:grid-cols-2">
-        <select aria-label="category" value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} className={SELECT_CLS}>{CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</select>
+        <select aria-label="category" value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} className={SELECT_CLS}>{CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABELS[c][locale]}</option>)}</select>
         <input type="text" value={form.title} onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))} placeholder={t.titlePh} className={INPUT_CLS} />
         <input type="text" value={form.keywords} onChange={(e) => setForm((p) => ({ ...p, keywords: e.target.value }))} placeholder={t.keywordsPh} className={INPUT_CLS} />
         <input type="file" accept=".txt,.md,.markdown,.pdf" onChange={onFileChange} className="h-9 rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground" />

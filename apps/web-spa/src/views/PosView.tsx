@@ -225,7 +225,7 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   }
 
   const allItems = productsQuery.data?.items ?? [];
-  const taxFilterChips = useMemo(() => buildPosTaxChips(effective.commerce.taxRates, allItems, isSeniat), [effective.commerce.taxRates, allItems, isSeniat]);
+  const taxFilterChips = useMemo(() => buildPosTaxChips(effective.commerce.taxRates, allItems, isSeniat, locale), [effective.commerce.taxRates, allItems, isSeniat, locale]);
   const filteredProducts = allItems.filter((p) => {
     const q = debouncedSearch.trim().toLowerCase();
     if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false;
@@ -233,7 +233,9 @@ export function PosView({ vocabulary, rpc }: Phase2ViewProps) {
   });
   const activeEnabledMethods = paymentMethods.filter((m) => m.enabled && parseMajorToMinor(m.amountInput) > 0);
   const queueItems = queueQuery.data ?? [];
-  const customerLabel = selectedCustomer.partyId ? `${selectedCustomer.taxIdType}-${selectedCustomer.taxIdNumber} · ${selectedCustomer.displayName}` : effective.commerce.localization.anonymousCustomerLabel;
+  const anonLabel = effective.commerce.localization.anonymousCustomerLabel;
+  const localizedAnon = locale === 'es' && anonLabel === 'Walk-in Customer' ? 'Cliente Mostrador' : anonLabel;
+  const customerLabel = selectedCustomer.partyId ? `${selectedCustomer.taxIdType}-${selectedCustomer.taxIdNumber} · ${selectedCustomer.displayName}` : localizedAnon;
   const activeCurrencies = effective.isDualCurrency && effective.secondaryCurrency ? [effective.currency.baseCurrency, effective.secondaryCurrency] : [effective.currency.baseCurrency];
 
   return (

@@ -130,7 +130,7 @@ export function FinanceArPanel({
           { id: 'cust', header: 'Cliente', cell: (r) => <span className="text-xs font-medium">{r.customerName ?? 'General'}</span> },
           { id: 'age', header: 'Antigüedad', cell: (r) => <StatusBadge label={`${r.aging_bucket} (${r.age_days}d)`} tone={r.aging_bucket === '0-30' ? 'info' : 'warning'} /> },
           { id: 'due', header: 'Saldo Pendiente', align: 'right', cell: (r) => <span className="font-mono font-semibold tabular-nums">{formatMinorUnits(r.balance_due_minor, r.currency)}</span> },
-          { id: 'st', header: 'Estado', cell: (r) => <StatusBadge label={r.status} tone={r.status === 'PAID' ? 'success' : 'warning'} /> },
+          { id: 'st', header: 'Estado', cell: (r) => <StatusBadge label={({ OPEN: 'Abierto', PAID: 'Pagado', PARTIAL: 'Parcial', OVERDUE: 'Vencido' })[r.status] ?? r.status} tone={r.status === 'PAID' ? 'success' : 'warning'} /> },
         ]}
         data={arInvoices}
         getRowId={(r) => r.id}
