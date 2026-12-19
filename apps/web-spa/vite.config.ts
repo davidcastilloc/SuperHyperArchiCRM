@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss()],
     server: {
+      host: true,
       proxy: {
         '/api': { target: apiTarget, ws: true, changeOrigin: true, secure: true },
         '/mcp': { target: apiTarget, changeOrigin: true, secure: true },
