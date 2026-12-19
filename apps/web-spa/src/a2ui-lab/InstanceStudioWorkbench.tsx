@@ -5,16 +5,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Spec } from '@json-render/core';
 import type { StudioBlueprintRevision } from '@shac/kernel';
 import { Eye, Plus, RotateCcw, Terminal, Upload, X } from 'lucide-react';
-import type { ActiveMarketProfile } from '../lib/marketProfile';
+import { useLocale, type ActiveMarketProfile } from '../lib/marketProfile';
 import type { createRpcClient } from '../lib/rpc';
+import { localizeBlueprintSpec } from './blueprint-i18n';
 import { CATALOG_COMPONENT_NAMES } from './catalog-and-presets';
 import {
   clearInstanceActionLog, getInstanceStudioSnapshot, clearNavOverrides, hydrateTenantBlueprint, markBlueprintPublished, resetInstanceStudio,
   setActivePovOverride, setClassicRouteMode, setInstanceTheme, setInstanceVocabulary,
   setLiveMutationsEnabled, setNavItemOverride, upsertRouteSurface, useInstanceStudio,
-  type EditableVocabKey, type VerticalPovId,
+  type VerticalPovId,
 } from './instance-studio-store';
 import { countLiveDatasetRecords } from './live-data-engine';
+import { getStudioCopy, localizePovLabel, type StudioLocale } from './studio-chrome-i18n';
 import { applyStudioPrompt } from './studio-ops';
 import { extractBlueprintPayload, publishTenantStudioBlueprint, resolveStudioRollbackAction, rollbackTenantStudioBlueprint } from './studio-remote-sync';
 import { StudioHistoryDrawer } from './StudioHistoryDrawer';
@@ -27,20 +29,6 @@ import { resolveVerticalPovId, VERTICAL_POV_META, VERTICAL_POV_ORDER } from './v
 type DevDrawerTab = 'prompt' | 'json' | 'data' | 'console' | 'publish';
 
 const EMPTY_SPEC: Spec = { root: 'none', elements: {} };
-const VOCAB_FIELDS: Array<{ key: EditableVocabKey; label: string }> = [
-  { key: 'partySingular', label: 'Entidad (sing.)' },
-  { key: 'partyPlural', label: 'Entidad (pl.)' },
-  { key: 'orderSingular', label: 'Orden / Venta' },
-  { key: 'branchSingular', label: 'Sucursal' },
-];
-const QUICK_PROMPTS = [
-  'POV Retail táctil',
-  'POV Clínica teal',
-  'POV Garita industrial',
-  'Agrega tabla de productos',
-  'Agrega KPI ventas reales',
-  'Agrega formulario cliente',
-];
 
 export interface InstanceStudioWorkbenchProps {
   pathname: string;
@@ -54,7 +42,10 @@ export interface InstanceStudioWorkbenchProps {
   onSelectKey: (key: string) => void;
   rpc?: ReturnType<typeof createRpcClient>;
   canPublish?: boolean;
+  currentRevision?: StudioBlueprintRevision | null;
+  isStudioLoading?: boolean;
   history?: StudioBlueprintRevision[];
+  locale?: StudioLocale;
   onBlueprintChanged?: (nextCurrent: StudioBlueprintRevision | null) => void;
   onClose: () => void;
   children: ReactNode;
@@ -63,11 +54,16 @@ export interface InstanceStudioWorkbenchProps {
 /** 100% Editable CRM Presentation Studio with 9 vertical POVs, live data binding & direct canvas selection. */
 export function InstanceStudioWorkbench({
   pathname, povId, baseEditionPreset, activeProfile, activeBranchName, navItems, effectiveTheme,
-  selectedKey, onSelectKey, rpc, canPublish = false, history = [], onBlueprintChanged, onClose, children,
+  selectedKey, onSelectKey, rpc, canPublish = false, currentRevision = null, isStudioLoading = false,
+  history = [], locale, onBlueprintChanged, onClose, children,
 }: InstanceStudioWorkbenchProps) {
+  const [ctxLocale] = useLocale();
+  const activeLocale: StudioLocale = locale ?? ctxLocale;
+  const copy = getStudioCopy(activeLocale).workbench;
   const studio = useInstanceStudio();
   const queryClient = useQueryClient();
-  const effectiveSpec = studio.routeSurfaces[pathname] ?? buildVerticalScreenSpec(povId, pathname);
+  const rawSpec = studio.routeSurfaces[pathname] ?? buildVerticalScreenSpec(povId, pathname);
+  const effectiveSpec = rawSpec ? localizeBlueprintSpec(rawSpec, activeLocale) : null;
   const isClassic = Boolean(studio.classicRoutes[pathname]) || !effectiveSpec;
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [drawerTab, setDrawerTab] = useState<DevDrawerTab>('prompt');
@@ -88,7 +84,7 @@ export function InstanceStudioWorkbench({
   }, [pathname, povId, effectiveSpec, effectiveTheme, studio.vocabulary, studio.navOverrides]);
 
   async function handleRemotePublish(note?: string) {
-    if (!rpc) throw new Error('RPC no disponible en vista preview');
+    if (!rpc) throw new Error(copy.rpcUnavailable);
     const res = await publishTenantStudioBlueprint(rpc, extractBlueprintPayload(getInstanceStudioSnapshot()), note);
     markBlueprintPublished(res.current);
     onBlueprintChanged?.(res.current);
@@ -99,7 +95,7 @@ export function InstanceStudioWorkbench({
       setPromptSummary(null);
       return;
     }
-    if (!rpc) throw new Error('RPC no disponible en vista preview');
+    if (!rpc) throw new Error(copy.rpcUnavailable);
     const res = await rollbackTenantStudioBlueprint(rpc, targetRevisionId, note);
     hydrateTenantBlueprint(res.current, true);
     if (targetRevisionId === null) setPromptSummary(null);
@@ -138,13 +134,13 @@ export function InstanceStudioWorkbench({
       if (parsed.theme?.bg && parsed.theme?.accent) setInstanceTheme(parsed.theme);
       if (parsed.spec && parsed.spec.root && parsed.spec.elements?.[parsed.spec.root]) {
         for (const [k, el] of Object.entries(parsed.spec.elements)) {
-          if (!el || !CATALOG_COMPONENT_NAMES.has(el.type)) throw new Error(`Tipo inválido "${k}": ${String(el?.type)}`);
+          if (!el || !CATALOG_COMPONENT_NAMES.has(el.type)) throw new Error(`${copy.invalidType} "${k}": ${String(el?.type)}`);
         }
         upsertRouteSurface(pathname, parsed.spec);
       }
       setJsonError(null);
     } catch (err) {
-      setJsonError(err instanceof Error ? err.message : 'JSON inválido');
+      setJsonError(err instanceof Error ? err.message : copy.invalidJson);
     }
   }
 
@@ -161,13 +157,13 @@ export function InstanceStudioWorkbench({
           <span className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-100">STUDIO</span>
           <span className="font-mono text-[11px] text-zinc-400">{pathname}</span>
           <select
-            aria-label="POV de Vertical"
+            aria-label={copy.povSelectAria}
             value={povId}
             onChange={(e) => setActivePovOverride(e.target.value as VerticalPovId)}
             className="h-7 rounded border border-zinc-700 bg-zinc-950 px-2 text-[11px] font-medium text-zinc-100 outline-none"
           >
             {VERTICAL_POV_ORDER.map((id) => (
-              <option key={id} value={id}>{VERTICAL_POV_META[id].label}</option>
+              <option key={id} value={id}>{localizePovLabel(id, activeLocale)}</option>
             ))}
           </select>
         </div>
@@ -179,11 +175,11 @@ export function InstanceStudioWorkbench({
               onClick={() => setClassicRouteMode(pathname, !isClassic)}
               className={isClassic ? 'inline-flex h-7 items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 text-[11px] text-zinc-300' : 'inline-flex h-7 items-center gap-1 rounded border border-indigo-500/60 bg-indigo-950/60 px-2 text-[11px] font-medium text-indigo-200'}
             >
-              <Eye className="size-3" /> {isClassic ? 'Vista Clásica' : 'A2UI Vivo'}
+              <Eye className="size-3" /> {isClassic ? copy.classicView : copy.liveA2ui}
             </button>
           ) : (
             <button type="button" onClick={convertClassicRoute} className="inline-flex h-7 items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 text-[11px] text-zinc-200 hover:bg-zinc-800">
-              <Plus className="size-3" /> Convertir a A2UI
+              <Plus className="size-3" /> {copy.convertA2ui}
             </button>
           )}
           <button
@@ -191,19 +187,19 @@ export function InstanceStudioWorkbench({
             onClick={() => setLiveMutationsEnabled(!studio.liveMutationsEnabled)}
             className={studio.liveMutationsEnabled ? 'inline-flex h-7 items-center rounded border border-amber-600/70 bg-amber-950/60 px-2 font-mono text-[10px] text-amber-300' : 'inline-flex h-7 items-center rounded border border-zinc-800 bg-zinc-900 px-2 font-mono text-[10px] text-zinc-400'}
           >
-            {studio.liveMutationsEnabled ? 'RPC: LIVE' : 'RPC: DRY-RUN'}
+            {studio.liveMutationsEnabled ? copy.rpcLive : copy.rpcDryRun}
           </button>
           <button type="button" onClick={() => { setDrawerOpen(true); setDrawerTab('publish'); }} className={studio.remoteDirty ? 'inline-flex h-7 items-center gap-1 rounded border border-amber-600/70 bg-amber-950/60 px-2 text-[11px] font-medium text-amber-200' : 'inline-flex h-7 items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300 hover:bg-zinc-800'}>
-            <Upload className="size-3" /> {canPublish ? (studio.remoteDirty ? 'Publicar*' : 'Publicar') : (studio.publishedRevision ? `v${studio.publishedRevision.version}` : 'Sync')}
+            <Upload className="size-3" /> {canPublish ? (studio.remoteDirty ? `${copy.publish}*` : copy.publish) : (studio.publishedRevision ? `v${studio.publishedRevision.version}` : copy.sync)}
           </button>
           <button type="button" onClick={() => setDrawerOpen((v) => !v)} className="inline-flex h-7 items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300 hover:bg-zinc-800">
-            <Terminal className="size-3" /> Consola
+            <Terminal className="size-3" /> {copy.console}
           </button>
           <button type="button" onClick={() => { resetInstanceStudio(); setPromptSummary(null); }} className="inline-flex h-7 items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300 hover:bg-zinc-800">
-            <RotateCcw className="size-3" /> Reset
+            <RotateCcw className="size-3" /> {copy.reset}
           </button>
           <button type="button" onClick={onClose} className="inline-flex h-7 items-center gap-1 rounded bg-zinc-100 px-2.5 text-[11px] font-semibold text-zinc-950 hover:bg-white">
-            <X className="size-3" /> Salir
+            <X className="size-3" /> {copy.exit}
           </button>
         </div>
       </header>
@@ -218,6 +214,7 @@ export function InstanceStudioWorkbench({
           navOverrides={studio.navOverrides}
           onNavOverride={setNavItemOverride}
           onClearNavOverrides={clearNavOverrides}
+          locale={activeLocale}
         />
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -228,28 +225,28 @@ export function InstanceStudioWorkbench({
               <div className="flex h-8 items-center justify-between border-b border-zinc-800/80 px-3 text-[11px]">
                 <div className="flex items-center gap-3">
                   {([
-                    { id: 'prompt', label: 'Agente / Prompt' },
-                    { id: 'json', label: 'Blueprint JSON' },
-                    { id: 'data', label: `Datos en Vivo (${liveQueries.length})` },
-                    { id: 'console', label: `Consola (${studio.actionLog.length})` },
-                    { id: 'publish', label: studio.remoteDirty ? 'Publicar & Historial*' : 'Publicar & Historial' },
+                    { id: 'prompt', label: copy.tabPrompt },
+                    { id: 'json', label: copy.tabJson },
+                    { id: 'data', label: `${copy.tabData} (${liveQueries.length})` },
+                    { id: 'console', label: `${copy.tabConsole} (${studio.actionLog.length})` },
+                    { id: 'publish', label: studio.remoteDirty ? `${copy.tabPublish}*` : copy.tabPublish },
                   ] as const).map(({ id, label }) => (
                     <button key={id} type="button" onClick={() => setDrawerTab(id)} className={drawerTab === id ? 'font-semibold text-white' : 'text-zinc-500 hover:text-zinc-300'}>
                       {label}
                     </button>
                   ))}
                 </div>
-                <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Cerrar consola" className="text-zinc-500 hover:text-white"><X className="size-3.5" /></button>
+                <button type="button" onClick={() => setDrawerOpen(false)} aria-label={copy.closeConsole} className="text-zinc-500 hover:text-white"><X className="size-3.5" /></button>
               </div>
               <div className="shac-ide-scroll flex-1 overflow-auto p-2.5 text-xs">
                 {drawerTab === 'prompt' ? (
                   <div className="flex flex-col gap-2">
                     <div className="flex gap-2">
-                      <input type="text" value={promptInput} onChange={(e) => setPromptInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') runPrompt(promptInput); }} placeholder="Ej: POV Retail táctil, Agrega tabla de productos, Agrega KPI ventas reales..." className="flex-1 rounded border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-zinc-100 outline-none" />
-                      <button type="button" onClick={() => runPrompt(promptInput)} className="rounded bg-zinc-100 px-3 py-1 font-semibold text-zinc-950">Aplicar</button>
+                      <input type="text" value={promptInput} onChange={(e) => setPromptInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') runPrompt(promptInput); }} placeholder={copy.promptPlaceholder} className="flex-1 rounded border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-zinc-100 outline-none" />
+                      <button type="button" onClick={() => runPrompt(promptInput)} className="rounded bg-zinc-100 px-3 py-1 font-semibold text-zinc-950">{copy.apply}</button>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {QUICK_PROMPTS.map((q) => <button key={q} type="button" onClick={() => { setPromptInput(q); runPrompt(q); }} className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-white">{q}</button>)}
+                      {copy.quickPrompts.map((q) => <button key={q} type="button" onClick={() => { setPromptInput(q); runPrompt(q); }} className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-white">{q}</button>)}
                     </div>
                     {promptSummary ? <p className="text-[11px] text-zinc-300">{promptSummary}</p> : null}
                   </div>
@@ -266,13 +263,13 @@ export function InstanceStudioWorkbench({
                 {drawerTab === 'console' ? (
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-zinc-500">Acciones y mutaciones de la instancia:</span>
-                      {studio.actionLog.length ? <button type="button" onClick={clearInstanceActionLog} className="text-[11px] text-zinc-400 hover:text-white">Limpiar</button> : null}
+                      <span className="text-[11px] text-zinc-500">{copy.consoleHint}</span>
+                      {studio.actionLog.length ? <button type="button" onClick={clearInstanceActionLog} className="text-[11px] text-zinc-400 hover:text-white">{copy.clear}</button> : null}
                     </div>
-                    <pre className="font-mono text-[11px] text-zinc-300">{studio.actionLog.length ? JSON.stringify(studio.actionLog, null, 2) : '// Ejecuta un formulario o botón en pantalla para ver el payload aquí.'}</pre>
+                    <pre className="font-mono text-[11px] text-zinc-300">{studio.actionLog.length ? JSON.stringify(studio.actionLog, null, 2) : copy.consoleEmpty}</pre>
                   </div>
                 ) : null}
-                {drawerTab === 'publish' ? <StudioHistoryDrawer studio={studio} canPublish={canPublish} defaultPresetLabel={VERTICAL_POV_META[resolveVerticalPovId(baseEditionPreset ?? activeProfile.editionPreset, null)].label} history={history} onPublish={handleRemotePublish} onRollback={handleRemoteRollback} /> : null}
+                {drawerTab === 'publish' ? <StudioHistoryDrawer studio={studio} canPublish={canPublish} currentRevision={currentRevision} isLoading={isStudioLoading} defaultPresetLabel={localizePovLabel(resolveVerticalPovId(baseEditionPreset ?? activeProfile.editionPreset, null), activeLocale)} history={history} locale={activeLocale} onPublish={handleRemotePublish} onRollback={handleRemoteRollback} /> : null}
               </div>
             </section>
           ) : null}
@@ -284,13 +281,14 @@ export function InstanceStudioWorkbench({
               theme={effectiveTheme}
               spec={effectiveSpec && !isClassic ? effectiveSpec : EMPTY_SPEC}
               selectedKey={selectedKey}
+              locale={activeLocale}
               onCommit={(t, s) => { setInstanceTheme(t); if (effectiveSpec && s.root !== 'none') upsertRouteSurface(pathname, s); }}
             />
           </div>
           <div className="border-t border-l border-zinc-800/80 p-2.5 text-[11px]">
-            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Vocabulario ({VERTICAL_POV_META[povId].label})</p>
+            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{copy.vocabHeading} ({localizePovLabel(povId, activeLocale)})</p>
             <div className="grid grid-cols-2 gap-1.5">
-              {VOCAB_FIELDS.map(({ key, label }) => (
+              {copy.vocabFields.map(({ key, label }) => (
                 <input key={key} type="text" aria-label={label} placeholder={activeProfile.vocabulary[key]} value={studio.vocabulary[key] ?? ''} onChange={(e) => setInstanceVocabulary({ [key]: e.target.value })} className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-zinc-500" />
               ))}
             </div>

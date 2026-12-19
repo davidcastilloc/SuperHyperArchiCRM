@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Spec } from '@json-render/core';
 import { ArrowDown, ArrowUp, Eye, EyeOff, Layers, ListTree, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { NavItemOverride } from './instance-studio-store';
+import { getStudioCopy, localizeBlueprintLabel, type StudioLocale } from './studio-chrome-i18n';
 import {
   COMPONENT_BLUEPRINTS, insertComponentIntoSpec, listTreeOutline,
   moveElementOrder, removeElementFromSpec,
@@ -23,11 +24,12 @@ export interface StudioLeftRailProps {
   navOverrides?: Record<string, NavItemOverride>;
   onNavOverride?: (href: string, patch: NavItemOverride) => void;
   onClearNavOverrides?: () => void;
+  locale?: StudioLocale;
 }
 
 export function StudioLeftRail({
   spec, selectedKey, onSelect, onCommitSpec,
-  navItems, navOverrides, onNavOverride, onClearNavOverrides,
+  navItems, navOverrides, onNavOverride, onClearNavOverrides, locale = 'es',
 }: StudioLeftRailProps) {
   const [tab, setTab] = useState<'layers' | 'menu'>('layers');
   const [targetContainer, setTargetContainer] = useState<string>(spec.root);
@@ -35,6 +37,7 @@ export function StudioLeftRail({
   const containers = outline.filter((n) => n.isContainer);
   const activeContainer = spec.elements[targetContainer] ? targetContainer : spec.root;
   const hasMenuEditor = Boolean(navItems && onNavOverride);
+  const t = getStudioCopy(locale).leftRail;
 
   return (
     <aside
@@ -43,7 +46,7 @@ export function StudioLeftRail({
     >
       <div className="flex h-9 items-center justify-between border-b border-zinc-800/80 px-2">
         {hasMenuEditor ? (
-          <div className="flex items-center gap-1" role="tablist" aria-label="Panel izquierdo">
+          <div className="flex items-center gap-1" role="tablist" aria-label={t.panelAria}>
             <button
               type="button"
               role="tab"
@@ -51,7 +54,7 @@ export function StudioLeftRail({
               onClick={() => setTab('layers')}
               className={tab === 'layers' ? 'inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-white' : 'inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-400 hover:text-white'}
             >
-              <Layers className="size-3" /> Capas
+              <Layers className="size-3" /> {t.layers}
             </button>
             <button
               type="button"
@@ -60,12 +63,12 @@ export function StudioLeftRail({
               onClick={() => setTab('menu')}
               className={tab === 'menu' ? 'inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-white' : 'inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-400 hover:text-white'}
             >
-              <ListTree className="size-3" /> Menú ({navItems?.length ?? 0})
+              <ListTree className="size-3" /> {t.menu} ({navItems?.length ?? 0})
             </button>
           </div>
         ) : (
           <span className="inline-flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            <Layers className="size-3.5" /> Capas
+            <Layers className="size-3.5" /> {t.layers}
           </span>
         )}
         <span className="font-mono text-[10px] text-zinc-500">{tab === 'layers' ? outline.length : navItems?.length}</span>
@@ -74,10 +77,10 @@ export function StudioLeftRail({
       {tab === 'menu' && navItems && onNavOverride ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex items-center justify-between border-b border-zinc-800/60 px-2.5 py-1.5 text-[10px] text-zinc-500">
-            <span>Renombra u oculta rutas del menú</span>
+            <span>{t.menuHint}</span>
             {onClearNavOverrides ? (
               <button type="button" onClick={onClearNavOverrides} className="inline-flex items-center gap-1 text-zinc-400 hover:text-white">
-                <RotateCcw className="size-2.5" /> Reset
+                <RotateCcw className="size-2.5" /> {t.reset}
               </button>
             ) : null}
           </div>
@@ -89,7 +92,7 @@ export function StudioLeftRail({
                 <div key={item.href} className="flex items-center gap-1.5 rounded border border-zinc-800/80 bg-zinc-950/60 px-2 py-1">
                   <button
                     type="button"
-                    aria-label={isHidden ? `Mostrar ${item.href}` : `Ocultar ${item.href}`}
+                    aria-label={isHidden ? `${t.showPrefix} ${item.href}` : `${t.hidePrefix} ${item.href}`}
                     onClick={() => onNavOverride(item.href, { hidden: !isHidden })}
                     className={isHidden ? 'text-zinc-600 hover:text-zinc-300' : 'text-emerald-400 hover:text-emerald-300'}
                   >
@@ -97,7 +100,7 @@ export function StudioLeftRail({
                   </button>
                   <input
                     type="text"
-                    aria-label={`Etiqueta menú ${item.href}`}
+                    aria-label={`${t.routeLabelAria} ${item.href}`}
                     placeholder={item.label}
                     value={ov?.label ?? ''}
                     onChange={(e) => onNavOverride(item.href, { label: e.target.value })}
@@ -128,9 +131,9 @@ export function StudioLeftRail({
                   </button>
                   {!node.isRoot ? (
                     <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100">
-                      <button type="button" aria-label={`Subir ${node.key}`} onClick={() => onCommitSpec(moveElementOrder(spec, node.key, 'up'))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-white"><ArrowUp className="size-3" /></button>
-                      <button type="button" aria-label={`Bajar ${node.key}`} onClick={() => onCommitSpec(moveElementOrder(spec, node.key, 'down'))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-white"><ArrowDown className="size-3" /></button>
-                      <button type="button" aria-label={`Eliminar ${node.key}`} onClick={() => onCommitSpec(removeElementFromSpec(spec, node.key))} className="rounded p-0.5 text-zinc-400 hover:bg-red-950 hover:text-red-400"><Trash2 className="size-3" /></button>
+                      <button type="button" aria-label={`${t.moveUp} ${node.key}`} onClick={() => onCommitSpec(moveElementOrder(spec, node.key, 'up'))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-white"><ArrowUp className="size-3" /></button>
+                      <button type="button" aria-label={`${t.moveDown} ${node.key}`} onClick={() => onCommitSpec(moveElementOrder(spec, node.key, 'down'))} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-white"><ArrowDown className="size-3" /></button>
+                      <button type="button" aria-label={`${t.remove} ${node.key}`} onClick={() => onCommitSpec(removeElementFromSpec(spec, node.key))} className="rounded p-0.5 text-zinc-400 hover:bg-red-950 hover:text-red-400"><Trash2 className="size-3" /></button>
                     </span>
                   ) : null}
                 </div>
@@ -140,9 +143,9 @@ export function StudioLeftRail({
 
           <div className="border-t border-zinc-800/80 p-2.5">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Insertar</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{t.insert}</span>
               <select
-                aria-label="Contenedor destino"
+                aria-label={t.targetContainerAria}
                 value={activeContainer}
                 onChange={(e) => setTargetContainer(e.target.value)}
                 className="max-w-28 truncate rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 outline-none"
@@ -163,7 +166,7 @@ export function StudioLeftRail({
                   className="inline-flex items-center justify-center gap-1 rounded border border-zinc-800/90 bg-zinc-950/70 px-1.5 py-1 text-[11px] text-zinc-300 hover:border-zinc-600 hover:bg-zinc-900 hover:text-white"
                 >
                   <Plus className="size-2.5 text-zinc-500" />
-                  <span className="truncate">{bp.label}</span>
+                  <span className="truncate">{localizeBlueprintLabel(bp.id, bp.label, locale)}</span>
                 </button>
               ))}
             </div>

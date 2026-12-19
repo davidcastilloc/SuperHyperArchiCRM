@@ -153,7 +153,7 @@ const POV_PATTERNS: Array<[RegExp, VerticalPovId]> = [
   [/pov\s+cl[íi]nic|clinic-practice/i, 'clinic-practice'],
   [/pov\s+hotel|hospitality/i, 'hospitality-pms'],
   [/pov\s+legal|legal-psa/i, 'legal-psa'],
-  [/pov\s+garita|industrial-gate/i, 'industrial-gate'],
+  [/pov\s+garita|pov\s+industrial|industrial-gate/i, 'industrial-gate'],
   [/pov\s+taller|tech-service/i, 'tech-service'],
   [/pov\s+condo|property/i, 'property-condo'],
   [/pov\s+distro|distro-wms/i, 'distro-wms'],
@@ -228,7 +228,7 @@ export function applyStudioPrompt(
   const kpiPatch = resolvePromptKpiPatch(q);
   const useLiveKpi = Boolean(kpiPatch) || /real|vivo|live/i.test(q);
   const addMatch: Array<[RegExp, string, string]> = [
-    [/tabla/i, 'live-table', 'Tabla en vivo agregada'],
+    [/tabla|table/i, 'live-table', 'Tabla en vivo agregada'],
     [/formulario|form\b/i, 'live-form', 'Formulario RPC agregado'],
     [/kpi|m[ée]trica|ventas|stock|tickets/i, useLiveKpi ? 'live-kpi' : 'metric', 'KPI agregado'],
     [/matriz|grilla/i, 'matrix', 'Matriz agregada'],

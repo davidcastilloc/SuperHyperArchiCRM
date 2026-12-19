@@ -1,0 +1,283 @@
+import type { EditableVocabKey, VerticalPovId } from './vertical-pov-themes';
+
+export type StudioLocale = 'en' | 'es';
+
+const POV_LABEL_EN: Record<VerticalPovId, string> = {
+  'distro-wms': 'Distribution & WMS',
+  'retail-pos': 'Touch Retail POS',
+  'tech-service': 'Repair & Tech Service',
+  'hospitality-pms': 'Hospitality PMS & KDS',
+  'clinic-practice': 'Clinic & Practice',
+  'legal-psa': 'Legal Firm & PSA',
+  'property-condo': 'Property & Condo',
+  'industrial-gate': 'Industrial Gate & Fleet',
+  'omni-enterprise': 'Omni Enterprise',
+};
+
+const POV_LABEL_ES: Record<VerticalPovId, string> = {
+  'distro-wms': 'Distribución & WMS',
+  'retail-pos': 'Retail POS Táctil',
+  'tech-service': 'Taller & Servicio Técnico',
+  'hospitality-pms': 'Hospitality PMS & KDS',
+  'clinic-practice': 'Clínica & Consultorio',
+  'legal-psa': 'Firma Legal & PSA',
+  'property-condo': 'Condominio & Bienes Raíces',
+  'industrial-gate': 'Garita Industrial & Flota',
+  'omni-enterprise': 'Omni Enterprise',
+};
+
+/** Returns the localized display label for a vertical POV preset. */
+export function localizePovLabel(povId: VerticalPovId, locale: StudioLocale): string {
+  return locale === 'en' ? POV_LABEL_EN[povId] : POV_LABEL_ES[povId];
+}
+
+const BLUEPRINT_LABELS_EN: Record<string, string> = {
+  'live-kpi': 'Live KPI',
+  'live-table': 'Live Table',
+  'live-form': 'RPC Form',
+  heading: 'Heading',
+  metric: 'Static Metric',
+  card: 'Card',
+  button: 'Button',
+  matrix: 'Matrix',
+  svg: 'SVG CAD',
+};
+
+const SWATCH_LABELS_EN: Record<string, string> = {
+  'teal-clinic': 'Clinical Teal',
+  'obsidian-amber': 'Obsidian Amber',
+  'steel-cobalt': 'Steel Cobalt',
+  'editorial-graphite': 'Editorial Graphite',
+  'forest-night': 'Forest Night',
+};
+
+/** Returns localized label for a component blueprint palette item. */
+export function localizeBlueprintLabel(id: string, fallback: string, locale: StudioLocale): string {
+  return locale === 'en' ? (BLUEPRINT_LABELS_EN[id] ?? fallback) : fallback;
+}
+
+/** Returns localized label for a theme swatch preset. */
+export function localizeSwatchLabel(id: string, fallback: string, locale: StudioLocale): string {
+  return locale === 'en' ? (SWATCH_LABELS_EN[id] ?? fallback) : fallback;
+}
+
+/** Returns complete EN|ES copy dictionary for the Studio IDE chrome and subpanels. */
+export function getStudioCopy(locale: StudioLocale) {
+  if (locale === 'en') {
+    return {
+      workbench: {
+        povSelectAria: 'Vertical POV',
+        classicView: 'Classic View',
+        liveA2ui: 'Live A2UI',
+        convertA2ui: 'Convert to A2UI',
+        rpcLive: 'RPC: LIVE',
+        rpcDryRun: 'RPC: DRY-RUN',
+        publish: 'Publish',
+        sync: 'Sync',
+        console: 'Console',
+        reset: 'Reset',
+        exit: 'Exit',
+        tabPrompt: 'Agent / Prompt',
+        tabJson: 'Blueprint JSON',
+        tabData: 'Live Data',
+        tabConsole: 'Console',
+        tabPublish: 'Publish & History',
+        closeConsole: 'Close console',
+        promptPlaceholder: 'e.g. POV Retail touch, Add products table, Add live sales KPI...',
+        apply: 'Apply',
+        quickPrompts: [
+          'POV Retail touch',
+          'POV Clinic teal',
+          'POV Industrial gate',
+          'Add products table',
+          'Add live sales KPI',
+          'Add customer form',
+        ],
+        consoleHint: 'Instance actions & mutations:',
+        clear: 'Clear',
+        consoleEmpty: '// Run a screen form or button to inspect the payload here.',
+        vocabHeading: 'Vocabulary',
+        vocabFields: [
+          { key: 'partySingular' as EditableVocabKey, label: 'Account (sing.)' },
+          { key: 'partyPlural' as EditableVocabKey, label: 'Account (pl.)' },
+          { key: 'orderSingular' as EditableVocabKey, label: 'Order / Sale' },
+          { key: 'branchSingular' as EditableVocabKey, label: 'Branch' },
+        ],
+        invalidJson: 'Invalid JSON',
+        invalidType: 'Invalid type',
+        rpcUnavailable: 'RPC unavailable in preview mode',
+      },
+      leftRail: {
+        panelAria: 'Left panel',
+        layers: 'Layers',
+        menu: 'Menu',
+        menuHint: 'Rename or hide menu routes',
+        reset: 'Reset',
+        showPrefix: 'Show',
+        hidePrefix: 'Hide',
+        routeLabelAria: 'Menu label',
+        moveUp: 'Move up',
+        moveDown: 'Move down',
+        remove: 'Delete',
+        insert: 'Insert',
+        targetContainerAria: 'Target container',
+      },
+      inspector: {
+        panelAria: 'Right inspector',
+        design: 'Design',
+        props: 'Properties',
+        presets: 'Presets',
+        colorTokens: 'Color Tokens',
+        colorLabels: {
+          bg: 'Background',
+          surface: 'Card',
+          surfaceElevated: 'Elevated',
+          border: 'Border',
+          text: 'Text',
+          accent: 'Accent',
+        },
+        colorAriaPrefix: 'Color',
+        density: 'Density',
+        radiusPx: 'Radius (px)',
+        dataSource: 'Data source (dataSource)',
+        columns: 'Columns',
+        addColumn: 'Column',
+        colLabelAria: 'Column label',
+        colKeyAria: 'Column key',
+        removeColAria: 'Remove column',
+        gridColumns: 'Columns',
+        onPressAction: 'on.press action',
+      },
+      history: {
+        loading: 'Loading published state...',
+        publishedPrefix: 'Published: v',
+        unpublishedDefaults: 'Unpublished (defaults:',
+        unpublishedGeneric: 'Unpublished (vertical defaults)',
+        draftBadge: 'Unpublished draft',
+        syncedBadge: 'Synced',
+        notePlaceholder: 'Change note (e.g. Retail theme update)...',
+        publishOrg: 'Publish to organization',
+        restoreFactory: 'Factory restore',
+        restoreFactoryAction: 'Factory restore',
+        publishedSuccess: 'Published for the entire organization.',
+        publishError: 'Failed to publish.',
+        restoredFactory: 'Configuration restored to factory defaults.',
+        restoredPrefix: 'Restored',
+        restoreError: 'Failed to restore.',
+        historyHeading: 'Revision history',
+        noHistory: 'No prior revisions recorded.',
+        restore: 'Restore',
+        adminOnlyPrefix: 'Only administrators with',
+        adminOnlySuffix: 'permission can publish changes for the entire organization.',
+      },
+    };
+  }
+
+  return {
+    workbench: {
+      povSelectAria: 'POV de Vertical',
+      classicView: 'Vista Clásica',
+      liveA2ui: 'A2UI Vivo',
+      convertA2ui: 'Convertir a A2UI',
+      rpcLive: 'RPC: LIVE',
+      rpcDryRun: 'RPC: DRY-RUN',
+      publish: 'Publicar',
+      sync: 'Sync',
+      console: 'Consola',
+      reset: 'Reset',
+      exit: 'Salir',
+      tabPrompt: 'Agente / Prompt',
+      tabJson: 'Blueprint JSON',
+      tabData: 'Datos en Vivo',
+      tabConsole: 'Consola',
+      tabPublish: 'Publicar & Historial',
+      closeConsole: 'Cerrar consola',
+      promptPlaceholder: 'Ej: POV Retail táctil, Agrega tabla de productos, Agrega KPI ventas reales...',
+      apply: 'Aplicar',
+      quickPrompts: [
+        'POV Retail táctil',
+        'POV Clínica teal',
+        'POV Garita industrial',
+        'Agrega tabla de productos',
+        'Agrega KPI ventas reales',
+        'Agrega formulario cliente',
+      ],
+      consoleHint: 'Acciones y mutaciones de la instancia:',
+      clear: 'Limpiar',
+      consoleEmpty: '// Ejecuta un formulario o botón en pantalla para ver el payload aquí.',
+      vocabHeading: 'Vocabulario',
+      vocabFields: [
+        { key: 'partySingular' as EditableVocabKey, label: 'Entidad (sing.)' },
+        { key: 'partyPlural' as EditableVocabKey, label: 'Entidad (pl.)' },
+        { key: 'orderSingular' as EditableVocabKey, label: 'Orden / Venta' },
+        { key: 'branchSingular' as EditableVocabKey, label: 'Sucursal' },
+      ],
+      invalidJson: 'JSON inválido',
+      invalidType: 'Tipo inválido',
+      rpcUnavailable: 'RPC no disponible en vista preview',
+    },
+    leftRail: {
+      panelAria: 'Panel izquierdo',
+      layers: 'Capas',
+      menu: 'Menú',
+      menuHint: 'Renombra u oculta rutas del menú',
+      reset: 'Reset',
+      showPrefix: 'Mostrar',
+      hidePrefix: 'Ocultar',
+      routeLabelAria: 'Etiqueta menú',
+      moveUp: 'Subir',
+      moveDown: 'Bajar',
+      remove: 'Eliminar',
+      insert: 'Insertar',
+      targetContainerAria: 'Contenedor destino',
+    },
+    inspector: {
+      panelAria: 'Inspector derecho',
+      design: 'Diseño',
+      props: 'Propiedades',
+      presets: 'Presets',
+      colorTokens: 'Tokens de Color',
+      colorLabels: {
+        bg: 'Fondo',
+        surface: 'Card',
+        surfaceElevated: 'Elevado',
+        border: 'Borde',
+        text: 'Texto',
+        accent: 'Acento',
+      },
+      colorAriaPrefix: 'Color',
+      density: 'Densidad',
+      radiusPx: 'Radio (px)',
+      dataSource: 'Fuente de datos (dataSource)',
+      columns: 'Columnas',
+      addColumn: 'Columna',
+      colLabelAria: 'Etiqueta columna',
+      colKeyAria: 'Campo columna',
+      removeColAria: 'Quitar columna',
+      gridColumns: 'Columnas',
+      onPressAction: 'Acción on.press',
+    },
+    history: {
+      loading: 'Cargando estado publicado...',
+      publishedPrefix: 'Publicado: v',
+      unpublishedDefaults: 'Sin publicar (defaults:',
+      unpublishedGeneric: 'Sin publicar (defaults de vertical)',
+      draftBadge: 'Borrador sin publicar',
+      syncedBadge: 'Sincronizado',
+      notePlaceholder: 'Nota de cambio (ej. Ajuste tema retail)...',
+      publishOrg: 'Publicar a la organización',
+      restoreFactory: 'Restaurar fábrica',
+      restoreFactoryAction: 'Restaurar fábrica',
+      publishedSuccess: 'Publicado para toda la organización.',
+      publishError: 'Error al publicar.',
+      restoredFactory: 'Configuración restaurada a valores de fábrica.',
+      restoredPrefix: 'Restaurado',
+      restoreError: 'Error al restaurar.',
+      historyHeading: 'Historial de revisiones',
+      noHistory: 'Sin revisiones previas registradas.',
+      restore: 'Restaurar',
+      adminOnlyPrefix: 'Solo administradores con permiso',
+      adminOnlySuffix: 'pueden publicar cambios para toda la organización.',
+    },
+  };
+}

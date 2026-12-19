@@ -2,12 +2,16 @@ import { useState } from 'react';
 import type { StudioBlueprintRevision } from '@shac/kernel';
 import { History, RotateCcw, Upload } from 'lucide-react';
 import type { InstanceStudioState } from './instance-studio-store';
+import { getStudioCopy, type StudioLocale } from './studio-chrome-i18n';
 
 export interface StudioHistoryDrawerProps {
   studio: InstanceStudioState;
   canPublish: boolean;
   defaultPresetLabel?: string;
+  currentRevision?: StudioBlueprintRevision | null;
+  isLoading?: boolean;
   history: StudioBlueprintRevision[];
+  locale?: StudioLocale;
   onPublish: (note?: string) => Promise<void>;
   onRollback: (targetRevisionId: string | null, note?: string) => Promise<void>;
 }
@@ -23,13 +27,17 @@ export function StudioHistoryDrawer({
   studio,
   canPublish,
   defaultPresetLabel,
+  currentRevision = null,
+  isLoading = false,
   history,
+  locale = 'es',
   onPublish,
   onRollback,
 }: StudioHistoryDrawerProps) {
   const [note, setNote] = useState('');
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const t = getStudioCopy(locale).history;
 
   async function handlePublish() {
     setPending(true);
@@ -37,9 +45,9 @@ export function StudioHistoryDrawer({
     try {
       await onPublish(note);
       setNote('');
-      setFeedback({ kind: 'ok', text: 'Publicado para toda la organización.' });
+      setFeedback({ kind: 'ok', text: t.publishedSuccess });
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Error al publicar.' });
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : t.publishError });
     } finally {
       setPending(false);
     }
@@ -52,24 +60,34 @@ export function StudioHistoryDrawer({
       await onRollback(targetRevisionId, label);
       setFeedback({
         kind: 'ok',
-        text: targetRevisionId === null ? 'Configuración restaurada a valores de fábrica.' : `Restaurado (${label}).`,
+        text: targetRevisionId === null ? t.restoredFactory : `${t.restoredPrefix} (${label}).`,
       });
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Error al restaurar.' });
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : t.restoreError });
     } finally {
       setPending(false);
     }
   }
 
-  const rev = studio.publishedRevision;
+  const rev = studio.publishedRevision ?? (currentRevision ? {
+    version: currentRevision.version,
+    revisionId: currentRevision.revisionId,
+    publishedAt: currentRevision.publishedAt,
+    publishedBy: currentRevision.publishedBy,
+    ...(currentRevision.note ? { note: currentRevision.note } : {}),
+  } : null);
+
+  const statusHeading = rev
+    ? `${t.publishedPrefix}${rev.version}`
+    : isLoading
+      ? t.loading
+      : (defaultPresetLabel ? `${t.unpublishedDefaults} ${defaultPresetLabel})` : t.unpublishedGeneric);
 
   return (
     <div className="flex flex-col gap-2 text-[11px] text-zinc-300" data-slot="studio-history-drawer">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-950 px-2.5 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-zinc-100">
-            {rev ? `Publicado: v${rev.version}` : (defaultPresetLabel ? `Sin publicar (defaults: ${defaultPresetLabel})` : 'Sin publicar (defaults de vertical)')}
-          </span>
+          <span className="font-semibold text-zinc-100">{statusHeading}</span>
           {rev ? (
             <span className="text-zinc-500">
               · {rev.publishedBy} · {formatIsoShort(rev.publishedAt)}
@@ -79,11 +97,11 @@ export function StudioHistoryDrawer({
         </div>
         {studio.remoteDirty ? (
           <span className="rounded border border-amber-700/70 bg-amber-950/60 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-            Borrador sin publicar
+            {t.draftBadge}
           </span>
         ) : (
           <span className="rounded border border-emerald-800/70 bg-emerald-950/50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-            Sincronizado
+            {t.syncedBadge}
           </span>
         )}
       </div>
@@ -95,7 +113,7 @@ export function StudioHistoryDrawer({
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Nota de cambio (ej. Ajuste tema retail)..."
+              placeholder={t.notePlaceholder}
               className="min-w-48 flex-1 rounded border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-zinc-100 outline-none focus:border-zinc-600"
             />
             <button
@@ -104,15 +122,15 @@ export function StudioHistoryDrawer({
               onClick={() => void handlePublish()}
               className="inline-flex items-center gap-1 rounded bg-indigo-600 px-3 py-1 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
             >
-              <Upload className="size-3" /> Publicar a la organización
+              <Upload className="size-3" /> {t.publishOrg}
             </button>
             <button
               type="button"
               disabled={pending || (!rev && !studio.remoteDirty)}
-              onClick={() => void handleRollback(null, 'Restaurar fábrica')}
+              onClick={() => void handleRollback(null, t.restoreFactoryAction)}
               className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
             >
-              <RotateCcw className="size-3" /> Restaurar fábrica
+              <RotateCcw className="size-3" /> {t.restoreFactory}
             </button>
           </div>
 
@@ -122,10 +140,10 @@ export function StudioHistoryDrawer({
 
           <div className="flex flex-col gap-1">
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              <History className="size-3" /> Historial de revisiones ({history.length})
+              <History className="size-3" /> {t.historyHeading} ({history.length})
             </span>
             {history.length === 0 ? (
-              <p className="text-zinc-500">Sin revisiones previas registradas.</p>
+              <p className="text-zinc-500">{t.noHistory}</p>
             ) : (
               <div className="flex flex-col gap-1">
                 {history.map((item) => (
@@ -143,7 +161,7 @@ export function StudioHistoryDrawer({
                       onClick={() => void handleRollback(item.revisionId, `v${item.version}`)}
                       className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
                     >
-                      Restaurar
+                      {t.restore}
                     </button>
                   </div>
                 ))}
@@ -153,7 +171,7 @@ export function StudioHistoryDrawer({
         </>
       ) : (
         <div className="rounded border border-zinc-800 bg-zinc-950/70 px-2.5 py-2 text-zinc-400">
-          Solo administradores con permiso <code className="text-zinc-200">iam.orgs.write</code> pueden publicar cambios para toda la organización.
+          {t.adminOnlyPrefix} <code className="text-zinc-200">iam.orgs.write</code> {t.adminOnlySuffix}
         </div>
       )}
     </div>

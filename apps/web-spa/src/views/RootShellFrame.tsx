@@ -247,7 +247,10 @@ export function RootShellFrame({
           onSelectKey={setSelectedKey}
           rpc={rpc}
           canPublish={studioQuery.data?.canPublish ?? false}
+          currentRevision={studioQuery.data?.current ?? null}
+          isStudioLoading={studioQuery.isLoading}
           history={studioQuery.data?.history ?? []}
+          locale={locale}
           onBlueprintChanged={(nextCurrent) => {
             queryClient.setQueryData(
               ['studio-blueprint', session?.actor.tenantId ?? 'anon'],
