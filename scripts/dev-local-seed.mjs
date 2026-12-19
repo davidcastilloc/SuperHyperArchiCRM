@@ -52,7 +52,7 @@ async function ensureAuthToken() {
   }
   const login = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
+    body: JSON.stringify({ email: EMAIL, password: PASSWORD, branchId: 'org_1' }),
   });
   if (!login.ok || !login.body?.token) {
     throw new Error(`Login failed (${login.status}): ${JSON.stringify(login.body)}`);
