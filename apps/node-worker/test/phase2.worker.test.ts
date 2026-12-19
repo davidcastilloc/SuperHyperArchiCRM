@@ -158,7 +158,7 @@ describe('@shac/node-worker Phase 2 core workerd integration', () => {
       secondaryUnitPriceMinor: 68_250,
     });
 
-    const listTools = await callMcp(workerApp, testEnv, null, 'tools/list', {}, 10);
+    const listTools = await callMcp(workerApp, testEnv, tokenTen1, 'tools/list', {}, 10);
     const toolNames = (listTools.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
     for (const expectedTool of EXPECTED_PHASE2_MCP_TOOLS) {
       expect(toolNames).toContain(expectedTool);

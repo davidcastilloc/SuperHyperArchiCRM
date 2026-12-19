@@ -270,7 +270,7 @@ describe('@shac/node-worker Phase 3 workerd integration (regional, pos, wms, mcp
     expect(epodOk.status).toBe(200);
     expect(epodOk.data.status).toBe('delivered');
 
-    const toolsRpc = await callMcp(workerApp, testEnv, null, 'tools/list', {}, 20);
+    const toolsRpc = await callMcp(workerApp, testEnv, tokenTen1, 'tools/list', {}, 20);
     const toolNames = (toolsRpc.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
     for (const expected of EXPECTED_PHASE3_MCP_TOOLS) expect(toolNames).toContain(expected);
 

@@ -16,6 +16,7 @@ import {
   resolveWorkerActor,
   type WorkerEnv,
 } from './command-registry.js';
+import { registerMcpQaTools } from './mcp-qa-tools.js';
 import { zod3ToStandardSchema } from './mcp-schema.js';
 
 function mcpErrorResult(err: unknown, fallbackMessage: string) {
@@ -175,6 +176,11 @@ export async function buildMcpServerForRequest(
       },
     );
   }
+
+  registerMcpQaTools(server, env, rawHeaders, profileLoader, profile, actor, {
+    ok: mcpSuccessResult,
+    err: mcpErrorResult,
+  });
 
   return server;
 }

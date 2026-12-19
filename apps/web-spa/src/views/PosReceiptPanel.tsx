@@ -148,7 +148,7 @@ export function PosReceiptPanel({
         </button>
         {showExemptToggle ? (
           <button type="button" aria-pressed={isTaxExempt} onClick={onToggleTaxExempt} className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold transition-colors ${isTaxExempt ? 'border-status-success-border bg-status-success-bg text-status-success-text' : 'border-status-warning-border bg-status-warning-bg text-status-warning-text'}`}>
-            {locale === 'en' ? `Tax-Exempt: ${isTaxExempt ? 'ON' : 'OFF'}` : `Exonerado: ${isTaxExempt ? 'ON' : 'OFF'}`}
+            {locale === 'en' ? `Tax-Exempt: ${isTaxExempt ? 'ON' : 'OFF'}` : `Exonerado: ${isTaxExempt ? 'SÍ' : 'NO'}`}
           </button>
         ) : null}
       </div>
@@ -164,7 +164,8 @@ export function PosReceiptPanel({
           <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
             {cart.map((line) => {
               const lineFinalMinor = applyLineDiscountMinor(line.unitPriceMinor * line.qty, line.discountBps ?? 0);
-              const lineTaxBadge = isTaxExempt || !line.taxRateBps ? (isSeniat ? 'EXENTO' : 'EXEMPT') : `${isSeniat ? 'IVA' : 'TAX'} ${formatBpsLabel(line.taxRateBps)}%`;
+              const isEs = locale !== 'en';
+              const lineTaxBadge = isTaxExempt || !line.taxRateBps ? (isSeniat || isEs ? 'EXENTO' : 'EXEMPT') : `${isSeniat || isEs ? 'IVA' : 'TAX'} ${formatBpsLabel(line.taxRateBps)}%`;
               const availQty = stockByProduct?.get(line.productId) ?? 0;
               const zeroStockWarn = wmsActive && Boolean(stockByProduct) && availQty < line.qty;
               return (

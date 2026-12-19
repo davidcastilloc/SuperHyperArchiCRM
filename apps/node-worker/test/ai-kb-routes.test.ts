@@ -175,7 +175,7 @@ describe('T-AI-08b Staff KB Routes, ai.kb.upsert Command, & Masked BYOK Profiles
     const kbRow = await env.DB.prepare(`SELECT id, tenant_id, title, content_text FROM ai_knowledge_docs WHERE id = 'kb_from_prop_1' AND tenant_id = 'ten_1'`).first<{ id: string; tenant_id: string; title: string; content_text: string }>();
     expect(kbRow).toEqual({ id: 'kb_from_prop_1', tenant_id: 'ten_1', title: 'Horario de tienda', content_text: 'Abrimos de 8am a 6pm.' });
 
-    const toolsRpc = await callMcp(workerApp, testEnv, null, 'tools/list', {}, 31);
+    const toolsRpc = await callMcp(workerApp, testEnv, adminToken, 'tools/list', {}, 31);
     const toolNames = (toolsRpc.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
     expect(toolNames).toContain('ai.kb.upsert');
   });

@@ -226,10 +226,29 @@ describe('@shac/node-worker workerd integration', () => {
       JWT_PUBLIC_KEY_JWK: JSON.stringify(keys.publicKeyJwk),
     };
 
-    const listToolsRes = await workerApp.fetch(
+    const unauthListRes = await workerApp.fetch(
       new Request('https://example.com/mcp', {
         method: 'POST',
         headers: MCP_HEADERS,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/list',
+          params: {},
+        }),
+      }),
+      testEnv,
+      mockCtx,
+    );
+    expect(unauthListRes.status).toBe(401);
+
+    const listToolsRes = await workerApp.fetch(
+      new Request('https://example.com/mcp', {
+        method: 'POST',
+        headers: {
+          ...MCP_HEADERS,
+          Authorization: `Bearer ${tokenTen1}`,
+        },
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 1,

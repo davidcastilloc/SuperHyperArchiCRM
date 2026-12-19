@@ -61,7 +61,7 @@ describe('Screen #7 B2B Mesh, Quotes & Sales Orders UI SSR', () => {
     const htmlEs = renderB2b('es', createElement(IntegrationsHubView, { vocabulary: veProfile.vocabulary, rpc: mockRpc }));
     expect(htmlEs).toContain('Malla B2B, Buffer 24h &amp; Conectores');
     expect(htmlEs).toContain('Evaluador de Reorden B2B &amp; Buffer 24h');
-    expect(htmlEs).toContain('BUFFER_FOR_CONSOLIDATION');
+    expect(htmlEs).toContain('En espera de consolidación');
 
     const evalEn = renderB2b(
       'en',

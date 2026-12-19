@@ -177,14 +177,18 @@ describe('ADR-119 MCP Server Hardening (module/RBAC tools/list, CF Access JWT, p
     };
 
     const unauthRes = await mcpPost(workerEnv, 'tools/list', {});
-    expect(unauthRes.status).toBe(200);
-    const unauthTools = ((await parseMcpJson(unauthRes)).result as { tools: Array<{ name: string }> }).tools.map(
+    expect(unauthRes.status).toBe(401);
+
+    const adminListRes = await mcpPost(workerEnv, 'tools/list', {}, { Authorization: `Bearer ${adminToken}` });
+    expect(adminListRes.status).toBe(200);
+    const adminTools = ((await parseMcpJson(adminListRes)).result as { tools: Array<{ name: string }> }).tools.map(
       (t) => t.name,
     );
-    expect(unauthTools).toContain('customers.parties.list');
-    expect(unauthTools).toContain('audit_verify_hash_chain');
-    expect(unauthTools).not.toContain('finance.trust.transact');
-    expect(unauthTools).not.toContain('catalog.products.list');
+    expect(adminTools).toContain('customers.parties.list');
+    expect(adminTools).toContain('audit_verify_hash_chain');
+    expect(adminTools).toContain('system.qa.invariants');
+    expect(adminTools).not.toContain('finance.trust.transact');
+    expect(adminTools).not.toContain('catalog.products.list');
 
     const rbacRes = await mcpPost(workerEnv, 'tools/list', {}, { Authorization: `Bearer ${readOnlyToken}` });
     expect(rbacRes.status).toBe(200);

@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "typecheck:fast": "pnpm -r exec tsgo --noEmit",
+    "qa:mcp": "node scripts/qa-mcp-harness.mjs",
     "turbo": "node scripts/turbo-run.mjs",
     "knip": "pnpm dlx knip --strict",
     "test:run": "pnpm -r test:run",

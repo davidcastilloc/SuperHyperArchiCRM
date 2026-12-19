@@ -174,8 +174,8 @@ export function IamOrgsTable({
         </div>
       ),
     },
-    { id: 'path', header: en ? 'Hierarchy Path' : 'Árbol orgPath', cell: (o) => <span className="font-mono text-xs text-muted-foreground">{o.treePath}</span> },
-    { id: 'kind', header: en ? 'Kind' : 'Tipo', cell: (o) => <StatusBadge label={o.orgKind} tone="neutral" /> },
+    { id: 'path', header: en ? 'Hierarchy Path' : 'Ruta jerárquica', cell: (o) => <span className="font-mono text-xs text-muted-foreground">{o.treePath}</span> },
+    { id: 'kind', header: en ? 'Kind' : 'Tipo', cell: (o) => <StatusBadge label={en ? o.orgKind : (o.orgKind === 'company' ? 'Empresa' : o.orgKind === 'branch' ? 'Sucursal' : o.orgKind)} tone="neutral" /> },
     {
       id: 'actions', header: en ? 'Actions' : 'Acciones', align: 'right',
       cell: (o) => (

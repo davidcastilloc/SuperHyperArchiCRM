@@ -101,7 +101,7 @@ export function QuotesView({ vocabulary, rpc }: Phase2ViewProps) {
   const parties = partiesQuery.data?.items ?? [];
   const products = productsQuery.data?.items ?? [];
   const rateMicros = rateQuery.data?.rate?.rateMicros ?? defaultRateMicrosForCurrency(secondaryCurrency);
-  const kpis = useMemo(() => computeQuotesKpis([...items, ...b2bOrders]), [items, b2bOrders]);
+  const kpis = useMemo(() => computeQuotesKpis(items, b2bOrders.length), [items, b2bOrders.length]);
   const selectedQuote = items.find((q) => q.id === selectedId) ?? items[0] ?? null;
 
   function copyPublicQuoteLink(orderNumber: string) {

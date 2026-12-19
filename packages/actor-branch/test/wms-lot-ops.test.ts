@@ -163,4 +163,20 @@ describe('@shac/actor-branch WMS lot quarantine & bin transfer', () => {
     expect(overQty.status).toBe(409);
     expect(overQty.data.error.code).toBe('INSUFFICIENT_BIN_STOCK');
   });
+
+  it('deduplicates receive_lot by (product_id, variant_id, lot_code) when lotId is omitted', async () => {
+    const stub = env.BRANCH_DO.getByName('branch-wms-dedup-lot');
+    const r1 = await stub.receiveLot({
+      clientMutationId: 'rcv-dup-1', lotCode: 'LOT-MAIN-01', productId: 'SKU-CAF-500',
+      binCode: 'MAIN', qty: 20, unitCostMinor: 400, receivedAt: baseMs,
+    });
+    const r2 = await stub.receiveLot({
+      clientMutationId: 'rcv-dup-2', lotCode: 'LOT-MAIN-01', productId: 'SKU-CAF-500',
+      binCode: 'MAIN', qty: 20, unitCostMinor: 400, receivedAt: baseMs + 1_000,
+    });
+    expect(r2.lotId).toBe(r1.lotId);
+    const snap = (await stub.getBalances('SKU-CAF-500')) as BalancesResult;
+    expect(snap.lots.filter((l) => l.lotCode === 'LOT-MAIN-01')).toHaveLength(1);
+    expect(snap.lots[0]?.availableQty).toBe(40);
+  });
 });

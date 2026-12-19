@@ -66,7 +66,7 @@ export function ProjectsBoardView({ rpc, vocabulary }: Phase2ViewProps) {
     { id: 'name', header: 'Proyecto', cell: (p) => <span className="font-medium">{p.name}</span> },
     { id: 'budget', header: 'Horas / Presupuesto', align: 'right', cell: (p) => <span className="font-mono text-xs tabular-nums">{Math.round(((p.loggedMinutes ?? 0) / 60) * 10) / 10}h / {p.budgetValue}h</span> },
     { id: 'rate', header: 'Tarifa/h', align: 'right', cell: (p) => <span className="font-mono text-xs tabular-nums">{formatMinorUnits(p.hourlyRateMinor, 'USD')}</span> },
-    { id: 'status', header: 'Estado', cell: (p) => <StatusBadge label={p.status} tone={p.status === 'ACTIVE' ? 'success' : p.status === 'COMPLETED' ? 'info' : 'neutral'} appearance="dot" /> },
+    { id: 'status', header: 'Estado', cell: (p) => <StatusBadge label={p.status === 'ACTIVE' ? 'Activo' : p.status === 'PAUSED' ? 'Pausado' : p.status === 'COMPLETED' ? 'Completado' : p.status} tone={p.status === 'ACTIVE' ? 'success' : p.status === 'COMPLETED' ? 'info' : 'neutral'} appearance="dot" /> },
   ];
 
   function handleSubmit(e: FormEvent) {

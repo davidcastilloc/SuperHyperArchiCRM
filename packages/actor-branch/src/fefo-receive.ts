@@ -66,7 +66,21 @@ export function receiveLotInTx(
   if (replay) return replay;
 
   const nowMs = input.receivedAt ?? Date.now();
-  const lotId = input.lotId ?? crypto.randomUUID();
+  const requestedLotCode = input.lotCode ?? null;
+  const matchedByCode = !input.lotId && requestedLotCode
+    ? sql
+        .exec<{ lot_id: string }>(
+          `SELECT lot_id
+           FROM hot_inventory_lots
+           WHERE product_id = ? AND COALESCE(variant_id, '') = COALESCE(?, '') AND lot_code = ?
+           LIMIT 1`,
+          input.productId,
+          input.variantId,
+          requestedLotCode,
+        )
+        .toArray()[0]
+    : undefined;
+  const lotId = input.lotId ?? matchedByCode?.lot_id ?? crypto.randomUUID();
   const lotCode = input.lotCode ?? lotId;
   const expiryEpochMs = input.expiryEpochMs ?? null;
 

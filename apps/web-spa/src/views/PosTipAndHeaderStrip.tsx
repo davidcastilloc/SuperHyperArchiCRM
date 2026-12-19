@@ -192,7 +192,8 @@ export function PosCatalogGrid({
       {products.map((p) => {
         const avail = stockByProduct.get(p.id) ?? (hasRealInventory ? 0 : undefined);
         const rateBps = p.taxRateBps ?? 0;
-        const badgeText = rateBps > 0 ? `${isSeniat ? 'IVA' : 'TAX'} ${formatBpsLabel(rateBps)}%` : (isSeniat ? 'EXENTO 0%' : 'EXEMPT');
+        const isEs = locale !== 'en';
+        const badgeText = rateBps > 0 ? `${isSeniat || isEs ? 'IVA' : 'TAX'} ${formatBpsLabel(rateBps)}%` : (isSeniat ? 'EXENTO 0%' : (isEs ? 'EXENTO' : 'EXEMPT'));
         return (
           <button key={p.id} type="button" onClick={() => onAddToCart(p)} className="group flex h-auto min-h-28 flex-col items-stretch justify-between overflow-hidden rounded-xl border border-border bg-background p-2.5 text-left transition-all hover:border-primary hover:bg-primary/5 active:scale-[0.99]">
             <div className="w-full min-w-0">
@@ -201,7 +202,7 @@ export function PosCatalogGrid({
                   <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${rateBps > 0 ? 'bg-primary/10 text-primary' : 'bg-status-success-bg text-status-success-text'}`}>{badgeText}</span>
                   {avail !== undefined ? <span className="shrink-0 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">Disp:{avail}</span> : null}
                 </div>
-                <span className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">{p.sku}</span>
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">{p.sku}</span>
               </div>
               <div className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-foreground">{p.name}</div>
             </div>

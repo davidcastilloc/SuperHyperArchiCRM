@@ -39,6 +39,7 @@ import { createCatalogExtRoutes } from './catalog-ext-routes.js';
 import { createClinicalEhrRoutes } from './clinical-ehr-routes.js';
 import {
   authenticateWorkerActor,
+  hasExplicitAuthHeader,
   jsonCommandHandler,
   onWorkerError,
   resolveWorkerActor,
@@ -280,6 +281,14 @@ function createWorkerApp(
       createSystemRoutes(profileLoader, authenticateWorkerActor),
     )
     .all('/mcp', async (c) => {
+      if (!hasExplicitAuthHeader(c.req.raw.headers)) {
+        throw new AppError('UNAUTHORIZED', 401, 'Authentication required for /mcp');
+      }
+      const profile = await profileLoader.load(c.env.CONFIG_KV);
+      const actor = await resolveWorkerActor(c.env, c.req.raw.headers, profile);
+      if (!actor) {
+        throw new AppError('UNAUTHORIZED', 401, 'Invalid or expired authentication for /mcp');
+      }
       const requestId = c.req.header('X-Request-Id') ?? crypto.randomUUID();
       const server = await buildMcpServerForRequest(
         c.env,

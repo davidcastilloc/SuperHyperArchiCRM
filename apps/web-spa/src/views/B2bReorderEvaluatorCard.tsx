@@ -132,7 +132,7 @@ export function B2bReorderEvaluatorCard({
 
       <div className={`space-y-1 rounded-lg border p-3 text-xs ${boxStyle}`}>
         <StatusBadge
-          label={previewAction}
+          label={locale === 'en' ? previewAction : (previewAction === 'BUFFER_FOR_CONSOLIDATION' ? 'En espera de consolidación' : previewAction === 'DISPATCH_IMMEDIATE' ? 'Despacho inmediato' : previewAction)}
           tone={previewAction === 'DISPATCH_IMMEDIATE' ? 'error' : previewAction === 'BUFFER_FOR_CONSOLIDATION' ? 'info' : 'success'}
         />
         <p className="font-medium">{formatB2bDecisionCopy(previewAction, windowHours, locale)}</p>

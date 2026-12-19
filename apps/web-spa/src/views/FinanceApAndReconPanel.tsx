@@ -186,16 +186,22 @@ export function FinanceApAndReconPanel({
       <div className="space-y-4">
         <form className="grid grid-cols-1 items-end gap-2.5 rounded-xl border border-border bg-card p-4 sm:grid-cols-6" onSubmit={(e) => { e.preventDefault(); billMutation.mutate(); }}>
           <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">N° Factura</span><input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={`${INPUT_CLS} w-full font-mono`} required /></label>
-          <label className="space-y-1 text-xs"><span className="flex items-center justify-between gap-2 font-medium text-muted-foreground"><span>Proveedor</span>{apPartyOptions.length === 0 ? <a href="/parties" className="text-[11px] font-medium text-primary underline">+ Crear proveedor</a> : null}</span>
+          <label className="space-y-1 text-xs"><span className="flex items-center justify-between gap-2 font-medium text-muted-foreground"><span>Proveedor</span>{apPartyOptions.length === 0 ? <a href="/parties" className="whitespace-nowrap text-[11px] font-medium text-primary underline">+ Crear proveedor</a> : null}</span>
             <select value={vendorPartyId || apPartyOptions[0]?.id || ''} onChange={(e) => setVendorPartyId(e.target.value)} className={`${INPUT_CLS} w-full`}>
               <option value="">{apPartyOptions.length === 0 ? 'Sin proveedores (General)' : 'General'}</option>
               {apPartyOptions.map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
             </select>
           </label>
-          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Categoría</span><input value={billCat} onChange={(e) => setBillCat(e.target.value)} className={`${INPUT_CLS} w-full`} /></label>
+          <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Categoría</span>
+            <select value={billCat} onChange={(e) => setBillCat(e.target.value)} className={`${INPUT_CLS} w-full`}>
+              <option value="OPERATING">Operativo</option>
+              <option value="INVENTORY_SUPPLY">Inventario / Suministros</option>
+              <option value="SERVICES">Servicios</option>
+            </select>
+          </label>
           <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Total (USD)</span><input value={billTotal} onChange={(e) => setBillTotal(e.target.value)} className={`${INPUT_CLS} w-full font-mono tabular-nums`} required /></label>
           <label className="space-y-1 text-xs"><span className="font-medium text-muted-foreground">Pagado / Venc.</span>
-            <div className="flex gap-1"><input value={billPaid} onChange={(e) => setBillPaid(e.target.value)} className={`${INPUT_CLS} w-20 font-mono tabular-nums`} /><input type="date" value={dueDateStr} onChange={(e) => setDueDateStr(e.target.value)} className={`${INPUT_CLS} flex-1 font-mono text-[11px]`} /></div>
+            <div className="flex gap-1"><input value={billPaid} onChange={(e) => setBillPaid(e.target.value)} className={`${INPUT_CLS} w-20 shrink-0 font-mono tabular-nums`} /><input type="date" value={dueDateStr} onChange={(e) => setDueDateStr(e.target.value)} className={`${INPUT_CLS} min-w-36 flex-1 font-mono text-[11px]`} /></div>
           </label>
           <button type="submit" className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">Registrar AP</button>
         </form>
@@ -203,9 +209,9 @@ export function FinanceApAndReconPanel({
           columns={[
             { id: 'no', header: 'Factura AP', cell: (r) => <span className="font-mono text-xs">{r.bill_or_expense_no}</span> },
             { id: 'ven', header: 'Proveedor', cell: (r) => <span className="text-xs font-medium">{r.vendorName ?? 'General'}</span> },
-            { id: 'cat', header: 'Categoría', cell: (r) => r.category },
+            { id: 'cat', header: 'Categoría', cell: (r) => r.category === 'OPERATING' ? 'Operativo' : r.category === 'INVENTORY_SUPPLY' ? 'Inventario / Suministros' : r.category },
             { id: 'due', header: 'Saldo Pendiente', align: 'right', cell: (r) => <span className="font-mono font-semibold tabular-nums">{formatMinorUnits(r.balance_due_minor, r.currency)}</span> },
-            { id: 'st', header: 'Estado', cell: (r) => <StatusBadge label={r.status} tone={r.status === 'PAID' ? 'success' : 'warning'} /> },
+            { id: 'st', header: 'Estado', cell: (r) => <StatusBadge label={r.status === 'PAID' ? 'Pagada' : r.status === 'OPEN' ? 'Abierto' : r.status} tone={r.status === 'PAID' ? 'success' : 'warning'} /> },
           ]}
           data={apBills}
           getRowId={(r) => r.id}

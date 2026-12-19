@@ -163,7 +163,7 @@ export function buildNavItems(profile: NavProfileInput, locale: UiLocale = 'es')
     },
 
     { id: 'iam-admin', label: en ? 'Users, Branches & PIN' : 'Usuarios, Sucursales & PIN', href: '/iam-admin', group: G_PLT, moduleId: 'iam', icon: navIcon(Users) },
-    { id: 'automation', label: en ? 'Rules & InboxOps' : 'Reglas & InboxOps', href: '/automation', group: G_PLT, moduleId: 'automation', allowedPresets: ['industrial-gate', 'omni-enterprise'], icon: navIcon(Sparkles) },
+    { id: 'automation', label: en ? 'Automation & InboxOps' : 'Automatización & InboxOps', href: '/automation', group: G_PLT, moduleId: 'automation', allowedPresets: ['industrial-gate', 'omni-enterprise'], icon: navIcon(Sparkles) },
     { id: 'ai-agents', label: en ? 'AI Agents & White-Label' : 'Agentes IA & White-Label', href: '/ai-agents', group: G_PLT, moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(Bot) },
     { id: 'app-store', label: en ? 'App Store & Region' : 'App Store & Región', href: '/app-store', group: G_PLT, moduleId: 'core', icon: navIcon(Blocks) },
     { id: 'audit-logs', label: 'Audit Logs', href: '/audit-logs', group: G_PLT, moduleId: 'core', allowedPresets: ['omni-enterprise'], icon: navIcon(History) },
